@@ -52,6 +52,28 @@ emcc is licensed under the [Apache License 2.0](LICENSE). The third-party softwa
 
 Security: see [SECURITY.md](SECURITY.md).
 
+## Future work
+
+I have lots of ideas that are piled up in my own backlog. This is a few of them that will be implemented in future milestones.
+
+- Visualization of weather based of Grib-files
+- A scenario engine that will extends the simulation functionality by introducing the concept of injects and follow ups of the scenario progress
+- Implementation of JISR-specifications from AEDP-17 and 18
+- HLA implementation to be able to participate in a simulation federation
+- WFS support
+- Synchronization of data between emcc servers, aka clustering
+- Storing and analysing historical data
+- Load testing functionality (a ramp up generation mechanism for creating simulated data to send to external systems)
+- Orbat-handling
+- Holdings for units (nominal and actual)
+- Implementation of Mavlink protocol for external applications to control simulated drones
+- Built in XMPP chat supporting Stanag 4774 and 4778
+- 3D view (mostly for the wow effect in demos...)
+- Support for using a local LLM to control emcc and analyse data stored
+- Support for forms based creation of XML-messages
+- An interface that will allow external tools to control emcc as if they were operators. To be able to create large scale scenarion
+- And more...
+
 ## Q and A
 
 - Q: This looks really cool. Why should I pay for a real C2 system when this is free?
