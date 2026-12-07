@@ -82,6 +82,7 @@ Where to read more:
 | How it is built | [docs/architecture/overview.md](docs/architecture/overview.md) and the decision records in [docs/adr/](docs/adr/) |
 | The User Manual: the workspaces, the map, the simulator, the settings | [www.emcc.dev/manual](https://www.emcc.dev/manual/), from the sources in [documents/manual/src/](documents/manual/src/01-00-product.md) |
 | The Administrators Manual: installation, login, settings, HTTPS | [www.emcc.dev/manual/admin](https://www.emcc.dev/manual/admin/), from the sources in [documents/manual/admin/](documents/manual/admin/README.md) |
+| Writing plugins | The [cookbook](docs/plugins/cookbook/README.md), with five recipes (an input link, an output link, a panel, settings, a stream), and the [reference](docs/plugins/reference/README.md). The SDK kit is on the [Releases](https://github.com/andreas-emcc/emcc/releases) page: the `emcc-sdk-<version>` zip, with the cookbook in HTML in its `docs/cookbook/` |
 | Building and testing | [tools/README.md](tools/README.md) |
 
 The agents' setup and the project's working records are not in this repository. A later release adds the agents that another developer needs for plugin development.
