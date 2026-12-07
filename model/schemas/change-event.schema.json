@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:change-event",
   "title": "emc2 change event",
-  "description": "Published by the object store on topic 'objects.changed' after applying a change request (ADR-0005). Contains everything needed for persistence, the live picture and, later, history. Data model 1.9.0 (PDA), see model/README.md.",
+  "description": "Published by the object store on topic 'objects.changed' after applying a change request (ADR-0005). Contains everything needed for persistence, the live picture and, later, history. Data model 1.11.0 (PDA), see model/README.md.",
   "type": "object",
   "properties": {
     "sequenceNo": { "description": "Global, gapless order of all changes on one server.", "type": "integer", "minimum": 1 },

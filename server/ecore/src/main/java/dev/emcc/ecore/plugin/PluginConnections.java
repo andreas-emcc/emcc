@@ -16,7 +16,12 @@ import dev.emcc.sdk.connection.TaskContext;
 import dev.emcc.sdk.worker.HandleId;
 import dev.emcc.sdk.worker.SendResult;
 import dev.emcc.sdk.worker.WorkerRef;
+import java.io.IOException;
+import java.net.BindException;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.SocketAddress;
+import java.nio.channels.ServerSocketChannel;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -27,6 +32,8 @@ import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One plugin's {@link Connections} (SDK 1.2.0, ADR-0036): the SDK's view of its {@link TaskEngine}.
@@ -38,6 +45,7 @@ import org.jspecify.annotations.Nullable;
  */
 final class PluginConnections implements Connections {
 
+  private static final Logger LOG = LoggerFactory.getLogger(PluginConnections.class);
   /** The shortest and longest wait of {@link TaskContext#poll}. */
   private static final Duration MIN_POLL = Duration.ofMillis(1);
   private static final Duration MAX_POLL = Duration.ofHours(1);
@@ -76,10 +84,63 @@ final class PluginConnections implements Connections {
     Ref<I> ref = new Ref<>(new HandleId(pluginId + "/task/" + name + "#" + ids.incrementAndGet()), name, inbox);
     // The factory is plugin code too: it runs on the task's thread, and a throw counts as a run that threw.
     TaskEngine.Task task = engine.create(name, parent, inbox, rule(spec.restart()),
-        () -> attempt -> factory.get().run(new Context<>(attempt, ref)), changes);
+        () -> attempt -> run(name, factory, new Context<>(attempt, ref)), changes);
     ref.task = task; // before any plugin code can use the handle
-    task.launch();
+    if (parent == null) {
+      // Owner AMK A: a link's task waits, without a thread, until the web server holds its ports (OwnPorts)
+      config.ownPorts().whenOpen(() -> {
+        if (!task.isStopped()) {
+          task.launch();
+        }
+      });
+    } else {
+      task.launch(); // a child starts inside a running task, so after the web server
+    }
     return ref;
+  }
+
+  /**
+   * One run of the plugin's task. Owner AMK A: a run refused for the server's own port fails with that, whatever the
+   * plugin did with the refusal; a bind the operating system refused says which ports are the server's own.
+   */
+  private <I extends Message> void run(String name, Supplier<? extends ConnectionTask<I>> factory, Context<I> context) throws Exception {
+    try {
+      factory.get().run(context);
+    } catch (Exception | Error e) { // plugin code
+      String refused = context.refused;
+      if (refused != null) {
+        throw new OwnPortRefused(refused); // the refusal, not what the plugin made of its closed socket
+      }
+      if (e instanceof BindException) {
+        String why = e.getMessage() + config.ownPorts().hint();
+        LOG.warn("Plugin {}: connection task {} cannot bind: {}", pluginId, name, why);
+        BindException told = new BindException(why);
+        told.initCause(e);
+        throw told;
+      }
+      throw e;
+    }
+    String refused = context.refused;
+    if (refused != null) {
+      throw new OwnPortRefused(refused);
+    }
+  }
+
+  /**
+   * Owner AMK A: a link may not listen on the server's own port. Its text alone is the task's reason in the Monitor.
+   * An {@link IOException}, so the engine does not log it again with a stack trace: the refusal is logged once.
+   */
+  static final class OwnPortRefused extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    OwnPortRefused(String why) {
+      super(why);
+    }
+
+    @Override
+    public String toString() {
+      return String.valueOf(getMessage());
+    }
   }
 
   /** The engine's restart rule for the SDK's (also a compute task's, ADR-0064 point 2). */
@@ -192,6 +253,8 @@ final class PluginConnections implements Connections {
     private final TaskEngine.Attempt attempt;
     private final Ref<I> self;
     private final PluginLog log;
+    /** Owner AMK A: why this run was refused, if it was; set on the run's own thread. */
+    private volatile @Nullable String refused;
 
     Context(TaskEngine.Attempt attempt, Ref<I> self) {
       this.attempt = attempt;
@@ -259,9 +322,41 @@ final class PluginConnections implements Connections {
       attempt.task.detail(Objects.requireNonNull(key, "key"), Objects.requireNonNull(value, "value"));
     }
 
+    /**
+     * Owner AMK A: a TCP listener on the server's own port is refused. The run is fenced, what it registered (its socket,
+     * with {@link #closeOnStop}) is closed, and it fails with {@link OwnPortRefused}, even if the plugin catches it. A UDP socket on the same
+     * number takes nothing from the web server and is not refused.
+     */
     @Override
     public void listening(SocketAddress address) {
-      attempt.task.listening(SocketAddressText.of(Objects.requireNonNull(address, "address")));
+      Objects.requireNonNull(address, "address");
+      if (address instanceof InetSocketAddress at) {
+        String why = config.ownPorts().refusal(at.getPort());
+        AutoCloseable server = why == null ? null : tcpListenerOn(at.getPort());
+        if (why != null && server != null) {
+          refused = why;
+          LOG.warn("Plugin {}: connection task {} is refused: {}; the server goes on, and so do its other links",
+              pluginId, self.name(), why);
+          attempt.end(); // fences the run (take() answers null) and closes what it registered, the socket among them
+          throw new IllegalStateException(why); // the run then fails with OwnPortRefused (run)
+        }
+      }
+      attempt.task.listening(SocketAddressText.of(address));
+    }
+
+    /** The run's registered TCP listening socket on {@code port}, or null. Plugin objects: looked at outside every lock. */
+    private @Nullable AutoCloseable tcpListenerOn(int port) {
+      for (AutoCloseable c : attempt.registered()) {
+        try {
+          if (c instanceof ServerSocket s && s.getLocalPort() == port
+              || c instanceof ServerSocketChannel ch && ch.getLocalAddress() instanceof InetSocketAddress a && a.getPort() == port) {
+            return c;
+          }
+        } catch (IOException | RuntimeException e) { // a closed channel, or plugin code
+          LOG.debug("Plugin {}: a registered socket of task {} cannot say its port: {}", pluginId, self.name(), e.toString());
+        }
+      }
+      return null;
     }
 
     @Override

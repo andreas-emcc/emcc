@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App.tsx';
 import { memoryDocuments, settingsServices } from '../testing/fakes.ts';
 import { DEFAULT_LAYOUT } from '../ui/layout.ts';
-import { addStatusPanel } from '../ui/status.ts';
 import { ShellStore } from '../ui/store.ts';
 import { NAMED_PREFIX, SETUP_VERSION, Setups } from './setups.ts';
 
@@ -15,8 +14,6 @@ const named = (name: string, clock: string): JsonValue => ({
 function shell(initial: Record<string, JsonValue> = {}) {
   const store = new ShellStore();
   store.setLogin({ mode: 'none', user: { id: 'local', name: 'Local user' } });
-  addStatusPanel(store);
-  store.setPanelCollapsed('core-shell/status', false); // panels start collapsed (T-153)
   const docs = memoryDocuments(initial);
   const setups = new Setups({ store, documents: docs.documents, console: { warn: vi.fn(), error: vi.fn() } });
   render(<App store={store} services={{ ...settingsServices(), setups }} />);
@@ -121,10 +118,12 @@ describe('the setups control', () => {
   });
 });
 
-describe('the Status panel', () => {
+describe('the status (M10 C3: the help menu\'s Status)', () => {
   it('says when the setup is not remembered in this session', () => {
     const { store } = shell();
     act(() => { store.setSetupProblem('not remembered in this session: it could not be read from the server (no answer)'); });
-    expect(screen.getByRole('status', { name: 'Setup' }).textContent).toBe('Setup: not remembered in this session: it could not be read from the server (no answer)');
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Status' }));
+    expect(within(screen.getByRole('dialog', { name: 'Status' })).getByRole('status', { name: 'Setup' }).textContent).toBe('Setup: not remembered in this session: it could not be read from the server (no answer)');
   });
 });

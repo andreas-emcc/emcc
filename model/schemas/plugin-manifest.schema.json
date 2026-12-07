@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:plugin-manifest",
   "title": "emc2 plugin manifest (plugin.json)",
-  "description": "Describes one plugin package: identity, kind, start order, services, internet and network use, data types and its optional server and web parts (overview 4.1, docs/plugins/sdk-v1.md). Read by ECore's plugin host and the web shell. Versioned with the SDK, not with the data model. SDK 1.9.0 (PDA).",
+  "description": "Describes one plugin package: identity, kind, start order, services, internet and network use, data types and its optional server and web parts (overview 4.1, docs/plugins/sdk-v1.md). Read by ECore's plugin host and the web shell. Versioned with the SDK, not with the data model. SDK 1.11.0 (PDA).",
   "type": "object",
   "properties": {
     "id": { "description": "Plugin id, also the extension namespace. Data model 1.9.0: the ids emc2 and emcc, and the ids that start with emc2- or emcc-, are reserved for the product. ECore also refuses core and the ids that start with core- (its own and the shell's), with its own reason, and so does the web SDK's manifestProblem. An outside plugin's id starts with its vendor's prefix and a hyphen, e.g. acme-tracks: a rule the schema cannot check, since the product's own plugins have none.", "$ref": "urn:emc2:schema:common#/$defs/pluginId", "not": { "anyOf": [ { "const": "emcc" }, { "type": "string", "pattern": "^(emc2|emcc)-" } ] } },

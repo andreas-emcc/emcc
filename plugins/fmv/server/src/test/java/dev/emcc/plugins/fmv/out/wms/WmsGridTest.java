@@ -93,6 +93,23 @@ class WmsGridTest {
     assertThat(xy[0]).isBetween(m[1], m[3]);
   }
 
+  @Test
+  void criterion49ABlocksKeyIsTheOwnersFourByFourTilesAndNeverAOneTileKey() {
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 1.0);
+    assertThat(grid.blockKey(1234, 5678)).isEqualTo("wms-tile-cache.3006-1.0-256-b308-1419"); // owner, 2026-11-24
+    assertThat(Documents.checkKey(grid.blockKey(1234, 5678))).isNotNull();
+    // the 16 tiles of a block share its key, the next column and row do not
+    assertThat(grid.blockKey(1232, 5676)).isEqualTo(grid.blockKey(1235, 5679));
+    assertThat(grid.blockKey(1236, 5679)).isNotEqualTo(grid.blockKey(1235, 5679));
+    assertThat(grid.blockKey(1235, 5680)).isNotEqualTo(grid.blockKey(1235, 5679));
+    assertThat(grid.blockKey(0, 3)).isEqualTo("wms-tile-cache.3006-1.0-256-b0-0");
+    // the tile size and the CRS are in it
+    assertThat(new WmsGrid(ImagerySet.Crs.EPSG_3006, 512, 1.0).blockKey(1234, 5678)).isEqualTo("wms-tile-cache.3006-1.0-512-b308-1419");
+    assertThat(new WmsGrid(ImagerySet.Crs.EPSG_4326, 256, 0.25).blockKey(1234, 5678)).isEqualTo("wms-tile-cache.4326-0.25-256-b308-1419");
+    assertThat(WmsGrid.isBlockKey(grid.blockKey(1, 2))).isTrue();
+    assertThat(WmsGrid.isBlockKey(grid.key(1234, 5678))).isFalse(); // 1.9.0's one-tile documents
+  }
+
   private static double[] bbox(String query) {
     String b = Arrays.stream(query.split("&")).filter(p -> p.startsWith("BBOX=")).findFirst().orElseThrow().substring(5);
     assertThat(b).doesNotContain("E"); // plain numbers, no exponent

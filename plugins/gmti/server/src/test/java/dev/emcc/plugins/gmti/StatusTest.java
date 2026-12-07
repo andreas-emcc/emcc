@@ -143,7 +143,7 @@ class StatusTest {
         && part("server").contains("]: listening, 0 clients"));
     assertThat(status()).contains("off [in tcp-client to 127.0.0.1:9]: switched off");
     assertThat(status()).contains("link bad: needs a host");
-    assertThat(part("up")).startsWith("up [in udp on 127.0.0.1:").endsWith("]: up, 0 packets, 0 dwells, 0 reports a minute, 0 platforms");
+    assertThat(part("up")).as("its first minute, said so (M10, N4)").matches("up \\[in udp on 127\\.0\\.0\\.1:\\d+\\]: up, 0 packets, 0 dwells, 0 reports in \\d+ s, 0 platforms");
     assertThat(ctx.effectiveStatus().state()).as("a link down and a bad one").isEqualTo(PluginState.DEGRADED);
 
     useLinks(udpIn("up", "")); // a new port: the link restarts
@@ -207,7 +207,7 @@ class StatusTest {
     ctx.channels().deliver(channel,
         new ChannelItem.SensorReport(UUID.randomUUID(), SENSOR, Instant.parse("2026-11-07T10:00:00Z"), area, List.of(secret, far), sensor));
     ctx.runUntilIdle();
-    await(() -> status().contains("1 dwells sent a minute"));
+    await(() -> status().contains("1 dwells sent in "));
     assertThat(task("sim-out").counter("detections above highest")).isEqualTo(1);
     assertThat(task("sim-out").counter("not held: D26")).as("a circle of 2 000 km").isEqualTo(1);
     assertThat(task("sim-out").counter("beyond reach")).as("the detection at 1 000 km").isEqualTo(1);
@@ -225,17 +225,38 @@ class StatusTest {
     await(() -> status().contains("]: up"));
     receive("feed", packet(header(5, 1), true, 4));
     receive("feed", packet(header(5, 1), true, 2));
-    assertThat(status()).contains("up, 2 packets, 2 dwells, 6 reports a minute");
+    assertThat(status()).as("M10, N4: the first minute says so").contains("up, 2 packets, 2 dwells, 6 reports in 1 s");
     ctx.advance(Duration.ofSeconds(30));
     ctx.runUntilIdle();
     receive("feed", packet(header(5, 1), true, 1));
-    assertThat(status()).contains("up, 3 packets, 3 dwells, 7 reports a minute");
+    assertThat(status()).contains("up, 3 packets, 3 dwells, 7 reports in 30 s");
     ctx.advance(Duration.ofSeconds(31));
     ctx.runUntilIdle();
     assertThat(status()).as("the first two are a minute old").contains("up, 1 packets, 1 dwells, 1 reports a minute");
     ctx.advance(Duration.ofSeconds(60));
     ctx.runUntilIdle();
     assertThat(status()).contains("up, 0 packets, 0 dwells, 0 reports a minute, 1 platforms");
+  }
+
+  @Test
+  void aUdpInLinksUnusedPortIsNamedInTheStatusAndWarnedOfOnce() throws Exception {
+    String feed = udpIn("feed", ""); // the same listening port throughout: the link never reconnects
+    String with = feed.substring(0, feed.length() - 1);
+    useLinks(with + ",\"port\":46002}");
+    await(() -> part("feed").contains("]: up, "));
+    assertThat(part("feed")).as("the link runs, on its listening port").matches("feed \\[in udp on 127\\.0\\.0\\.1:\\d+, Port 46002 is not used\\]: up, .*");
+    assertThat(ctx.effectiveStatus().state()).as("the link works as it is set").isEqualTo(PluginState.OK);
+    assertThat(warnings("its Port 46002 is not used")).hasSize(1);
+
+    useLinks(with + ",\"port\":46002,\"maxReportsPerDwell\":5}");
+    assertThat(warnings("is not used")).as("another setting changed: no second warning").hasSize(1);
+    useLinks(with + ",\"port\":46003}");
+    assertThat(part("feed")).contains(", Port 46003 is not used]: up, ");
+    assertThat(warnings("is not used")).as("the port changed").hasSize(2);
+
+    useLinks(feed);
+    assertThat(part("feed")).as("cleared").matches("feed \\[in udp on 127\\.0\\.0\\.1:\\d+\\]: up, .*");
+    assertThat(warnings("is not used")).hasSize(2);
   }
 
   @Test

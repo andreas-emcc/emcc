@@ -2,7 +2,7 @@
   "id": "gmti",
   "name": "GMTI",
   "version": "0.1.0",
-  "sdkVersion": "^1.8.0",
+  "sdkVersion": "^1.11.0",
   "kind": "general",
   "category": "data-links",
   "icon": "Radar",
@@ -90,7 +90,7 @@
         "title": "Links",
         "description": "The GMTI links, one entry per link: each receives STANAG 4607 into a layer (in), or sends the simulator's GMTI sensor reports (out). Without an entry the plugin does nothing. The form shows the fields the link's mode and direction use.",
         "type": "array",
-        "x-emc2": { "hint": "Each link receives STANAG 4607 (in) or sends the simulator's reports (out)", "item": {"name": "name", "noun": "link", "state": "enabled", "columns": ["direction", "mode", "host", "port"]} },
+        "x-emc2": { "hint": "Each link receives STANAG 4607 (in) or sends the simulator's reports (out)", "item": {"name": "name", "noun": "link", "state": "enabled", "columns": ["direction", "mode", "host", { "label": "Port", "show": ["/port", "/listen/port"] }]} },
         "default": [],
         "items": {
           "type": "object",
@@ -115,13 +115,13 @@
             "mode": { "title": "Mode", "description": "tcp-client: connects to a sensor, a ground station or a replay that serves 4607 packets over TCP. tcp-server: peers connect to this server. udp: one packet per datagram.", "enum": ["tcp-client", "tcp-server", "udp"], "default": "tcp-client", "x-emc2": { "hint": "A TCP client of a sender, a TCP server for peers, or UDP" } },
             "direction": { "title": "Direction", "description": "in: receives 4607 and writes the platforms, their dwell areas and the detections into the target layer. out: an output channel that sends the simulator's GMTI sensor reports as 4607.", "enum": ["in", "out"], "default": "in", "x-emc2": { "hint": "in: draws what it receives; out: sends the simulator's sensor reports" } },
             "edition": { "title": "Edition", "description": "out: the STANAG 4607 edition the packets follow. edition-3: STANAG 4607 Edition 3 (2010), version \"30\". edition-4: AEDP-4607 Edition A Version 1 (STANAG 4607 Edition 4, 2024), version \"41\", with job ID 0 in packets without a dwell. The bytes are otherwise the same; in links read both.", "enum": ["edition-3", "edition-4"], "default": "edition-3", "x-emc2": { "hint": "edition-3 sends version \"30\" (2010); edition-4 sends \"41\" (2024)", "visibleWhen": { "property": "direction", "in": ["out"] } } },
-            "host": { "title": "Host", "description": "tcp-client: the peer's host. udp out: where to send (a multicast group allowed).", "type": "string", "minLength": 1, "maxLength": 253, "x-emc2": { "visibleWhen": { "property": "mode", "in": ["tcp-client", "udp"] } } },
-            "port": { "title": "Port", "description": "The peer's port (tcp-client, udp out).", "type": "integer", "minimum": 1, "maximum": 65535, "x-emc2": { "visibleWhen": { "property": "mode", "in": ["tcp-client", "udp"] } } },
+            "host": { "title": "Host", "description": "tcp-client: the peer's host. udp out: where to send (a multicast group allowed).", "type": "string", "minLength": 1, "maxLength": 253, "x-emc2": { "visibleWhen": { "anyOf": [{ "property": "mode", "in": ["tcp-client"] }, { "allOf": [{ "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["out"] }] }] } } },
+            "port": { "title": "Port", "description": "The peer's port (tcp-client, udp out).", "type": "integer", "minimum": 1, "maximum": 65535, "x-emc2": { "visibleWhen": { "anyOf": [{ "property": "mode", "in": ["tcp-client"] }, { "allOf": [{ "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["out"] }] }] } } },
             "listen": {
               "title": "Listen on",
               "description": "tcp-server and udp in: where to listen. The address defaults to 127.0.0.1 (only this computer); an administrator sets another address, or 0.0.0.0, to listen on the network.",
               "type": "object",
-              "x-emc2": { "hint": "127.0.0.1 listens on this computer only; 0.0.0.0 on the network", "visibleWhen": { "property": "mode", "in": ["tcp-server", "udp"] } },
+              "x-emc2": { "hint": "127.0.0.1 listens on this computer only; 0.0.0.0 on the network", "visibleWhen": { "anyOf": [{ "property": "mode", "in": ["tcp-server"] }, { "allOf": [{ "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["in"] }] }] } },
               "required": ["port"],
               "additionalProperties": false,
               "properties": {
@@ -129,7 +129,7 @@
                 "port": { "title": "Port", "description": "The local port to listen on.", "type": "integer", "minimum": 1, "maximum": 65535 }
               }
             },
-            "multicastGroup": { "title": "Multicast group", "description": "udp in: the multicast group to join (224.0.0.0 to 239.255.255.255), received on the listen port. Absent: unicast.", "type": "string", "minLength": 7, "maxLength": 45, "x-emc2": { "hint": "A group to join, 224.0.0.0 to 239.255.255.255; empty for unicast", "visibleWhen": { "property": "mode", "in": ["udp"] } } },
+            "multicastGroup": { "title": "Multicast group", "description": "udp in: the multicast group to join (224.0.0.0 to 239.255.255.255), received on the listen port. Absent: unicast.", "type": "string", "minLength": 7, "maxLength": 45, "x-emc2": { "hint": "A group to join, 224.0.0.0 to 239.255.255.255; empty for unicast", "visibleWhen": { "allOf": [{ "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["in"] }] } } },
             "multicastInterface": { "title": "Multicast interface", "description": "udp: the network interface that joins the group (in) or sends to it (out), by name or address, e.g. 127.0.0.1 for this computer only. Absent: the system's choice.", "type": "string", "minLength": 1, "maxLength": 256, "x-emc2": { "hint": "The interface for the group, by name or address; empty: the system's", "visibleWhen": { "property": "mode", "in": ["udp"] } } },
             "idleSeconds": { "title": "Reconnect when idle", "description": "in over TCP: the link connects again when nothing has come for this long. 0: never.", "type": "integer", "minimum": 0, "maximum": 86400, "default": 120, "x-emc2": { "hint": "Over TCP: connect again after this long without data; 0: never", "unit": "s" } },
             "enabled": { "title": "Enabled", "description": "Whether the plugin runs this link.", "type": "boolean", "default": true },

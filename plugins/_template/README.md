@@ -21,7 +21,7 @@ The server part also holds the **transport pattern for in/out plugins** in its `
 | Name | Default | Meaning |
 |---|---|---|
 | `greeting` | `Hello from the template` | The text the endpoint and the panel show |
-| `links` | none | The links: `name`, `mode` (`tcp-client`, `tcp-server`, `udp`), `direction` (`in`, `out`, `both`), `host` and `port` (the peer), `tls` and `tlsCredential` (a TCP client's TLS; an empty credential means the link's name, ADR-0062), `listen` (`address`, loopback by default, and `port`), `idleSeconds` (120), `enabled` |
+| `links` | none | The links: `name`, `mode` (`tcp-client`, `tcp-server`, `udp`), `direction` (`in`, `out`, `both`), `host` and `port` (the peer; shown for a TCP client or a UDP link that sends, by a condition on mode and direction, SDK 1.11.0), `tls` and `tlsCredential` (a TCP client's TLS; an empty credential means the link's name, ADR-0062), `listen` (`address`, loopback by default, and `port`; shown for a TCP server or a UDP link that receives, and in the table's Listen port column), `idleSeconds` (120), `enabled` |
 
 ## Messages and services
 

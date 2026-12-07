@@ -7,6 +7,7 @@
 //     (for licences whose text names the copyright holder, e.g. ASM's BSD-3-Clause), or else the standard
 //     text of its licence (Apache-2.0 from the project's own LICENSE, EPL-2.0 from a shipped jar that
 //     carries it), marked as added, with the copyright holder and source named in its POM or package.json.
+//   - ECore's own data (DATA_SETS entries without a plugin: the 3D models, CR-0059), always.
 //   - Data that installed plugins ship (DATA_SETS in licenses.mjs, e.g. Natural Earth, CR-0009), with its
 //     text from tools/third-party-texts/, when the plugin is in build/plugins/ (T-044).
 //   - The Java runtime of a release zip keeps its own texts in runtime/legal/ (CR-0008).
@@ -135,7 +136,7 @@ export function collect(keptDir = KEPT_TEXTS, pluginsDir = join(root, 'build', '
 
   // Data shipped by installed plugins, each with its text kept in tools/third-party-texts/.
   for (const set of DATA_SETS) {
-    if (!existsSync(join(pluginsDir, set.plugin))) continue;
+    if (set.plugin && !existsSync(join(pluginsDir, set.plugin))) continue;
     const file = join(keptDir, set.text);
     packages.push({ ecosystem: 'data', name: set.name, license: set.license, texts: existsSync(file) ? [{ file: set.text, text: clean(readFileSync(file, 'utf8')) }] : [], origin: () => ({}) });
   }

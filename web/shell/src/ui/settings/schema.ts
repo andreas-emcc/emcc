@@ -26,8 +26,18 @@
  * {@link fieldHint} (a short hint, the rest behind an info button), {@link fieldWidth} (short fields
  * side by side) and `x-emc2.unit`; each object its {@link formSections} (the unheaded first section,
  * the groups, the nested objects, the advanced groups).
+ *
+ * SDK 1.10.0 (CR-0056 parts 1 and 2): a group's `presets` come with its {@link FormSection}; a property's
+ * `x-emc2.field` is {@link Common.drawn}.
+ *
+ * SDK 1.11.0 (CR-0060 part 1, owner ALQ A): `enabledWhen` and `visibleWhen` may be `allOf` or `anyOf` of
+ * conditions; the SDK's `settingsConditionHolds` decides whether one holds and whether the form can use
+ * it at all, as a whole. The note says the condition in words ({@link When.words}).
  */
-import { fieldHint, fieldWidth, formSections, type FieldWidth, type FormSection } from '@emc2/plugin-sdk';
+import {
+  fieldHint, fieldWidth, formSections, settingsConditionHolds, MAX_CONDITION_DEPTH, MAX_CONDITION_ENTRIES, MIN_CONDITION_ENTRIES,
+  type FieldWidth, type FormSection, type SettingsCondition, type SettingsSchema,
+} from '@emc2/plugin-sdk';
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 export type JsonObject = { readonly [key: string]: Json };
@@ -45,6 +55,11 @@ interface Common {
   readonly width: FieldWidth;
   /** Part E: `x-emc2.unit`, shown after a number. */
   readonly unit: string | undefined;
+  /**
+   * SDK 1.10.0 (CR-0056 part 2): `x-emc2.field`, the name of the field the plugin's web part draws in this one's
+   * place; without its component, the generated input.
+   */
+  readonly drawn?: string;
 }
 
 export type Field =
@@ -96,18 +111,23 @@ export interface Property {
   readonly name: string;
   readonly required: boolean;
   readonly field: Field;
-  /** SDK 1.3.0: enabled only while the sibling `property`'s value is in `in` ({@link isEnabled}). */
-  readonly enabledWhen?: EnabledWhen;
-  /** SDK 1.5.0 part 4: shown only while the sibling `property`'s value is in `in` ({@link isVisible}). */
-  readonly visibleWhen?: EnabledWhen;
+  /** SDK 1.3.0: enabled only while its condition holds ({@link isEnabled}). */
+  readonly enabledWhen?: When;
+  /** SDK 1.5.0 part 4: shown only while its condition holds ({@link isVisible}). */
+  readonly visibleWhen?: When;
 }
 
-export interface EnabledWhen {
-  /** The sibling it depends on, with its label and default. */
-  readonly property: string;
-  readonly label: string;
-  readonly default: Json | undefined;
-  readonly in: readonly Json[];
+/** A usable `enabledWhen` or `visibleWhen`: one sibling's value (SDK 1.3.0), or `allOf` or `anyOf` of conditions (SDK 1.11.0). */
+export interface When {
+  readonly condition: SettingsCondition;
+  /** The schemas of the field and its siblings, for `settingsConditionHolds`. */
+  readonly siblings: Readonly<Record<string, SettingsSchema>>;
+  /** The field's own property. */
+  readonly self: string;
+  /** The condition in words, with the siblings' labels: "Mode is udp", "Mode is tcp-client or (Mode is udp and Direction is out)". */
+  readonly words: string;
+  /** The siblings it names, each once, in order. */
+  readonly properties: readonly string[];
 }
 
 /** Told of an `x-emc2.enabledWhen` or `visibleWhen` the form cannot use: where it is in the schema (a JSON Pointer), and why. */
@@ -119,25 +139,76 @@ type WhenKey = 'enabledWhen' | 'visibleWhen';
  * `x-emc2.enabledWhen` or `visibleWhen` of `schema`, if the form can use it among `siblings` (the
  * object's properties); a string saying why not; or undefined when there is none.
  */
-function whenOf(key: WhenKey, name: string, schema: unknown, siblings: Record<string, unknown>): EnabledWhen | string | undefined {
+function whenOf(key: WhenKey, name: string, schema: unknown, siblings: Record<string, unknown>): When | string | undefined {
   const ext = isObject(schema) ? schema['x-emc2'] : undefined;
   if (!isObject(ext) || !(key in ext)) return undefined;
-  const when = ext[key];
-  if (!isObject(when)) return 'it is not an object';
-  if (typeof when.property !== 'string') return 'its "property" is not a string';
-  if (when.property === name) return 'it names the field itself';
-  const sibling = Object.hasOwn(siblings, when.property) ? siblings[when.property] : undefined;
-  if (!isObject(sibling)) return `there is no field "${when.property}" beside it`;
-  const values = Array.isArray(when.in) ? when.in.filter((v): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v)) : [];
-  if (values.length === 0) return 'its "in" holds no strings, numbers or booleans';
-  return { property: when.property, label: str(sibling.title) ?? labelOf(when.property), default: sibling.default as Json | undefined, in: values };
+  const condition = ext[key];
+  const schemas = siblings as Readonly<Record<string, SettingsSchema>>;
+  if (settingsConditionHolds(condition, {}, schemas, name) === null) return whyNot(condition, name, siblings);
+  const usable = condition as SettingsCondition;
+  return { condition: usable, siblings: schemas, self: name, words: wordsOf(usable, siblings), properties: [...new Set(namedIn(usable))] };
 }
 
-/** Whether `when` holds in `value`, the object that holds the field and its sibling; true without one. */
-function holds(when: EnabledWhen | undefined, value: JsonObject): boolean {
-  if (when === undefined) return true;
-  const sibling = Object.hasOwn(value, when.property) ? value[when.property] : when.default;
-  return sibling === undefined || when.in.some((v) => sameJson(v, sibling));
+const compoundOf = (c: Record<string, unknown>) => (['allOf', 'anyOf'] as const).find((k) => Object.hasOwn(c, k));
+
+/**
+ * Why the form cannot use `condition`, for the warning: a leaf's reason, or the first entry of a compound
+ * that cannot be used alone, by its place ("anyOf/1: …"); else what a compound needs.
+ */
+function whyNot(condition: unknown, name: string, siblings: Record<string, unknown>): string {
+  if (!isObject(condition)) return 'it is not an object';
+  const compound = compoundOf(condition);
+  if (compound !== undefined) {
+    const entries = condition[compound];
+    if (Array.isArray(entries)) {
+      for (const [i, entry] of entries.entries()) {
+        if (settingsConditionHolds(entry, {}, siblings as Readonly<Record<string, SettingsSchema>>, name) === null) {
+          return `${compound}/${String(i)}: ${whyNot(entry, name, siblings)}`;
+        }
+      }
+    }
+    return `its ${compound} needs ${String(MIN_CONDITION_ENTRIES)} to ${String(MAX_CONDITION_ENTRIES)} conditions and nothing beside it, `
+      + `nested at most ${String(MAX_CONDITION_DEPTH)} levels`;
+  }
+  if (typeof condition.property !== 'string') return 'its "property" is not a string';
+  if (condition.property === name) return 'it names the field itself';
+  if (!isObject(Object.hasOwn(siblings, condition.property) ? siblings[condition.property] : undefined)) return `there is no field "${condition.property}" beside it`;
+  if (!Array.isArray(condition.in) || condition.in.length === 0) return 'its "in" holds no strings, numbers or booleans';
+  if (condition.in.some((v) => !['string', 'number', 'boolean'].includes(typeof v))) return 'its "in" holds a value that is not a string, number or boolean';
+  if (Object.keys(condition).some((k) => k !== 'property' && k !== 'in')) return 'it has a key other than "property" and "in"';
+  return 'it is not a condition the form can use';
+}
+
+const isLeaf = (c: SettingsCondition): c is Extract<SettingsCondition, { readonly property: string }> => 'property' in c;
+const entriesOf = (c: SettingsCondition): readonly SettingsCondition[] => ('allOf' in c ? c.allOf : 'anyOf' in c ? c.anyOf : []);
+
+/** The siblings a usable condition names, in order, with repeats. */
+function namedIn(c: SettingsCondition): string[] {
+  return isLeaf(c) ? [c.property] : entriesOf(c).flatMap(namedIn);
+}
+
+/**
+ * A usable condition in words: "Direction is in or both"; an `allOf`'s parts joined by "and", an
+ * `anyOf`'s by "or", a nested compound in brackets, and so is a leaf of several values inside an `allOf`.
+ */
+function wordsOf(c: SettingsCondition, siblings: Record<string, unknown>): string {
+  if (isLeaf(c)) {
+    const sibling = siblings[c.property];
+    const label = (isObject(sibling) ? str(sibling.title) : undefined) ?? labelOf(c.property);
+    const values = c.in.map((v) => (typeof v === 'string' ? v : JSON.stringify(v)));
+    const listed = values.length === 1 ? values[0] : `${values.slice(0, -1).join(', ')} or ${values.at(-1) ?? ''}`;
+    return `${label} is ${listed ?? ''}`;
+  }
+  const all = 'allOf' in c;
+  return entriesOf(c).map((e) => {
+    const words = wordsOf(e, siblings);
+    return !isLeaf(e) || (all && e.in.length > 1) ? `(${words})` : words;
+  }).join(all ? ' and ' : ' or ');
+}
+
+/** Whether `when` holds in `value`, the object that holds the field and its siblings; true without one. */
+function holds(when: When | undefined, value: JsonObject): boolean {
+  return when === undefined || settingsConditionHolds(when.condition, value, when.siblings, when.self) !== false;
 }
 
 /** Whether `property` is enabled in `value`, the object that holds it and its sibling (SDK 1.3.0, `enabledWhen`). */
@@ -203,6 +274,7 @@ export function fieldOf(schema: unknown, label: string, unusable?: Unusable, pat
     more: help.more,
     width: fieldWidth(s),
     unit: str(ext.unit),
+    ...optional('drawn', str(ext.field)),
   };
   if (!isObject(schema) || unsupported(s)) return { ...common, kind: 'json' };
   if (Array.isArray(s.enum)) {

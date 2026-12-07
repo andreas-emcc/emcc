@@ -1,7 +1,16 @@
-import { createContext } from 'react';
+import type { SettingsFieldProps } from '@emc2/plugin-sdk';
+import { createContext, type ComponentType } from 'react';
 import type { KnownLayers } from '../../layers/known.ts';
 import type { LayerCreator } from '../../layers/creator.ts';
 import type { CredentialNames } from './credentials.ts';
+
+/** SDK 1.10.0 (CR-0056 part 2): the settings fields a plugin's web part draws, in that plugin's form. */
+export interface DrawnFields {
+  /** The plugin whose form it is, for the log when a component throws. */
+  readonly pluginId: string;
+  /** The component registered for `name`, with a key new for each registration; null without one (the generated input then). */
+  readonly component: (name: string) => { readonly key: string; readonly component: ComponentType<SettingsFieldProps> } | null;
+}
 
 export interface FormContextValue {
   /** Prefix of the form's DOM ids. */
@@ -26,10 +35,12 @@ export interface FormContextValue {
   readonly creator: LayerCreator | null;
   /** ADR-0062 (M9 C3): the TLS credentials' names a `tls-credential` field offers; null where the form has none (a text field then). */
   readonly credentials: CredentialNames | null;
+  /** SDK 1.10.0: the fields the plugin draws; null where the form has none (every field generated). */
+  readonly drawn: DrawnFields | null;
 }
 
 export const FormContext = createContext<FormContextValue>({
-  idPrefix: 'settings', problemsAt: () => [], problemsUnder: () => [], needsAttention: () => false, setInvalid: () => undefined, layers: null, creator: null, credentials: null,
+  idPrefix: 'settings', problemsAt: () => [], problemsUnder: () => [], needsAttention: () => false, setInvalid: () => undefined, layers: null, creator: null, credentials: null, drawn: null,
 });
 
 /** The DOM id of the input at `pointer`. */

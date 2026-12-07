@@ -288,6 +288,40 @@ class SensorsTest {
     assertThat(reports(VISTA).stream().filter(r -> r.sensorId().equals(hawk)).reduce((a, b) -> b).orElseThrow().sensor().mission()).isNull();
   }
 
+  // ---------------------------------------------------------------- criteria 78 and 79 (M10)
+
+  @Test
+  @DisplayName("Criteria 78 and 79 (M10, function 51): a radar's Name is each report's Sensor.name and the list's; empty, the platform's; too long or a control character refused, named; it survives a restart")
+  void aRadarsName() {
+    UUID hawk = track(HERE, "Hawk 1", 45.0, 120.0);
+    rig.started();
+    offer(VISTA, "VISTA (out)", 511_980.0, ChannelKind.SENSOR_REPORTS);
+    Rig.ok(sensor(hawk, "\"create\": true, \"outputs\": [\"gmti/vista-out\"]"));
+    assertThat(sensors()).contains("\"name\":\"Hawk 1\"", "\"name\":null");
+    Rig.ok(sensor(hawk, "\"name\": \"  Hawk radar \""));
+    assertThat(sensors()).contains("\"name\":\"Hawk radar\"").doesNotContain("\"name\":\"Hawk 1\"");
+    run();
+    rig.seconds(10);
+    List<ChannelItem.SensorReport> named = reports(VISTA);
+    assertThat(named).isNotEmpty().allSatisfy(r -> assertThat(r.sensor().name()).isEqualTo("Hawk radar"));
+    for (String bad : List.of("\"" + "R".repeat(65) + "\"", "\"Hawk\\tradar\"", "\"Hawk\\u0085\"", "12")) { // JSON escapes: a tab and a C1 control
+      FakeHttpExchange refused = sensor(hawk, "\"name\": " + bad);
+      assertThat(refused.reply().status()).as(bad).isEqualTo(400);
+      assertThat(refused.reply().body().toUtf8()).as(bad).contains("\"field\":\"name\"");
+    }
+    Rig.ok(sensor(hawk, "\"name\": \"\""));
+    assertThat(sensors()).contains("\"name\":\"Hawk 1\"", "\"name\":null");
+    int before = reports(VISTA).size();
+    rig.seconds(10);
+    assertThat(reports(VISTA).subList(before, reports(VISTA).size())).isNotEmpty().allSatisfy(r -> assertThat(r.sensor().name()).isEqualTo("Hawk 1"));
+    Rig.ok(sensor(hawk, "\"name\": \"" + "R".repeat(64) + "\""));
+    rig.seconds(1); // the next tick saves (A22)
+    rig.ctx.store().restart();
+    rig.ctx.restart(rig.engine());
+    rig.ctx.runUntilIdle();
+    assertThat(sensors()).contains("\"name\":\"" + "R".repeat(64) + "\"");
+  }
+
   // ---------------------------------------------------------------- criterion 48
 
   @Test

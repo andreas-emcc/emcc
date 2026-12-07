@@ -228,6 +228,15 @@ body,
   min-width: 24ch;
 }
 
+/* M10 C3: the help menu's Status, what the Status panel showed, with its Close button after it. */
+.help-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 32ch;
+  max-width: 48ch;
+}
+
 /* The setups control (setups/SetupsControl.tsx): its menu is the SDK's Popover, in the top layer,
    placed below the control; the width bounds use units that are not tokens, as the bookmarks menu's. */
 .setups-control {
@@ -283,6 +292,81 @@ body,
 
 .top-bar .no-login {
   max-width: 420px;
+}
+
+/* The end's controls, rendered once into one element that the bar or the More popover holds (the UXA's
+   docs/ux/narrow-top-bar.md): the element itself adds no box, so the controls lay out as the holder's children. */
+.top-bar-controls {
+  display: contents;
+}
+
+.top-bar-more-control {
+  flex: none;
+}
+
+/* The More popover's body: the end's controls in one column, in the bar's order. */
+.top-bar-more-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 12rem;
+}
+
+.top-bar-more-popover .top-bar-items {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* Each row's button as wide as the row, its content at the start (the UXA, 2026-11-25), so the hover covers the
+   row; a plugin item's own wrapper stretches with it. */
+.top-bar-more-popover .top-bar-item > * {
+  width: 100%;
+}
+
+.top-bar-more-popover .top-bar-controls > * > button,
+.top-bar-more-popover .top-bar-item > * > .emc2-button {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* Below 760 px: one row; the tabs scroll sideways in their strip, never the page, with no scroll bar drawn; the
+   "No login" mark is cut to its bold words, the sentence kept for screen readers and as the tooltip. */
+@media (max-width: 760px) {
+  .view-nav {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view-tabs {
+    flex-wrap: nowrap;
+  }
+
+  .view-tab {
+    flex: none;
+  }
+
+  .top-bar-end {
+    flex: none;
+  }
+
+  .top-bar .no-login {
+    flex: none;
+  }
+
+  .no-login-full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* ---- Views ---- */
@@ -406,6 +490,18 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A narrow window (a phone at 375 px; the UXA's U1 check): the list above the entry, each the window's width.
+   minmax(0, 1fr) lets the entry shrink below its content's width instead of widening the page. */
+@media (max-width: 760px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-list-card {
+    position: static;
+  }
 }
 
 /* ---- Settings: the entries' content ---- */
@@ -747,6 +843,11 @@ body,
   pointer-events: none;
 }
 
+/* C4 (CR-0056 part 5): hidden while Settings or Monitor is shown, kept mounted. */
+.overlays[hidden] {
+  display: none;
+}
+
 .overlay {
   pointer-events: auto;
 }
@@ -864,6 +965,11 @@ body,
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* A collapsed pane's body stays mounted but is not drawn: the display above would otherwise beat [hidden]. */
+.pane-body[hidden] {
+  display: none;
 }
 
 .pane-body > .panel {
@@ -992,6 +1098,65 @@ body,
   right: 0;
   left: 0;
   height: 6px;
+}
+
+/* Below 760 px (the UXA's docs/ux/narrow-view.md): the map keeps the whole width. The side panes lie over it from
+   their edges, the full height: collapsed, their strips; open (.pane.over, one at a time), min(320px, 100% - 56px)
+   wide, the 56 px beside it showing the map. The bottom pane is at most 40 % of the height, its tabs scrolling
+   sideways in their strip when they do not fit. The strips stop above the bottom pane (--shell-narrow-bottom, its
+   height, set by Workspace.tsx), and the map's overlays keep clear of a strip's side; the map runs under them. */
+.workspace.narrow {
+  position: relative;
+}
+
+.workspace.narrow > .pane-left,
+.workspace.narrow > .pane-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+}
+
+.workspace.narrow > .pane-left {
+  left: 0;
+}
+
+.workspace.narrow > .pane-right {
+  right: 0;
+}
+
+.workspace.narrow > .pane.over {
+  width: min(320px, 100% - 56px);
+}
+
+.workspace.narrow > .pane-collapsed {
+  bottom: var(--shell-narrow-bottom, 0px);
+}
+
+.workspace.narrow.strip-left .overlays-top-left,
+.workspace.narrow.strip-left .overlays-bottom-left {
+  left: calc(var(--emc2-size-row) + 6px);
+}
+
+.workspace.narrow.strip-right .overlays-top-right,
+.workspace.narrow.strip-right .overlays-bottom-right {
+  right: calc(var(--emc2-size-row) + 6px);
+}
+
+.workspace.narrow .pane-bottom {
+  max-height: 40%;
+}
+
+.workspace.narrow .bottom-tabs {
+  scrollbar-width: none;
+}
+
+.workspace.narrow .bottom-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace.narrow .bottom-tab {
+  flex: none;
 }
 
 .plugin-name {

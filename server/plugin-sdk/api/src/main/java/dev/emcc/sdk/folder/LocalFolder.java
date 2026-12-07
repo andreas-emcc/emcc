@@ -54,6 +54,15 @@ public interface LocalFolder {
   /** The most calls of one plugin in progress at a time, over all its folders. */
   int MAX_CONCURRENT_CALLS = 8;
 
+  /** SDK 1.10.0: the most bytes of samples one {@link #readGeoTiff} answers, 64 MiB, as {@link #MAX_READ_BYTES}. */
+  int MAX_RASTER_BYTES = 64 * 1024 * 1024;
+
+  /**
+   * SDK 1.10.0: the most bytes of tiles or strips one {@link #readGeoTiff} decodes, 256 MiB. A file
+   * written as one large strip may be refused this way; a tiled file is not.
+   */
+  long MAX_DECODE_BYTES = 256L * 1024 * 1024;
+
   /**
    * SDK 1.6.0 (CR-0041 part H): the marker of a folder setting relative to the emcc folder, e.g.
    * {@code %emcc%/settings/terrain}. {@code %emcc%\} is accepted too. ECore resolves it.
@@ -100,4 +109,34 @@ public interface LocalFolder {
    */
   <M extends Message> void read(
       String relativePath, long offset, int length, Duration timeout, WorkerRef<M> target, Function<FolderResult, ? extends M> toMessage);
+
+  /**
+   * SDK 1.10.0 (CR-0056 part 3; owner TQ1 A): what a GeoTIFF holds, without its pixels: a {@link
+   * GeoTiffResult.Info} with its size, bands, sample type, no-data value and {@link
+   * dev.emcc.sdk.geo.GeoReference}. The same rules as {@link #read}: the path relative and
+   * confined, ECore's threads, the timeout, counted in {@link #MAX_CONCURRENT_CALLS}. ECore reads
+   * the file with {@link GeoTiffReader}, the SDK's own code; the plugin never decodes a file itself.
+   *
+   * <p>Callable through a compute task's {@code folders()} too; the result goes to {@code target}.
+   * Abstract since the 1.10.0 freeze (owner AJF A, 2026-11-25); before it, a default that threw.
+   *
+   * @param relativePath the file, relative to the folder
+   * @param timeout positive; {@link GeoTiffResult.Reason#TIMEOUT} after it
+   */
+  <M extends Message> void geoTiffInfo(String relativePath, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage);
+
+  /**
+   * SDK 1.10.0 (CR-0056 part 3; owner TQ1 A): the samples of one region of a GeoTIFF, a {@link
+   * GeoTiffResult.Raster}, with the region's own {@link dev.emcc.sdk.geo.GeoReference}. ECore
+   * decodes only the tiles or strips the region touches, at most {@link #MAX_DECODE_BYTES}, and
+   * answers at most {@link #MAX_RASTER_BYTES}; else {@link GeoTiffResult.Reason#TOO_LARGE}. The
+   * file itself may be larger than {@link #MAX_READ_BYTES}. The same rules as {@link #geoTiffInfo}.
+   * Abstract since the 1.10.0 freeze; before it, a default that threw.
+   *
+   * @param relativePath the file, relative to the folder
+   * @param region the pixel window and step, clamped to the image
+   * @param timeout positive; {@link GeoTiffResult.Reason#TIMEOUT} after it
+   */
+  <M extends Message> void readGeoTiff(
+      String relativePath, GeoTiffRegion region, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage);
 }

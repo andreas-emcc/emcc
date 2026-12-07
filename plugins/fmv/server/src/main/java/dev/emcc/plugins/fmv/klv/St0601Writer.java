@@ -30,6 +30,15 @@ public final class St0601Writer {
 
   private static final int INT16_OUT_OF_RANGE = 0x8000;
 
+  /** The offset corners' range, ±0.075° of latitude or longitude from the frame centre (tags 26 to 33). */
+  public static final double OFFSET_RANGE = 0.075;
+
+  /** "N/A (Off-Earth)" in the offset corners (ST 0601.14 section 8.26). */
+  public static final int OFFSET_OFF_EARTH = 0x8000;
+
+  /** "N/A (Off-Earth)" in the full corners, tags 82 to 89 (section 8.82), and in tags 23 and 24. */
+  public static final long FULL_OFF_EARTH = 0x8000_0000L;
+
   private St0601Writer() {}
 
   /**
@@ -43,6 +52,21 @@ public final class St0601Writer {
    * @param classifyingCountry ST 0102's classifying country, e.g. {@code //NATO}
    */
   public static byte[] write(Pose pose, Renderer.@Nullable FrameCentre centre, String platformName, int classification, String classifyingCountry) {
+    return write(pose, centre, null, platformName, classification, classifyingCountry);
+  }
+
+  /**
+   * One set with the frame's corners (brief section 12 function 43; CR-0059 part 5; TQ1 AHR A, TQ2
+   * AHS A): the offset corners, tags 26 to 33, when every corner on the ground lies within
+   * ±{@link #OFFSET_RANGE} of the frame centre; else, or when the frame centre is off the earth, the
+   * full corners, tags 82 to 89, for all four (ST 0601.14 section 8.26.1). A corner off the earth is
+   * "N/A (Off-Earth)" ({@link #OFFSET_OFF_EARTH}, {@link #FULL_OFF_EARTH}; ST 0601.13-28) and does
+   * not count as beyond the range.
+   *
+   * @param corners the frame's corners, or {@code null} to write none
+   */
+  public static byte[] write(Pose pose, Renderer.@Nullable FrameCentre centre, Renderer.@Nullable Corners corners, String platformName, int classification,
+      String classifyingCountry) {
     if (classification < 1 || classification > 5) {
       throw new IllegalArgumentException("ST 0102's classification is 1 to 5: " + classification);
     }
@@ -73,11 +97,26 @@ public final class St0601Writer {
       item(b, 24, int32(centre.lon(), 180));
       item(b, 25, altitude(centre.height()));
     } else {
-      item(b, 23, unsigned(0x8000_0000L, 4));
-      item(b, 24, unsigned(0x8000_0000L, 4));
+      item(b, 23, unsigned(FULL_OFF_EARTH, 4));
+      item(b, 24, unsigned(FULL_OFF_EARTH, 4));
+    }
+    boolean full = corners != null && full(centre, corners);
+    if (corners != null && !full) { // after 25 (section 6.1: the order does not matter, but tag 2 first and the checksum last)
+      int tag = 26;
+      for (Renderer.FrameCentre c : corners.inOrder()) {
+        item(b, tag++, c == null ? unsigned(OFFSET_OFF_EARTH, 2) : offset(c.lat() - java.util.Objects.requireNonNull(centre).lat()));
+        item(b, tag++, c == null ? unsigned(OFFSET_OFF_EARTH, 2) : offset(c.lon() - centre.lon()));
+      }
     }
     item(b, 48, security(classification, classifyingCountry));
     item(b, 65, new byte[] {VERSION});
+    if (corners != null && full) { // after 65, before the checksum
+      int tag = 82;
+      for (Renderer.FrameCentre c : corners.inOrder()) {
+        item(b, tag++, c == null ? unsigned(FULL_OFF_EARTH, 4) : int32(c.lat(), 90));
+        item(b, tag++, c == null ? unsigned(FULL_OFF_EARTH, 4) : int32(c.lon(), 180));
+      }
+    }
     byte[] items = b.toByteArray();
 
     ByteArrayOutputStream set = new ByteArrayOutputStream();
@@ -91,6 +130,28 @@ public final class St0601Writer {
     set.write(sum >> 8);
     set.write(sum);
     return set.toByteArray();
+  }
+
+  /**
+   * Whether the corners go in the full tags: the frame centre off the earth, or a corner on the ground
+   * beyond the offsets' range. The longitudes are compared as they are, so a footprint across the
+   * antimeridian counts as beyond the range and goes in the full tags: no offset across it is written.
+   */
+  static boolean full(Renderer.@Nullable FrameCentre centre, Renderer.Corners corners) {
+    if (centre == null) {
+      return true;
+    }
+    for (Renderer.FrameCentre c : corners.inOrder()) {
+      if (c != null && !(Math.abs(c.lat() - centre.lat()) <= OFFSET_RANGE && Math.abs(c.lon() - centre.lon()) <= OFFSET_RANGE)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** An offset corner's value: int16 over ±{@link #OFFSET_RANGE}, within it. */
+  private static byte[] offset(double degrees) {
+    return unsigned(Math.round(degrees * 32767 / OFFSET_RANGE) & 0xFFFF, 2);
   }
 
   /** The ST 0102 local set (tag 48's value). */

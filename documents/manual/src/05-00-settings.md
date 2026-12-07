@@ -15,6 +15,10 @@ Above the list is the field **Find a setting**. Write a part of a category's nam
 - **The server checks the values.** When you save, the server checks them. If a value is not allowed, a message at the field says why, and nothing is saved.
 - **One Save for each page.** The foot of a page stays in view at the bottom, however far you scroll. It has **Save** on the right, **Discard** beside it, and on the left the number of changes that you have not saved. Save and Discard are off while there is nothing to save. **Discard** goes back to what is saved.
 - **Unsaved changes are marked.** A category that has changes you have not saved has a number in the list: how many. You can go to another category and come back. The changes wait in the page until you save or discard them.
+- **The state of the plugin.** While a plugin's server part is **not OK**, or is switched off, its page starts, under the heading, with the state that the [Monitor](06-00-monitor.md) shows: a chip, for example **Degraded**, and the reason. Nothing is shown while the plugin is OK. It is a help when a setting is the cause, for example a height folder that cannot be read. The line is read again every two seconds while the page is shown, so it goes when you have put it right. Every user who opens the page sees it, though the Monitor itself is for administrators.
+
+![The state of a plugin at the top of its page](images/settings-plugin-state.png "The Terrain page with the folder set to a folder that does not exist: Degraded, and why.")
+
 - **A list of links is saved link by link.** See "Lists of links" below.
 - **Defaults.** Under each field a short line says what it does, its limits and its default. A small **i** at the end of the line opens a longer text. A star after the name, as in **Name\***, means that the field is required. A setting that you leave empty, or that says "Not set", uses its default.
 - **Groups.** The fields of a page are grouped under headings, for example Connection, Picture and Classification. The arrow at a heading folds the group or opens it. A group named **Advanced** is folded at first. It holds settings that you seldom need to change, and its line says how many settings it holds and that they are all at their defaults.
@@ -66,6 +70,7 @@ The plugins that connect to other systems keep their links in a list: ADS-B, AIS
 | | [Data types](05-03-data-types.md) | When objects expire and are removed |
 | | [Layers](05-04-layers.md) | The classification of each layer, and listing and emptying a layer |
 | | [Labeling](05-22-labeling.md) | Premade security labels |
+| | [Export and import](05-25-export-import.md) | Save the settings to a file, and apply a file from this or another installation |
 | | [Bookmarks](05-08-bookmarks.md) | How many bookmarks a user may have |
 | | [Objects](05-16-objects.md) | The size of a page in the Objects list |
 

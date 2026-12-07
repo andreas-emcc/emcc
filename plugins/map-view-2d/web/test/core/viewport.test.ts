@@ -7,9 +7,9 @@ import { groundResolution, mapToPixel, MAX_EDGE_DEGREES, pixelToMap, resolutionF
 import { textbook } from '../fixtures.ts';
 
 const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
-const mercator = projections[0] as Projection;
-const polar = projections[1] as Projection;
-const south = projections[2] as Projection;
+const mercator = projections.find((p) => p.def.code === 'EPSG:3857') as Projection;
+const polar = projections.find((p) => p.def.code === 'EPSG:3413') as Projection;
+const south = projections.find((p) => p.def.code === 'EPSG:3031') as Projection;
 
 function view(projection: Projection, center: Position, resolution: number, width = 800, height = 600): ViewState {
   const xy = projection.forward(center);

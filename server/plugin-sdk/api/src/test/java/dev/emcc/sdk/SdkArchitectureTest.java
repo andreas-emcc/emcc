@@ -23,8 +23,24 @@ class SdkArchitectureTest {
     classes()
         .should()
         .onlyDependOnClassesThat()
-        .resideInAnyPackage("java..", "javax.net.ssl..", "dev.emcc.sdk..", "org.jspecify.annotations..", "net.sf.geographiclib..")
-        .because("plugins see only the SDK (ADR-0003); the SDK has no third-party dependencies but JSpecify and, inside dev.emcc.sdk.geo, GeographicLib-Java (javax.net.ssl: the JDK's TLS factories for connection tasks, SDK 1.2.0; GeographicLib: CR-0025 part 7)")
+        .resideInAnyPackage("java..", "javax.net.ssl..", "javax.imageio..", "dev.emcc.sdk..", "org.jspecify.annotations..", "net.sf.geographiclib..")
+        .because("plugins see only the SDK (ADR-0003); the SDK has no third-party dependencies but JSpecify and, inside dev.emcc.sdk.geo, GeographicLib-Java (javax.net.ssl: the JDK's TLS factories for connection tasks, SDK 1.2.0; javax.imageio: the JDK's TIFF reader behind GeoTiffReader, SDK 1.10.0; GeographicLib: CR-0025 part 7)")
+        .check(SDK);
+  }
+
+  @Test
+  void imageIoAndAwtStayInTheGeoTiffReader() {
+    com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses()
+        .that()
+        .doNotHaveFullyQualifiedName("dev.emcc.sdk.folder.GeoTiffReader")
+        .and()
+        .doNotHaveFullyQualifiedName("dev.emcc.sdk.folder.GeoTiffReader$Damaged")
+        .and()
+        .doNotHaveFullyQualifiedName("dev.emcc.sdk.folder.GeoTiffReader$Entry")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("javax.imageio..", "java.awt..")
+        .because("the SDK's GeoTIFF decoding is GeoTiffReader's alone, for ECore and the test kit (CR-0056 part 3 point 5)")
         .check(SDK);
   }
 
@@ -70,6 +86,18 @@ class SdkArchitectureTest {
         .that().resideInAPackage("dev.emcc.sdk.geo")
         .should().beAssignableTo(library)
         .because("the SDK's types do not extend GeographicLib's (R3)")
+        .check(SDK);
+  }
+
+  @Test
+  void theModelLibraryDoesNoIo() {
+    com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses()
+        .that()
+        .resideInAPackage("dev.emcc.sdk.model3d")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage("java.io..", "java.nio..", "java.net..", "javax.imageio..", "java.awt..")
+        .because("the library's values are fixed and every call is a look-up in memory; ECore reads the files (CR-0059 part 1 points 2 and 7)")
         .check(SDK);
   }
 

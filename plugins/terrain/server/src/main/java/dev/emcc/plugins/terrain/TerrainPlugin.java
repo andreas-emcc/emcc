@@ -10,6 +10,7 @@ import dev.emcc.sdk.worker.WorkerSpec;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,7 +19,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <ul>
  *   <li>{@code range}: {@code POST /range}, range and bearing by the SDK's geodesy;
- *   <li>{@code heights}: owns the index of DTED cells, the cache and who is computing; {@code POST
+ *   <li>{@code heights}: owns the index of DTED cells and GeoTIFF files (M10), the cache and who is computing; {@code POST
  *       /viewshed}, {@code POST /heightmap} (M7, T-166) and {@code GET /status};
  *   <li>{@code viewshed-1}, {@code viewshed-2}: compute workers that run the line of sight and the height map.
  * </ul>
@@ -41,6 +42,22 @@ public final class TerrainPlugin implements Plugin {
   private static final Duration VIEWSHED_TIMEOUT = Duration.ofSeconds(60);
 
   private @Nullable WorkerRef<HeightsMsg> heights;
+  private final UnaryOperator<LocalFolder> wrap;
+  private final int partBytes;
+
+  /** ECore creates the plugin by this constructor. */
+  public TerrainPlugin() {
+    this(folder -> folder, Planner.PART_BYTES);
+  }
+
+  /**
+   * For tests: {@code wrap} decorates the folder the plugin reads (to record its calls, or to make
+   * the GeoTIFF calls fail) and {@code partBytes} sets how large a window read is before it is split.
+   */
+  TerrainPlugin(UnaryOperator<LocalFolder> wrap, int partBytes) {
+    this.wrap = wrap;
+    this.partBytes = partBytes;
+  }
 
   @Override
   public void init(PluginContext context) {
@@ -52,9 +69,10 @@ public final class TerrainPlugin implements Plugin {
               .budget(Duration.ofSeconds(60))
               .mailbox(10, Overflow.dropNewest())));
     }
-    LocalFolder folder = folderOrNull(context);
+    LocalFolder raw = folderOrNull(context);
+    LocalFolder folder = raw == null ? null : wrap.apply(raw);
     WorkerRef<HeightsMsg> worker = context.workers().spawn(
-        WorkerSpec.of("heights", HeightsMsg.class, () -> new Heights(context, folder, computers)).mailbox(1_000, Overflow.dropNewest()));
+        WorkerSpec.of("heights", HeightsMsg.class, () -> new Heights(context, folder, computers, partBytes)).mailbox(1_000, Overflow.dropNewest()));
     WorkerRef<RangeMsg> range = context.workers().spawn(
         WorkerSpec.of("range", RangeMsg.class, RangeWorker::new).mailbox(100, Overflow.dropNewest()));
     heights = worker;

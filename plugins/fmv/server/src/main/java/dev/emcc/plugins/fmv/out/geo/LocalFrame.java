@@ -84,6 +84,28 @@ public final class LocalFrame {
     out[2] = cosLat * cosLon * dx + cosLat * sinLon * dy + sinLat * dz;
   }
 
+  /**
+   * Writes the local {@code {east, north, up}} of the unit axes east, north and up at another point
+   * (CR-0059 part 1 point 5: a model stands in the local frame at its track), exact through ECEF:
+   * {@code out[0..2]} east, {@code out[3..5]} north, {@code out[6..8]} up.
+   */
+  public void axesAt(double lonDeg, double latDeg, double[] out) {
+    double sl = Math.sin(Math.toRadians(lonDeg));
+    double cl = Math.cos(Math.toRadians(lonDeg));
+    double sp = Math.sin(Math.toRadians(latDeg));
+    double cp = Math.cos(Math.toRadians(latDeg));
+    rotate(-sl, cl, 0, out, 0);
+    rotate(-sp * cl, -sp * sl, cp, out, 3);
+    rotate(cp * cl, cp * sl, sp, out, 6);
+  }
+
+  /** An ECEF direction in this frame's east, north and up, written at {@code out[at..at+2]}. */
+  private void rotate(double dx, double dy, double dz, double[] out, int at) {
+    out[at] = -sinLon * dx + cosLon * dy;
+    out[at + 1] = -sinLat * cosLon * dx - sinLat * sinLon * dy + cosLat * dz;
+    out[at + 2] = cosLat * cosLon * dx + cosLat * sinLon * dy + sinLat * dz;
+  }
+
   /** The longitude east metres from the origin, first order. */
   public double lonAt(double east) {
     return lon0 + east / metresPerDegreeLon;

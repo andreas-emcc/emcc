@@ -3,6 +3,7 @@ import type { MapPaneOverlay } from '@emc2/plugin-sdk';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { mountKey } from './panels.ts';
 import type { ShellStore, ShellView } from './store.ts';
+import { shownTab, workspaceOfTab } from './tabs.ts';
 
 const CORNERS: readonly MapPaneOverlay['position'][] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 
@@ -10,10 +11,14 @@ const CORNERS: readonly MapPaneOverlay['position'][] = ['top-left', 'top-right',
  * The Map Pane: the element the map view plugin mounts into (`ui.setMapView`), and the plugins'
  * overlays in its four corners. The overlay layer lets the pointer through to the map except on
  * the overlays themselves.
+ *
+ * SDK 1.10.0 (CR-0056 part 5, M10 C4; owner Q9 A): while Settings or Monitor covers View, the overlays are hidden
+ * but stay mounted, so a video plays on and comes back where it was.
  */
 export function MapPane({ view, store }: { readonly view: ShellView; readonly store: ShellStore }) {
   const host = useRef<HTMLDivElement>(null);
   const mapView = view.mapView;
+  const covered = workspaceOfTab(shownTab(view.tab, view.login, view.workspaces)) === null;
 
   useEffect(() => {
     const element = host.current;
@@ -42,7 +47,7 @@ export function MapPane({ view, store }: { readonly view: ShellView; readonly st
       <div ref={host} className="map-host" data-testid="map-host" />
       {mapView === null && <p className="placeholder">No map view plugin is active.</p>}
       {CORNERS.map((corner) => (
-        <div key={corner} className={`overlays overlays-${corner}`}>
+        <div key={corner} className={`overlays overlays-${corner}`} hidden={covered}>
           {view.overlays
             .filter((item) => item.overlay.position === corner)
             .map((item) => {

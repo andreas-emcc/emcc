@@ -25,3 +25,4 @@
 *.woff2 binary
 *.ttf   binary
 *.otf   binary
+*.glb   binary

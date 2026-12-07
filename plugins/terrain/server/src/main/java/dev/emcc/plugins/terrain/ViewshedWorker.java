@@ -11,11 +11,11 @@ final class ViewshedWorker implements Handler<ComputeMsg> {
     switch (message) {
       case ComputeMsg.Run run -> {
         ViewshedJob job = run.job();
-        run.replyTo().reply(ViewshedCompute.run(run.requestId(), new CellField(job.cells()), job.params(), job.budgetNanos()));
+        run.replyTo().reply(ViewshedCompute.run(run.requestId(), job.field(), job.params(), job.budgetNanos()));
       }
       case ComputeMsg.RunMap run -> {
         ViewshedJob job = run.job();
-        run.replyTo().reply(HeightMap.run(run.requestId(), new CellField(job.cells()), job.params(), job.budgetNanos()));
+        run.replyTo().reply(HeightMap.run(run.requestId(), job.field(), job.params(), job.budgetNanos()));
       }
     }
   }

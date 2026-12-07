@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:layer",
   "title": "emc2 layer",
-  "description": "A layer of map objects. Background maps are not layers in this sense; they belong to the map view and background map plugins. '$defs/content' is the part a change request carries. Data model 1.9.0 (PDA), see model/README.md.",
+  "description": "A layer of map objects. Background maps are not layers in this sense; they belong to the map view and background map plugins. '$defs/content' is the part a change request carries. Data model 1.11.0 (PDA), see model/README.md.",
   "type": "object",
   "$ref": "#/$defs/content",
   "properties": {

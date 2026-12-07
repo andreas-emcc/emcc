@@ -1,6 +1,7 @@
 // Prints the built manual to PDF files in ../pdf/:
 //   ../html/manual.html       -> emcc-user-manual.pdf
 //   ../html/task-guides.html  -> emcc-task-guides.pdf   (part 7 of the manual, as a document of its own)
+//   ../html/admin/manual.html -> emcc-administrators-manual.pdf   (the Administrators Manual; a link to the User Manual becomes the chapter's name and number)
 //
 //   npm run build
 //   npm run pdf
@@ -20,6 +21,7 @@ const manual = JSON.parse(fs.readFileSync(path.join(here, "manual.json"), "utf8"
 const jobs = [
   { html: "manual.html", pdf: "emcc-user-manual.pdf", title: manual.title, required: true },
   { html: "task-guides.html", pdf: "emcc-task-guides.pdf", title: manual.guidesTitle, required: false, guides: true },
+  { html: "admin/manual.html", pdf: "emcc-administrators-manual.pdf", title: manual.adminTitle, required: false },
 ];
 fs.mkdirSync(outDir, { recursive: true });
 

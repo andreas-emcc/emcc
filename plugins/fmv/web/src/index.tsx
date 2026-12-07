@@ -1,6 +1,7 @@
 import { definePlugin } from '@emc2/plugin-sdk';
 import { FmvPanel, VideoWindows } from './FmvPanel.tsx';
 import { createStreamsStore, createWindowsStore, hasLinks } from './store.ts';
+import { createWmsSourceStore, WmsFormatField, WmsLayerField } from './WmsFields.tsx';
 import './fmv.css';
 
 export default definePlugin({
@@ -25,6 +26,10 @@ export default definePlugin({
       workspaces: ['*'],
       component: () => <VideoWindows ctx={ctx} streams={streams} windows={windows} />,
     });
+    // The WMS source's two drawn fields in Settings (M10 F9; SDK 1.10.0): one source state for both
+    const wmsSource = createWmsSourceStore(ctx.serverBase);
+    ctx.ui.addSettingsField({ name: 'wms-layer', component: (p) => <WmsLayerField {...p} store={wmsSource} /> });
+    ctx.ui.addSettingsField({ name: 'wms-format', component: (p) => <WmsFormatField {...p} store={wmsSource} /> });
     ctx.status.set('OK', 'ready');
   },
 });

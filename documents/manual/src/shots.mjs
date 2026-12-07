@@ -160,7 +160,7 @@ await step("Map controls: choose Natural Earth", async () => {
   const opts = await bgSelect().locator("option").allTextContents();
   await must(["Natural Earth", "OpenStreetMap", "None (grid)"].every((o) => opts.includes(o)), "backgrounds are " + opts);
   const proj = await projSelect().locator("option").allTextContents();
-  await must(proj.join() === "EPSG:3857,EPSG:3413,EPSG:3031", "projections are " + proj);
+  await must(proj.join() === "EPSG:3857,EPSG:4326,EPSG:3413,EPSG:3031", "projections are " + proj);
   await bgSelect().selectOption({ label: "Natural Earth" });
   await wait(3000);
   const m = await mapBox();
@@ -549,11 +549,26 @@ await step("Shapes: Append points to a line", async () => {
   await wait(300);
 });
 
+// M10 C3: the Status panel is the first item of the Help menu, and opens as a panel under the menu (it was in the right pane).
 await step("Status: the panel and the plugin list", async () => {
-  await shot("status-panel", await boxOf(right()));
-  await right().getByText(/^Plugins \(\d+\)$/).click();
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await btn("Help", { exact: true }).click();
+  await wait(800);
+  await p.locator(".help-popover").getByText("Status", { exact: true }).click();
+  await wait(1200);
+  const pop = p.locator(".emc2-popover").filter({ has: p.locator(".status-panel") });
+  await must(pop.isVisible(), "the Status panel did not open from the Help menu");
+  const pad = async (loc) => { const b = await boxOf(loc); return { x: b.x + 1, y: b.y + 1, width: b.width - 2, height: b.height - 2 }; };
+  await shot("status-panel", await pad(pop));
+  await pop.getByText(/^Plugins \(\d+\)$/).click();
   await wait(400);
-  await shot("status-plugins", await boxOf(right()));
+  await p.setViewportSize({ width: W, height: 1250 }); // the list is long: the popover takes the window's height
+  await wait(600);
+  await shot("status-plugins", await pad(pop));
+  await p.setViewportSize({ width: W, height: H });
+  await wait(400);
+  await p.keyboard.press("Escape");
+  await wait(300);
 });
 
 await step("Map controls: the Arctic, and back with a bookmark", async () => {
@@ -874,9 +889,11 @@ await step("GMTI: two links in Settings, one out and one in", async () => {
   await wait(400);
   await linkList().scrollIntoViewIfNeeded();
   await wait(300);
-  await shot("settings-gmti", await boxOf(linkList()));
   await saveLink();
   await must(lf("Name").inputValue().then((v) => v === "sim-out"), "the link sim-out is not saved");
+  // M10 (CR-0060): a link that sends shows Host and Port and no Listen on; the table's Port is the port it uses.
+  await must(linkForm().getByRole("button", { name: "Set Listen on" }).isVisible().then((v) => !v), "a udp out link shows Listen on");
+  await shot("settings-gmti-out", await boxOf(linkList()));
   await addLink();
   await lf("Name").fill("sim-in");
   await lf("Mode").selectOption({ label: "udp" });
@@ -894,6 +911,8 @@ await step("GMTI: two links in Settings, one out and one in", async () => {
   await wait(1200);
   await saveLink();
   await must(p.locator(".settings-item-table").getByText("sim-in").first().isVisible(), "the table does not list sim-in");
+  await must(linkForm().getByLabel("Host", { exact: true }).isVisible().then((v) => !v), "a udp in link shows Host");
+  await shot("settings-gmti", await boxOf(linkList()));
   await p.setViewportSize({ width: W, height: H });
   await p.getByRole("tab", { name: "Monitor" }).click();
   await wait(3500);
@@ -2309,7 +2328,7 @@ await step("Camera: an output link and an input link in Settings", async () => {
   await lf("Address").fill("127.0.0.1");
   await lf("Port").fill(CAM_PORT);
   await wait(500);
-  await p.setViewportSize({ width: W, height: 1900 }); // the output form is long
+  await p.setViewportSize({ width: W, height: 3000 }); // the output form is long
   await wait(600);
   await shot("settings-fmv-out", pad(await boxOf(linkForm()), 4));
   await p.setViewportSize({ width: W, height: 1300 });
@@ -2452,6 +2471,109 @@ await step("Camera: the Monitor", async () => {
   await wait(800);
 });
 
+// ---------- M10: the camera's 3D models. Run after the Camera steps, on the same server: node shots.mjs <url> --only=Models
+// The camera "Route 1-1" of the Camera steps must exist. The step pauses its route, puts a tank and a truck near its track (APP-6D
+// symbols typed by their codes), points the camera at the tank, switches the 3D models on and looks at the video in Edge. ----------
+const DBG = process.env.DBG ?? "";
+const MODELS_VIEW = "62.3944 17.2808"; // where the paused track "Route 1-1" stands, at a 200 m scale: the track is in the middle of the map
+const TANK_AT = [0.55, 0.52];
+const TRUCK_AT = [0.575, 0.5];
+const dbg = async (name) => { if (DBG) await p.screenshot({ path: path.join(DBG, name + ".png") }); };
+await step("Models: pause the route, a tank and a truck", async () => {
+  await p.getByRole("tab", { name: "Simulation" }).click();
+  await wait(2500);
+  await btn("Dismiss").click({ timeout: 2000 }).catch(() => {});
+  await expandAll();
+  await btn("Pause Route 1").click({ timeout: 3000 }).catch(() => {});
+  await goToAndScale(MODELS_VIEW, 200);
+  await wait(1500);
+  // close Map controls if it is open, and make room in the left pane for the Symbols panel
+  await p.getByRole("button", { name: "Close", exact: true }).first().click({ timeout: 1500 }).catch(() => {});
+  for (const nm of ["Shapes", "Graphics", "Routes"]) {
+    const b = left().locator(".panel-head", { hasText: new RegExp("^" + nm + "$", "i") }).locator("button[aria-expanded=true]").first();
+    if (await b.count()) await b.click().catch(() => {});
+  }
+  await wait(600);
+  await dbg("m1-paused");
+  await btn("Close").first().click({ timeout: 1500 }).catch(() => {});
+  if (!(await left().getByLabel("SIDC (APP-6D)").isVisible())) await p.getByText("Advanced: type a SIDC").first().click();
+  await wait(400);
+  // APP-6D, hostile (6), set 15 land equipment, entity 120200 tanks; and entity 140000 utility vehicles
+  const place = async (sidc, fx, fy) => {
+    await left().getByLabel("SIDC (APP-6D)").fill(sidc);
+    await wait(500);
+    await btn("Place on map").click();
+    const pt = await mapPoint(fx, fy);
+    await p.mouse.click(pt.x, pt.y);
+    await wait(1200);
+    await p.keyboard.press("Escape");
+    await wait(400);
+  };
+  await place("10061500001202000000", ...TANK_AT);
+  await place("10061500001400000000", ...TRUCK_AT);
+  await dbg("m3-placed");
+});
+
+await step("Models: aim the camera at the tank, 3D models on", async () => {
+  if (!(await p.getByRole("tab", { name: "Simulation", selected: true }).count())) {
+    await p.getByRole("tab", { name: "Simulation" }).click();
+    await wait(2500);
+    await btn("Dismiss").click({ timeout: 2000 }).catch(() => {});
+    await expandAll();
+    await goToAndScale(MODELS_VIEW, 200);
+    await btn("Close").first().click({ timeout: 1500 }).catch(() => {});
+  }
+  // select the tank (the lower left of the two symbols), then take it as the camera's target
+  const tank = await mapPoint(...TANK_AT);
+  await p.mouse.click(tank.x - 12, tank.y + 14);
+  await wait(1000);
+  await collapseRightExcept("Cameras");
+  const cp = camPanel();
+  await cp.getByRole("button", { name: /^Route 1-1/ }).first().click().catch(() => {});
+  await cp.getByLabel("Pointing mode").selectOption({ label: "Track an object" });
+  await wait(500);
+  await cp.getByRole("button", { name: "Use selection" }).click();
+  await wait(800);
+  await cp.getByLabel(/Horizontal field of view/).fill("40");
+  await cp.getByLabel(/Height where the platform has none/).fill("100");
+  await cp.getByLabel("Show the simulated tracks as 3D models").check();
+  await wait(500);
+  const soft = cp.getByLabel("Model softness");
+  await must(soft.isVisible(), "no Model softness after the 3D models box was ticked");
+  console.log("  softness options:", (await soft.locator("option").allTextContents()).join(" | "), "; value:", await soft.inputValue());
+  await dbg("m4-form");
+  // the picture of the checkboxes and the select: from the Output field to the Save button
+  await cp.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
+  const outLabel = await boxOf(cp.getByText("Output", { exact: true }).first());
+  const saveB = await boxOf(cp.getByRole("button", { name: "Save" }));
+  const cb = await boxOf(cp);
+  await shot("sim-camera-models", pad({ x: cb.x, y: outLabel.y - 4, width: cb.width, height: saveB.y + saveB.height - outLabel.y + 8 }, 2));
+  await cp.getByRole("button", { name: "Save" }).click();
+  await wait(1500);
+  console.log("  panel:", (await cp.innerText()).replace(/\n+/g, " | ").slice(-300));
+});
+
+await step("Models: the video with the models, in Edge", async () => {
+  const edge = await chromium.launch({ channel: "msedge", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const ectx = await edge.newContext({ viewport: { width: W, height: H }, colorScheme: "light" });
+  const ep = await ectx.newPage();
+  await ep.goto(BASE);
+  await ep.locator(".pane-left").waitFor();
+  await ep.waitForTimeout(3500);
+  await ep.getByRole("button", { name: "Dismiss" }).click({ timeout: 2000 }).catch(() => {});
+  const efmv = ep.locator(".pane-right .panel", { has: ep.locator(".panel-head", { hasText: /^FMV$/i }) }).first();
+  const eh = efmv.locator(".panel-head button[aria-expanded]").first();
+  if ((await eh.getAttribute("aria-expanded")) === "false") { await eh.click(); await ep.waitForTimeout(600); }
+  await efmv.getByRole("button", { name: /Watch/ }).first().click();
+  await ep.waitForTimeout(8000);
+  const win = ep.locator(".emc2-window").filter({ hasText: /behind live/ }).first();
+  const wb = await win.boundingBox();
+  console.log("  window text:", (await win.innerText().catch(() => "")).replace(/\n+/g, " | "));
+  if (DBG) await ep.screenshot({ path: path.join(DBG, "m5-edge.png") });
+  if (!process.env.NO_SHOTS && wb) await ep.screenshot({ path: path.join(IMG, "fmv-sim-models.png"), clip: clamp({ x: wb.x - 6, y: wb.y - 6, width: wb.width + 12, height: wb.height + 12 }) });
+  await edge.close();
+});
+
 await step("Monitor", async () => {
   await p.getByRole("tab", { name: "Monitor" }).click();
   await wait(3500);
@@ -2493,7 +2615,7 @@ async function startCamera(cp, secs = 6000) {
   await cp.getByRole("button", { name: /^Start$/ }).first().click();
   await wait(secs);
 }
-async function guideMonitorRow(name) {
+async function guideMonitorRow(name, task = false) {
   await p.setViewportSize({ width: W, height: 2000 });
   await p.getByRole("tab", { name: "Monitor" }).click();
   await wait(3500);
@@ -2503,7 +2625,18 @@ async function guideMonitorRow(name) {
   const text = (await row.innerText()).replace(/\s*\n+\s*/g, " | ");
   console.log("  Monitor, FMV:", text.slice(0, 900));
   // the row only: the opened detail names the computer's folders
-  if (name) await shot(name, pad(await boxOf(row), 6));
+  if (name && !task) await shot(name, pad(await boxOf(row), 6));
+  // since M10 the row is short, and the imagery set and the WMS are in the counters and details of the link's compute task:
+  // that one row of the opened detail (it names no folder)
+  if (name && task) {
+    await tg.click();
+    await wait(1500);
+    const trow = mon.locator("th", { hasText: /^render-/ }).first().locator("xpath=ancestor::tr[1]");
+    console.log("  compute task:", (await trow.innerText()).replace(/\s+/g, " ").slice(0, 1500));
+    await shot(name, pad(await boxOf(trow), 6));
+    await tg.click();
+    await wait(500);
+  }
   await p.setViewportSize({ width: W, height: H });
   return text;
 }
@@ -2715,7 +2848,7 @@ await step("Guide UAV 6: imagery, then height data (the track stands still, so t
   await p.getByRole("tab", { name: "View", exact: true }).click();
   await wait(1500);
   await watchInEdge("guide-uav-video-flat");
-  await guideMonitorRow("guide-uav-monitor-imagery");
+  await guideMonitorRow("guide-uav-monitor-imagery", true);
   execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${process.env.GUIDE_HEIGHT_ZIP}' -DestinationPath '${GUIDE_REL}' -Force`]);
   console.log("  settings/terrain now:", fs.readdirSync(path.join(GUIDE_REL, "settings", "terrain")).join(", "));
   cp = await camForm(4500);
@@ -2846,7 +2979,7 @@ await step("Guide UAV 11: an imagery set without a licence", async () => {
   await wait(4000);
   await cp.getByRole("button", { name: /^Start$/ }).first().click();
   await wait(7000);
-  await guideMonitorRow("guide-uav-monitor-refused");
+  await guideMonitorRow("guide-uav-monitor-refused", true);
 });
 
 await step("Guide UAV 12: the WMS fallback", async () => {
@@ -2857,7 +2990,7 @@ await step("Guide UAV 12: the WMS fallback", async () => {
   const entry = settingsEntry();
   await entry.getByLabel("Fetch from a WMS", { exact: true }).check();
   await entry.getByLabel("Server", { exact: true }).fill(process.env.GUIDE_WMS);
-  await entry.getByLabel("Layer", { exact: true }).fill("emc2:sweden");
+  await entry.getByRole("textbox", { name: "Layer", exact: true }).fill("emc2:sweden"); // since M10 the Layer has a Get layers button: its group is labelled Layer too
   await entry.getByLabel("Source", { exact: true }).fill("Natural Earth, served by a test GeoServer");
   await entry.getByLabel("Licence", { exact: true }).fill("Public domain");
   await wait(600);
@@ -2876,7 +3009,7 @@ await step("Guide UAV 12: the WMS fallback", async () => {
   await cp.getByLabel(/^Longitude/).fill("17.364");
   await cp.getByLabel(/^Latitude/).fill("62.39");
   await startCamera(cp, 9000);
-  await guideMonitorRow("guide-uav-monitor-wms");
+  await guideMonitorRow("guide-uav-monitor-wms", true);
 });
 
 await step("Guide UAV 13: Platform gone", async () => {
@@ -2890,8 +3023,10 @@ await step("Guide UAV 13: Platform gone", async () => {
   const first = await mapPoint(0.2, 0.55);
   await p.mouse.click(first.x, first.y);
   await wait(800);
+  await dbg("g13-selected");
   await p.keyboard.press("Delete");
   await wait(700);
+  await dbg("g13-delete");
   console.log("  delete dialog:", (await dlg().innerText().catch(() => "none")).slice(0, 200));
   await dlg().getByRole("button", { name: /^Delete/ }).click();
   await wait(5000);

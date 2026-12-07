@@ -33,10 +33,12 @@ import org.jspecify.annotations.Nullable;
  * "enabled":   { "type": "boolean", "default": true }
  * }</pre>
  *
- * <p>From SDK 1.5.0 (CR-0039 point 8) the settings form can show only what a mode uses: give
- * {@code host} and {@code port} {@code "x-emc2": {"visibleWhen": {"property": "mode", "in": ["tcp-client", "udp"]}}}
- * and {@code listen} the same with {@code ["tcp-server", "udp"]}, and require them where used with the
- * item's own {@code if}/{@code then} (the model's example {@code manifest-settings-visible-when.json}).
+ * <p>The settings form shows only what a mode and direction use (SDK 1.11.0, CR-0060): {@code host}
+ * and {@code port} for a TCP client or a UDP link that sends, {@code "visibleWhen": {"anyOf": [{"property":
+ * "mode", "in": ["tcp-client"]}, {"allOf": [{"property": "mode", "in": ["udp"]}, {"property": "direction",
+ * "in": ["out", "both"]}]}]}}, and {@code listen} the same for a TCP server or a UDP link that receives,
+ * as {@link #from} reads them; the table's columns follow the form. Require them where used with the
+ * item's own {@code if}/{@code then} (the model's example {@code manifest-settings-conditions.json}).
  *
  * @param name the link's name, also its connection task's name and the data source of what it receives
  * @param mode UDP, a TCP client or a TCP server

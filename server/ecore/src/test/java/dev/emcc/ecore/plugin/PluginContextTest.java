@@ -384,6 +384,11 @@ class PluginContextTest {
   }
 
   @Test
+  void thePluginsOwnVersionIsItsManifestsAsWritten() {
+    assertThat(context.pluginVersion()).as("CR-0059 part 6").isEqualTo("0.1.0");
+  }
+
+  @Test
   void settingsAndTheDefaultLabelComeFromTheManifestAndConfiguration() {
     assertThat(context.pluginId()).isEqualTo(ID);
     assertThat(context.settings().getString("greeting")).isEqualTo("hej");

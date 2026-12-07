@@ -1,6 +1,7 @@
 package dev.emcc.ecore;
 
 import dev.emcc.ecore.live.LiveGateway;
+import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.plugin.ComputeHub;
 import dev.emcc.ecore.plugin.ConversionLimits;
 import dev.emcc.ecore.plugin.ListenerConfig;
@@ -45,12 +46,13 @@ import org.jspecify.annotations.Nullable;
  * @param conversions the conversion service's settings (SDK 1.8.0, CR-0044 E2, T-211; {@code emc2.conversions.*})
  * @param computeCap the most compute tasks of all plugins together (SDK 1.9.0, ADR-0064 point 4; {@code
  *     emc2.compute.max-threads}), by default the cores minus one, at least one
+ * @param otlp the OTLP export's settings (M10 C6; {@code emc2.telemetry.otlp.*}), or null: off
  */
 public record ECoreConfig(
     RuntimeConfig runtime, @Nullable Path dataDirectory, SecurityLabel defaultLabel, Clock clock, int compactEvery,
     @Nullable Path pluginsDirectory, int liveSessions, int liveMaxBudget, OwnerLimits pluginLimits, ListenerConfig listeners,
     Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin, boolean allocationSampling, StreamLimits streams,
-    ConversionLimits conversions, int computeCap) {
+    ConversionLimits conversions, int computeCap, OtlpExport.@Nullable Settings otlp) {
 
   public ECoreConfig {
     if (computeCap < 1) {
@@ -91,103 +93,110 @@ public record ECoreConfig(
         RuntimeConfig.defaults(), null, SecurityLabel.of("NATO", "UNCLASSIFIED"), Clock.systemUTC(), 10_000, null,
         LiveGateway.DEFAULT_MAX_SESSIONS, LiveGateway.DEFAULT_MAX_BUDGET, PluginHost.DEFAULT_LIMITS, ListenerConfig.DEFAULT,
         PluginHost.DEFAULT_CLASSIFICATION_ORDERS, PluginHost.DEFAULT_MAX_CHANNELS, false, StreamLimits.DEFAULT, ConversionLimits.DEFAULT,
-        ComputeHub.defaultCap());
+        ComputeHub.defaultCap(), null);
   }
 
   public ECoreConfig runtime(RuntimeConfig newRuntime) {
     return new ECoreConfig(
         newRuntime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig dataDirectory(@Nullable Path directory) {
     return new ECoreConfig(
         runtime, directory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig defaultLabel(SecurityLabel label) {
     return new ECoreConfig(
         runtime, dataDirectory, label, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig clock(Clock newClock) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, newClock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig pluginsDirectory(@Nullable Path directory) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, directory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig liveSessions(int limit) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, limit, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig liveMaxBudget(int budget) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, budget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig pluginLimits(OwnerLimits limits) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        limits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        limits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig compactEvery(int events) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, events, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig listeners(ListenerConfig config) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, config, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, config, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig classificationOrders(Map<String, List<String>> orders) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, orders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, orders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig maxChannelsPerPlugin(int max) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, max, allocationSampling, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, max, allocationSampling, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig allocationSampling(boolean on) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, on, streams, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, on, streams, conversions, computeCap, otlp);
   }
 
   public ECoreConfig streams(StreamLimits limits) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, limits, conversions, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, limits, conversions, computeCap, otlp);
   }
 
   public ECoreConfig conversions(ConversionLimits settings) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, settings, computeCap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, settings, computeCap, otlp);
   }
 
   /** SDK 1.9.0 (ADR-0064 point 4): the cap on all plugins' compute tasks ({@code emc2.compute.max-threads}). */
   public ECoreConfig computeCap(int cap) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, cap);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, cap, otlp);
+  }
+
+  /** M10 C6: the OTLP export ({@code emc2.telemetry.otlp.*}); null: off. */
+  public ECoreConfig otlp(OtlpExport.@Nullable Settings settings) {
+    return new ECoreConfig(
+        runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, settings);
   }
 }

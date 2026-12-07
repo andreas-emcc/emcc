@@ -43,7 +43,7 @@ Plugins work together through the core and share the map and the objects. If a p
 | NVG | The NVG panel: import an NVG file, export layers as an NVG file; links to NVG web services, in and out | [NVG: import and export](03-18-nvg.md), [NVG](05-23-nvg.md) |
 | Simulator | The Simulation workspace: routes, tracks, sensors, outputs | [The Simulation workspace](04-00-simulation.md), [Simulator](05-18-simulator.md) |
 
-The Look, Setups and Status controls, Display settings, Settings and the Monitor are part of the core, not plugins.
+The Look and Setups controls, the Status panel in the help menu, Display settings, Settings and the Monitor are part of the core, not plugins.
 
 ## Plugin states
 
@@ -57,4 +57,4 @@ The Status panel and the Monitor show each plugin's state:
 
 ## Adding and removing plugins
 
-The installed plugins are in the `plugins` folder next to the start script. The list in this chapter is the plugins in this release. How an administrator adds or removes a plugin, and why a plugin is trusted code, is in [Plugins from others](08-07-plugins.md).
+The installed plugins are in the `plugins` folder next to the start script. The list in this chapter is the plugins in this release. How an administrator adds or removes a plugin, and why a plugin is trusted code, is in [Plugins from others](../admin/02-06-plugins.md).

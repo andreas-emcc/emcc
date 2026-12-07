@@ -146,17 +146,27 @@ check: cot's "echoes ignored" counter rises, and A gets no new object and no upd
 
 ## 5. Phase 4: video
 
-- **The cameras:** a uav-simulation camera on a simulator track in A, and with `--both` in B too. Each sends through its
-  fmv `out` link to the other instance's fmv `in` link, through a tap. It runs as `external/uav-end-to-end` does.
+Built in `mass/video.ts` (M10 T5, owner AER B), with the receiver and the camera's set-up of `lib/uav.ts`.
+
+- **The cameras:** a uav-simulation camera on a simulator track in A, and with `--both` in every instance. Each sends
+  through its fmv `out` link to the next instance's fmv `in` link (A to B, B to C, and the last to A), through a tap.
+  The tracks fly east over Stockholm at 750 m, each on its own line, as `external/uav-end-to-end` does over Sundsvall.
 - **The imagery:** fmv's plugin-wide WMS settings point at the ESA's local GeoServer (its sheet in `external/geoserver/`,
-  on loopback), over Sweden, where its data is. It is used only if `status.mjs` says GeoServer runs, so the test works
-  offline. The DTED is optional (`EMC2_TERRAIN_DTED` or `EMC2_EXTERNAL_ROOT`); without it the terrain is flat.
-- **The encoder:** ffmpeg, from `EMC2_FMV_FFMPEG`. Without it, phase 4 is skipped with the reason.
+  on loopback): `emc2:sweden-detail`, with OpenStreetMap's detail for Stockholm, in EPSG:4326 as PNG (GeoServer does
+  not offer fmv's default EPSG:3006). Natural Earth alone is one colour a tile at fmv's 1 m a pixel, which fmv counts
+  as no imagery. It is used only if `status.mjs` says GeoServer runs, so the test works offline; otherwise the report
+  says so. The ground is flat: the ESA's DTED covers Sundsvall only (it is set when it is there).
+- **The encoder:** ffmpeg, from `EMC2_FMV_FFMPEG` (passed to the tree's instances; a release ships its own). Without
+  it, phase 4 is skipped with the reason.
 - **The checks:**
   - **at the tap:** 188-byte TS packets, no continuity gap, valid ST 0601 checksums, and no stall (a gap over 1 s)
     over `--duration`;
-  - **at the receiver:** `GET /streams` lists the stream as H.264, live; its row exists in the FMV panel; and Watch
-    plays it without a player error (in a browser, as the uav spec does).
+  - **at the receiver:** `GET /streams` lists the stream as H.264 and playable; its row in the FMV panel says Live;
+    and Watch plays it for up to 60 s without a player error (in an installed Edge or Chrome, as the uav spec does;
+    without one, the play check is noted as not done);
+  - **at the sender, with GeoServer:** fmv's status counts WMS tiles fetched or taken from the cache, and none failed.
+- **Phase 3's pause:** since N8 (M10), the ground-truth copy ends where the runner paused: 0 m off (finding 3 of the
+  mass test 2). Any other distance is a problem.
 
 ## 6. Parameters
 

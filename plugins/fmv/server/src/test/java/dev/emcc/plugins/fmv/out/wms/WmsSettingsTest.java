@@ -42,11 +42,17 @@ class WmsSettingsTest {
   }
 
   @Test
-  void itFetchesOnlyWithAServerALayerASourceAndALicence() {
+  void itFetchesWithAServerAndALayerAndASourceAndALicenceMayBeEmpty() {
     String base = "\"enabled\":true,\"url\":\"https://wms.example/ows\",\"layer\":\"ortho\"";
     assertThat(read("{" + base + ",\"source\":\"s\",\"licence\":\"l\"}").whyNotFetching()).isNull();
-    assertThat(read("{" + base + ",\"source\":\"s\"}").whyNotFetching()).isEqualTo("no source or licence");
-    assertThat(read("{" + base + ",\"licence\":\"l\"}").whyNotFetching()).isEqualTo("no source or licence");
+    // M10's F2 (the brief's function 31): neither is needed, and the status says so
+    WmsSettings none = read("{" + base + ",\"source\":\"\",\"licence\":\"\"}");
+    assertThat(none.whyNotFetching()).isNull();
+    assertThat(none.sourceText()).isEqualTo("source not given");
+    assertThat(none.licenceText()).isEqualTo("licence not given");
+    assertThat(read("{" + base + ",\"source\":\"s\"}").licenceText()).isEqualTo("licence not given");
+    assertThat(read("{" + base + ",\"source\":\"s\"}").sourceText()).isEqualTo("s");
+    assertThat(read("{\"enabled\":true,\"url\":\"https://wms.example/ows\"}").whyNotFetching()).isEqualTo("no layer");
     assertThat(read("{\"enabled\":false,\"url\":\"https://wms.example/ows\",\"layer\":\"ortho\",\"source\":\"s\",\"licence\":\"l\"}").whyNotFetching())
         .isEqualTo("off");
     assertThat(read("{" + base + ",\"source\":\"s\",\"licence\":\"l\",\"token\":\"Bearer x\"}").token()).isNull();

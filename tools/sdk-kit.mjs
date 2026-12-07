@@ -8,6 +8,7 @@
 //                import map;
 //   schemas/     the data model's JSON schemas;
 //   template/    the plugin template, with its two repository paths pointed at the kit;
+//   docs/        the plugin documentation of docs/plugins/ as HTML (tools/plugin-docs.mjs; owner, 2026-12-01);
 //   install-maven.bat / .sh, README.md (with the release runtime's Java modules), LICENSE.
 // Usage: node tools/sdk-kit.mjs [--out <folder>] (after node tools/build.mjs); tools/release.mjs calls buildSdkKit.
 import { execFileSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { isWindows, root } from './lib.mjs';
+import { buildPluginDocs } from './plugin-docs.mjs';
 import { zipDirectory } from './zip.mjs';
 
 /** Java modules of the release's runtime (jlink; G20): a plugin may use only these. */
@@ -228,6 +230,8 @@ export function buildSdkKit({ outDir = join(root, 'releases'), name } = {}) {
   const rel = ['server/pom.xml', 'web/vite.config.ts', 'web/package.json'];
   const changed = kitTemplateFiles(versions, Object.fromEntries(rel.map((f) => [f, readFileSync(join(template, f), 'utf8')])));
   for (const [f, text] of Object.entries(changed)) writeFileSync(join(stage, 'template', f), text);
+  const docs = buildPluginDocs(join(stage, 'docs'), { version: versions.web });
+  console.log(`SDK kit: the plugin documentation, ${docs.pages} pages`);
   writeFileSync(join(stage, 'install-maven.bat'), installBat());
   writeFileSync(join(stage, 'install-maven.sh'), installSh(), { mode: 0o755 });
   writeFileSync(join(stage, 'README.md'), kitReadme(versions));
@@ -274,8 +278,8 @@ export function kitReadme({ maven, web }) {
   return `# emcc SDK kit ${web}
 
 Everything needed to build, test and package an emcc plugin outside the emcc source tree, for the emcc release this kit
-came with. The plugin documentation (the design pattern, the reference, the cookbook) is in the emcc repository's
-\`docs/plugins/\`; the template here follows it.
+came with. The plugin documentation (the cookbook, the reference, the design pattern and the SDK's design) is in
+\`docs/\`: open \`docs/index.html\` in a browser. The template here follows it.
 
 ## What is in it
 
@@ -285,6 +289,7 @@ came with. The plugin documentation (the design pattern, the reference, the cook
 | \`web/emc2-plugin-sdk-${web}.tgz\` | The web SDK, \`@emc2/plugin-sdk\` ${web}: JavaScript with type declarations, the components' CSS and the data model's schemas (for the manifest guard) |
 | \`web/importmap.json\` | The shell's import map: the shared libraries a web part may import and their exact versions |
 | \`schemas/\` | The data model's JSON schemas, among them \`plugin-manifest.schema.json\` |
+| \`docs/\` | The plugin documentation as HTML: \`docs/index.html\` |
 | \`template/\` | The plugin template, ready to copy |
 | \`install-maven.bat\`, \`install-maven.sh\` | Copy \`maven/\` into your local Maven repository |
 

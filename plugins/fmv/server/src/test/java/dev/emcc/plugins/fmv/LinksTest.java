@@ -121,7 +121,7 @@ class LinksTest {
   @Test
   void criterion1_aLinkIsAddedChangedAndRemovedAtRuntime() {
     useLinks(offLink("FMV link 1", ""));
-    assertThat(ctx.effectiveStatus().detail()).contains("FMV link 1 [udp 127.0.0.1:9]: stopped");
+    assertThat(ctx.effectiveStatus().detail()).contains("FMV link 1: stopped"); // the state only (M10)
     useLinks(offLink("FMV link 1", ""), offLink("FMV link 2", ",\"fovColour\":\"#00FF00\""));
     assertThat(ctx.effectiveStatus().detail()).contains("FMV link 1").contains("FMV link 2");
     useLinks(offLink("FMV link 2", ",\"fovColour\":\"#FF0000\""));
@@ -665,7 +665,7 @@ class LinksTest {
 
   /** The status's per-minute count before {@code what} ("sets/min", "datagrams/min") of the first link. */
   long rate(String what) {
-    var m = java.util.regex.Pattern.compile("(\\d+) " + java.util.regex.Pattern.quote(what)).matcher(ctx.effectiveStatus().detail());
+    var m = java.util.regex.Pattern.compile("(\\d+) " + java.util.regex.Pattern.quote(what)).matcher(FullStatus.of(ctx, ctx.effectiveStatus().detail()));
     assertThat(m.find()).as(ctx.effectiveStatus().detail()).isTrue();
     return Long.parseLong(m.group(1));
   }

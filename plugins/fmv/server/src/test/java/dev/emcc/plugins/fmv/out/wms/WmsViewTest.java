@@ -34,6 +34,39 @@ class WmsViewTest {
   }
 
   @Test
+  void ownerFetchAheadTheSameRoundNearestThePointAheadFirstAndOrderFollowsTheCamera() {
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_4326, 256, 1);
+    double aheadLon = LON + 0.01; // about 500 m east, inside the round
+    WmsView.Plan still = new WmsView(grid).aim(LON, LAT, null, Long.MAX_VALUE);
+    WmsView view = new WmsView(grid);
+    WmsView.Plan moving = view.aim(LON, LAT, aheadLon, LAT, null, Long.MAX_VALUE);
+    assertThat(moving.add()).as("the same round").containsExactlyInAnyOrderElementsOf(still.add());
+    assertThat(moving.order()).containsExactlyElementsOf(moving.add());
+    ImagerySet.TileSpec first = moving.order().getFirst().spec();
+    assertThat(aheadLon).isBetween(first.minX(), first.maxX()); // a point where latitude ≠ longitude: x is the longitude
+    assertThat(LAT).isBetween(first.minY(), first.maxY());
+    assertThat(still.add().getFirst().spec().minX()).isLessThan(LON + 0.001);
+
+    List<WmsGrid.Tile> later = view.order(LON - 0.01, LAT); // the camera turned west: the queue follows, the round stays
+    assertThat(later).containsExactlyInAnyOrderElementsOf(still.add());
+    assertThat(LON - 0.01).isBetween(later.getFirst().spec().minX(), later.getFirst().spec().maxX());
+  }
+
+  @Test
+  void ownerFetchAheadUnderTheCapTheTilesKeptAreStillTheNearestTheViewNowOnlyTheirOrderLooksAhead() {
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_4326, 256, 1);
+    long budget = 20L * 256 * 256; // 20 tiles of the round's 300 or so
+    WmsView.Plan still = new WmsView(grid).aim(LON, LAT, null, budget);
+    WmsView.Plan moving = new WmsView(grid).aim(LON, LAT, LON + 0.01, LAT, null, budget);
+    assertThat(moving.add()).hasSize(20).containsExactlyInAnyOrderElementsOf(still.add());
+    double[] xy = new double[2];
+    grid.project(LON + 0.01, LAT, xy);
+    double first = distance(moving.order().getFirst().spec(), xy);
+    double last = distance(moving.order().getLast().spec(), xy);
+    assertThat(first).isLessThanOrEqualTo(last);
+  }
+
+  @Test
   void inDegreesTheRoundIsStillTwoKilometresEastAndWest() {
     WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_4326, 256, 1);
     WmsView.Plan plan = new WmsView(grid).aim(LON, LAT, null, Long.MAX_VALUE);

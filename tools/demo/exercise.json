@@ -1,0 +1,353 @@
+{
+  "description": "The website's made-up exercise on Gotland (marketing/assets/src/scene.mjs), as data for the demo build (tools/demo/demo-build.mjs). All units, names and positions are made up; lon, lat (ADR-0007).",
+  "source": "demo-exercise",
+  "layers": [
+    {
+      "name": "Exercise – control measures",
+      "drawOrder": 50,
+      "objects": [
+        {
+          "kind": "line",
+          "sidc": "10032500161101000000",
+          "coordinates": [
+            [
+              18.53,
+              57.83
+            ],
+            [
+              18.545,
+              57.7
+            ],
+            [
+              18.52,
+              57.56
+            ],
+            [
+              18.54,
+              57.38
+            ]
+          ],
+          "name": "Battalion boundary"
+        },
+        {
+          "kind": "line",
+          "sidc": "10032500001410000000",
+          "coordinates": [
+            [
+              18.32,
+              57.735
+            ],
+            [
+              18.4,
+              57.73
+            ],
+            [
+              18.62,
+              57.74
+            ],
+            [
+              18.84,
+              57.745
+            ]
+          ],
+          "designation": "GREEN",
+          "name": "Line of departure GREEN"
+        },
+        {
+          "kind": "line",
+          "sidc": "10032500001403000000",
+          "coordinates": [
+            [
+              18.22,
+              57.615
+            ],
+            [
+              18.4,
+              57.61
+            ],
+            [
+              18.62,
+              57.62
+            ],
+            [
+              18.79,
+              57.625
+            ]
+          ],
+          "designation": "AMBER",
+          "name": "Phase line AMBER"
+        },
+        {
+          "kind": "line",
+          "sidc": "10032510001403000000",
+          "coordinates": [
+            [
+              18.2,
+              57.485
+            ],
+            [
+              18.4,
+              57.48
+            ],
+            [
+              18.62,
+              57.49
+            ],
+            [
+              18.84,
+              57.495
+            ]
+          ],
+          "designation": "BLUE",
+          "name": "Phase line BLUE"
+        },
+        {
+          "kind": "line",
+          "sidc": "10032500001514030000",
+          "coordinates": [
+            [
+              18.42,
+              57.462
+            ],
+            [
+              18.43,
+              57.56
+            ],
+            [
+              18.445,
+              57.7
+            ],
+            [
+              18.47,
+              57.485
+            ]
+          ],
+          "name": "Main attack"
+        },
+        {
+          "kind": "line",
+          "sidc": "10032500001514040000",
+          "coordinates": [
+            [
+              18.66,
+              57.475
+            ],
+            [
+              18.665,
+              57.58
+            ],
+            [
+              18.655,
+              57.7
+            ],
+            [
+              18.7,
+              57.497
+            ]
+          ],
+          "name": "Supporting attack"
+        },
+        {
+          "kind": "area",
+          "sidc": "10032500001517000000",
+          "ring": [
+            [
+              18.34,
+              57.41
+            ],
+            [
+              18.43,
+              57.4
+            ],
+            [
+              18.51,
+              57.415
+            ],
+            [
+              18.5,
+              57.458
+            ],
+            [
+              18.36,
+              57.462
+            ]
+          ],
+          "designation": "KESTREL",
+          "name": "Objective KESTREL"
+        },
+        {
+          "kind": "area",
+          "sidc": "10032500001502000000",
+          "ring": [
+            [
+              18.4,
+              57.752
+            ],
+            [
+              18.515,
+              57.748
+            ],
+            [
+              18.52,
+              57.805
+            ],
+            [
+              18.42,
+              57.81
+            ]
+          ],
+          "designation": "OAK",
+          "name": "Assembly area OAK"
+        }
+      ]
+    },
+    {
+      "name": "Exercise – task force",
+      "drawOrder": 52,
+      "objects": [
+        {
+          "kind": "unit",
+          "sidc": "10031002181211000000",
+          "at": [
+            18.63,
+            57.788
+          ],
+          "designation": "TF NORTH"
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000161211040000",
+          "at": [
+            18.4,
+            57.712
+          ],
+          "designation": "1 MECH",
+          "direction": 180
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000161211040000",
+          "at": [
+            18.68,
+            57.717
+          ],
+          "designation": "2 MECH",
+          "direction": 180
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000161205000000",
+          "at": [
+            18.605,
+            57.688
+          ],
+          "designation": "3 ARM"
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000151213000000",
+          "at": [
+            18.4,
+            57.655
+          ],
+          "designation": "A RECCE",
+          "direction": 180
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000151213000000",
+          "at": [
+            18.73,
+            57.65
+          ],
+          "designation": "B RECCE",
+          "direction": 180
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000161303000000",
+          "at": [
+            18.8,
+            57.782
+          ],
+          "designation": "4 ARTY"
+        },
+        {
+          "kind": "unit",
+          "sidc": "10031000151407000000",
+          "at": [
+            18.685,
+            57.762
+          ],
+          "designation": "C ENGR"
+        }
+      ]
+    },
+    {
+      "name": "Exercise – opposing force",
+      "drawOrder": 51,
+      "objects": [
+        {
+          "kind": "unit",
+          "sidc": "10061000161211040000",
+          "at": [
+            18.45,
+            57.392
+          ],
+          "designation": "21 MR"
+        },
+        {
+          "kind": "unit",
+          "sidc": "10061000151205000000",
+          "at": [
+            18.64,
+            57.445
+          ],
+          "designation": "T ARM"
+        },
+        {
+          "kind": "unit",
+          "sidc": "10061000151213000000",
+          "at": [
+            18.58,
+            57.545
+          ],
+          "designation": "R RECON",
+          "direction": 0
+        },
+        {
+          "kind": "unit",
+          "sidc": "10061000161303000000",
+          "at": [
+            18.605,
+            57.398
+          ],
+          "designation": "22 ART"
+        },
+        {
+          "kind": "area",
+          "sidc": "10062500002708000000",
+          "ring": [
+            [
+              18.555,
+              57.462
+            ],
+            [
+              18.62,
+              57.458
+            ],
+            [
+              18.625,
+              57.475
+            ],
+            [
+              18.56,
+              57.479
+            ]
+          ],
+          "name": "Mined area"
+        }
+      ]
+    }
+  ]
+}

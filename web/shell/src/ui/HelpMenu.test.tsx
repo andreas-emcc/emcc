@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HelpMenu } from './HelpMenu.tsx';
 import { helpItems, versionLine } from './help.ts';
+import { ShellStore } from './store.ts';
 
 afterEach(() => {
   cleanup();
@@ -9,8 +10,9 @@ afterEach(() => {
 });
 
 const health = (extra: object) => vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ status: 'UP', ecore: 'RUNNING', ...extra })));
+const show = (doFetch: typeof fetch) => render(<HelpMenu store={new ShellStore()} doFetch={doFetch} />);
 
-describe('the help menu (M9 RC2, owner ACQ)', () => {
+describe('the help menu (M9 RC2, owner ACQ; M10 C3)', () => {
   it('says the release, a build from a changed tree, and a developer run', () => {
     expect(versionLine({ name: 'M9-RC1', date: '2026-11-18', commit: 'ea32e90f', dirty: false, sdk: '1.9.0' }))
       .toBe('emcc M9-RC1 · 2026-11-18 · ea32e90f');
@@ -20,36 +22,63 @@ describe('the help menu (M9 RC2, owner ACQ)', () => {
     expect(versionLine(undefined)).toBe('emcc · version not known');
   });
 
-  it('keeps its items in a list, the manual disabled without one', () => {
-    expect(helpItems({ manual: true })).toEqual([{ id: 'manual', label: 'Manual', group: 'docs' }]);
-    expect(helpItems({})).toEqual([{ id: 'manual', label: 'Manual not installed', group: 'docs', disabled: true }]);
+  it('keeps its items in a list: Status, then the manual and the licences, each disabled without them or before the answer', () => {
+    expect(helpItems({ manual: true, adminManual: true, licences: true })).toEqual([
+      { id: 'status', label: 'Status', group: 'status' },
+      { id: 'manual', label: 'Manual', group: 'docs' },
+      { id: 'admin-manual', label: 'Administrators manual', group: 'docs' },
+      { id: 'licences', label: 'Licences', group: 'docs' },
+    ]);
+    expect(helpItems({}, false)).toEqual([
+      { id: 'manual', label: 'Manual not installed', group: 'docs', disabled: true },
+      { id: 'admin-manual', label: 'Administrators manual not installed', group: 'docs', disabled: true },
+      { id: 'licences', label: 'Licences not installed', group: 'docs', disabled: true },
+    ]);
+    expect(helpItems({ manual: true, adminManual: false, licences: true }).map((i) => i.label), 'owner AMH A: each on its own')
+      .toEqual(['Status', 'Manual', 'Administrators manual not installed', 'Licences']);
+    expect(helpItems(null).map((i) => [i.label, i.disabled === true]))
+      .toEqual([['Status', false], ['Manual', true], ['Administrators manual', true], ['Licences', true]]);
   });
 
-  it('opens from the "?" button, shows the version only inside, and opens the manual in a new tab', async () => {
-    const doFetch = health({ version: { name: 'M9-RC1', date: '2026-11-18', commit: 'ea32e90f', dirty: false, sdk: '1.9.0' }, manual: true });
+  it('opens from the "?" button, shows the version only inside, and opens the manual and the licences in a new tab', async () => {
+    const doFetch = health({ version: { name: 'M9-RC1', date: '2026-11-18', commit: 'ea32e90f', dirty: false, sdk: '1.9.0' }, manual: true, adminManual: true, licences: true });
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
-    render(<HelpMenu doFetch={doFetch} />);
+    show(doFetch);
     expect(screen.queryByText(/M9-RC1/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Help' }));
     const menu = within(screen.getByRole('dialog', { name: 'Help' }));
     expect(await menu.findByText('emcc M9-RC1 · 2026-11-18 · ea32e90f')).toBeTruthy();
     expect(doFetch).toHaveBeenCalledWith('/api/health', expect.anything());
-    const manual = menu.getByRole('menuitem', { name: 'Manual' });
-    expect(document.activeElement).toBe(manual);
+    expect(document.activeElement, 'the first item has the focus').toBe(menu.getByRole('menuitem', { name: 'Status' }));
 
-    fireEvent.click(manual);
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Manual' }));
     expect(opened).toHaveBeenCalledWith('/manual/', '_blank', 'noopener');
     expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Help' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    // Each opening asks again, and the items stay disabled until the answer: a click before it does nothing.
+    const licences = await screen.findByRole<HTMLButtonElement>('menuitem', { name: 'Licences' });
+    await waitFor(() => { expect(licences.disabled).toBe(false); });
+    fireEvent.click(licences);
+    expect(opened).toHaveBeenLastCalledWith('/licences', '_blank', 'noopener');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    const admin = await screen.findByRole<HTMLButtonElement>('menuitem', { name: 'Administrators manual' });
+    await waitFor(() => { expect(admin.disabled).toBe(false); });
+    fireEvent.click(admin);
+    expect(opened, 'owner AMH A').toHaveBeenLastCalledWith('/manual/admin/', '_blank', 'noopener');
+    expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
   });
 
-  it('says the manual is not installed on a developer run, and closes on Escape', async () => {
-    render(<HelpMenu doFetch={health({ version: { name: 'dev', sdk: '1.9.0' }, manual: false })} />);
+  it('says the manual and the licences are not installed on a developer run, and closes on Escape', async () => {
+    show(health({ version: { name: 'dev', sdk: '1.9.0' }, manual: false, licences: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Help' }));
     const menu = within(screen.getByRole('dialog', { name: 'Help' }));
-    const manual = await menu.findByRole<HTMLButtonElement>('menuitem', { name: 'Manual not installed' });
-    expect(manual.disabled).toBe(true);
+    expect((await menu.findByRole<HTMLButtonElement>('menuitem', { name: 'Manual not installed' })).disabled).toBe(true);
+    expect(menu.getByRole<HTMLButtonElement>('menuitem', { name: 'Administrators manual not installed' }).disabled).toBe(true);
+    expect(menu.getByRole<HTMLButtonElement>('menuitem', { name: 'Licences not installed' }).disabled).toBe(true);
     expect(menu.getByText('emcc · dev build · SDK 1.9.0')).toBeTruthy();
     await waitFor(() => { expect(screen.getByRole('dialog', { name: 'Help' }).contains(document.activeElement)).toBe(true); });
 
@@ -57,8 +86,21 @@ describe('the help menu (M9 RC2, owner ACQ)', () => {
     expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
   });
 
+  it('offers Status at once, before the server answers, and shows it in a pop-over of its own', () => {
+    show(vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)));
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    const menu = within(screen.getByRole('dialog', { name: 'Help' }));
+    expect(menu.getByText('Loading…')).toBeTruthy();
+    expect(menu.getByRole<HTMLButtonElement>('menuitem', { name: 'Manual' }).disabled).toBe(true);
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Status' }));
+    expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
+    const status = within(screen.getByRole('dialog', { name: 'Status' }));
+    expect(status.getByRole('status', { name: 'Live picture' })).toBeTruthy();
+    expect(status.getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
   it('says the version is not known when the server does not answer', async () => {
-    render(<HelpMenu doFetch={vi.fn<typeof fetch>(() => Promise.reject(new Error('offline')))} />);
+    show(vi.fn<typeof fetch>(() => Promise.reject(new Error('offline'))));
     fireEvent.click(screen.getByRole('button', { name: 'Help' }));
     expect(await screen.findByText('emcc · version not known')).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Manual not installed' }).disabled).toBe(true);

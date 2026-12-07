@@ -49,12 +49,20 @@ public sealed interface StoreMsg {
    * sequence number; with an {@code area}, only objects that reach into it, found through the
    * spatial index, in no particular order. With more than {@code limit} matches it fails, naming
    * the count. {@code filter} is ECore's own code and runs in the store's worker: cheap and
-   * non-blocking.
+   * non-blocking. SDK 1.10.0 (CR-0056 part 4, C5): with {@code ids}, only those objects are looked up and then
+   * tested, in no particular order; {@code filter} still has to hold.
    */
   record Find(@Nullable GeoArea area, Predicate<MapObject> filter, int limit, @Nullable Set<String> workspaces,
-      ReplyHandle<PictureSnapshot> replyTo) implements StoreMsg {
+      @Nullable Set<UUID> ids, ReplyHandle<PictureSnapshot> replyTo) implements StoreMsg {
     public Find {
       workspaces = workspaces == null ? null : Set.copyOf(workspaces);
+      ids = ids == null ? null : Set.copyOf(ids);
+    }
+
+    /** Without ids: every object is tested (or those in the area). */
+    public Find(@Nullable GeoArea area, Predicate<MapObject> filter, int limit, @Nullable Set<String> workspaces,
+        ReplyHandle<PictureSnapshot> replyTo) {
+      this(area, filter, limit, workspaces, null, replyTo);
     }
 
     /** In every workspace. */

@@ -18,10 +18,14 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * What the worker keeps of the Simulation workspace (brief function 3; owner Q3 A): its layers, and a
- * small {@link Platform} record for every {@code core.symbol} in them, read when its update reached
- * the worker. Everything else is dropped at once. After the simulator's {@code Picture}: a snapshot
- * replaces everything, changes apply in sequence order, and changes that come before the first
- * snapshot or query answer wait for it.
+ * small {@link Platform} record for each {@code core.symbol} in them that it follows, read when its
+ * update reached the worker. Everything else is dropped at once. After the simulator's {@code
+ * Picture}: a snapshot replaces everything, changes apply in sequence order, and changes that come
+ * before the first snapshot or query answer wait for it.
+ *
+ * <p>From M10's V6 (brief function 20) the worker follows only its cameras' platforms and targets, by
+ * id: each new subscription's snapshot replaces the copy ({@link #expectSnapshot}), a query's answer
+ * adds the objects it checked ({@link #add}), and the worker drops what no camera takes ({@link #retain}).
  */
 final class SimulationCopy {
 
@@ -38,15 +42,54 @@ final class SimulationCopy {
   private final List<ChangeEvent> waiting = new ArrayList<>();
   private long sequenceNo = -1;
   private boolean loaded;
-  private int snapshots;
+  /** The next snapshot is a new subscription's first, which is not counted. */
+  private boolean firstPending = true;
+  private int newSnapshots;
 
   boolean loaded() {
     return loaded;
   }
 
-  /** Snapshots after the first one: each means the subscription fell behind or the store restarted. */
+  /** Snapshots after a subscription's first one: each means the subscription fell behind or the store restarted. */
   int newSnapshots() {
-    return Math.max(0, snapshots - 1);
+    return newSnapshots;
+  }
+
+  /** A new subscription begins: its first snapshot replaces the copy and is not counted as a new one. */
+  void expectSnapshot() {
+    firstPending = true;
+  }
+
+  /** Nothing to follow (no camera has a platform or a target): the copy is empty, and loaded. */
+  void clear() {
+    symbols.clear();
+    waiting.clear();
+    loaded = true;
+    firstPending = true;
+  }
+
+  /**
+   * Adds a query's objects (the ones it checked) to what is held, with its layers; a symbol held at a
+   * newer version is kept. The sequence number stays the subscription's, so none of its changes is skipped.
+   */
+  void add(List<MapObject> objects, List<Layer> allLayers, Instant now) {
+    layers.clear();
+    for (Layer layer : allLayers) {
+      if (WORKSPACE.equals(layer.content().workspace())) {
+        layers.add(layer.id());
+      }
+    }
+    for (MapObject object : objects) {
+      Entry held = symbols.get(object.id());
+      if (held == null || object.version() >= held.version) {
+        keep(object, now, held);
+      }
+    }
+  }
+
+  /** Drops every symbol but those of {@code ids}: an object checked by a query that no camera took. */
+  void retain(Set<UUID> ids) {
+    symbols.keySet().retainAll(ids);
   }
 
   /** Replaces everything with a snapshot or a query's answer, read at {@code now}. */
@@ -62,7 +105,11 @@ final class SimulationCopy {
       keep(object, now);
     }
     sequenceNo = sequence;
-    snapshots++;
+    if (firstPending) {
+      firstPending = false;
+    } else {
+      newSnapshots++;
+    }
     if (!loaded) {
       loaded = true;
       List<ChangeEvent> after = List.copyOf(waiting);
@@ -90,6 +137,23 @@ final class SimulationCopy {
   @Nullable Platform platform(UUID id) {
     Entry e = symbols.get(id);
     return e != null && layers.contains(e.layer) ? e.platform : null;
+  }
+
+  /**
+   * The one symbol in a Simulation layer named {@code name}, or {@code null} when none or more than one
+   * has it: the import's search by name (M10's V5, brief function 19; Q12 A).
+   */
+  @Nullable UUID onlyNamed(String name) {
+    UUID found = null;
+    for (Map.Entry<UUID, Entry> e : symbols.entrySet()) {
+      if (layers.contains(e.getValue().layer) && name.equals(e.getValue().platform.name())) {
+        if (found != null) {
+          return null;
+        }
+        found = e.getKey();
+      }
+    }
+    return found;
   }
 
   /** How many symbols it holds (for tests and the status). */

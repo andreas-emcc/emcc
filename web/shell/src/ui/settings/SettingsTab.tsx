@@ -6,12 +6,13 @@ import type { ShellStore, ShellView } from '../store.ts';
 import { hashOf, SETTINGS } from '../tabs.ts';
 import { DisplayEntry } from './DisplayEntry.tsx';
 import {
-  DISPLAY, GENERAL, LABELING, LAYERS, settingsEntries, settingsGroups, shownEntry, unsavedCount, unsavedText, type SettingsEntry,
+  DISPLAY, GENERAL, LABELING, LAYERS, TRANSFER, settingsEntries, settingsGroups, shownEntry, unsavedCount, unsavedText, type SettingsEntry,
 } from './entries.ts';
 import { GeneralEntry } from './GeneralEntry.tsx';
 import { LabelingEntry } from './labeling/LabelingEntry.tsx';
 import { PluginSettingsView } from './PluginSettingsView.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { TransferEntry } from './TransferEntry.tsx';
 
 const entryTabId = (entry: SettingsEntry) => `settings-entry-${entry.id.replace(/[^A-Za-z0-9-]/g, '-')}`;
 const ENTRY_PANEL = 'settings-entry';
@@ -105,7 +106,8 @@ export function SettingsTab({ view, store, services }: { readonly view: ShellVie
         {shown.id === LABELING && (services.labeling === undefined
           ? <p className="muted">The labeling settings are not available here.</p>
           : <LabelingEntry api={services.api} drafts={services.drafts} source={services.labeling} />)}
-        {shown.id !== LAYERS && shown.id !== GENERAL && shown.id !== DISPLAY && shown.id !== LABELING && (shown.pluginId === null
+        {shown.id === TRANSFER && <TransferEntry services={services} panelsUnsaved={view.settingsPanels.some((p) => p.unsaved)} />}
+        {shown.id !== LAYERS && shown.id !== GENERAL && shown.id !== DISPLAY && shown.id !== LABELING && shown.id !== TRANSFER && (shown.pluginId === null
           ? <SettingsView services={services} plugins={view.plugins} />
           : (
             <>
@@ -115,6 +117,8 @@ export function SettingsTab({ view, store, services }: { readonly view: ShellVie
                 computeThreads={view.plugins.find((p) => p.id === shown.pluginId)?.computeThreads ?? 0}
                 hasSettings={view.plugins.find((p) => p.id === shown.pluginId)?.hasSettings ?? true}
                 panel={view.settingsPanels.find((p) => p.pluginId === shown.pluginId)}
+                fields={view.settingsFields}
+                server={view.plugins.find((p) => p.id === shown.pluginId)?.server}
               />
             </>
           ))}

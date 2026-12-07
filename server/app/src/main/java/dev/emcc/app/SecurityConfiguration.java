@@ -38,7 +38,7 @@ import org.springframework.web.util.HtmlUtils;
  *   <li><b>Login</b> ({@code oidc}): a page that is not logged in goes to the IAM's login page (a
  *       top-level navigation, so the CSP stays {@code 'self'}) and comes back through {@code
  *       /login/oauth2/code/emc2}; the API answers {@code 401} instead, and so does the live
- *       picture's handshake. {@code /api/health} stays open, and so does the user manual, {@code /manual/} (GET). Logout is {@code POST /logout} and
+ *       picture's handshake. {@code /api/health} stays open, and so does the user manual, {@code /manual/} (GET), and the third-party notices, {@code /licences} (GET; M10 C3). Logout is {@code POST /logout} and
  *       ends the IAM's session too ({@link LogoutAnswer}); the IAM's back-channel logout ends the
  *       session here. A login that fails gets a page, not another round to the IAM.
  *       SDK 1.6.0: the plugins' service endpoints, {@code /api/services/**}, stay open too
@@ -96,6 +96,13 @@ class SecurityConfiguration {
             // M9 RC2: the user manual, open as the login page is; GET and HEAD only, so a user without a login can read it
             .requestMatchers(paths.matcher(HttpMethod.GET, "/manual"), paths.matcher(HttpMethod.GET, ManualConfiguration.PATH + "**"),
                 paths.matcher(HttpMethod.HEAD, ManualConfiguration.PATH + "**")).permitAll()
+            // M10 C3: the third-party notices, open as the manual is
+            .requestMatchers(paths.matcher(HttpMethod.GET, LicencesController.PATH), paths.matcher(HttpMethod.HEAD, LicencesController.PATH)).permitAll()
+            // M10: the shell's icon, open too: a browser asks for it before the login, and a saved request for it must
+            // never be where the login lands
+            .requestMatchers(paths.matcher(HttpMethod.GET, WebClientConfiguration.FAVICON), paths.matcher(HttpMethod.HEAD, WebClientConfiguration.FAVICON),
+                paths.matcher(HttpMethod.GET, WebClientConfiguration.FAVICON_ICO), paths.matcher(HttpMethod.HEAD, WebClientConfiguration.FAVICON_ICO))
+            .permitAll()
             .anyRequest().authenticated())
         .exceptionHandling(e -> e.defaultAuthenticationEntryPointFor(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
             paths.matcher("/api/**")))

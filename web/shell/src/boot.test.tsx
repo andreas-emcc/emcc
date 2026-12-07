@@ -1,5 +1,5 @@
 import { definePlugin, type ChangeOutcome, type PluginContext, type Snapshot } from '@emc2/plugin-sdk';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boot, type BootOptions } from './boot.tsx';
@@ -69,7 +69,9 @@ describe('boot', () => {
     });
     sendSnapshot(sockets.last(), 5, [layer('L')], [mapObject('a'), mapObject('b')]);
     await screen.findByText('2 objects at 5');
-    await screen.findByText('Live picture: connected');
+    fireEvent.click(screen.getByRole('button', { name: 'Help' })); // M10 C3: the status is the help menu's
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Status' }));
+    expect(within(screen.getByRole('dialog', { name: 'Status' })).getByRole('status', { name: 'Live picture' }).textContent).toBe('Live picture: connected');
 
     const ctx = context as unknown as PluginContext;
     expect(ctx.defaultLabel).toEqual(label);

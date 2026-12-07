@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { MANIFEST_SCHEMA_ID, manifestProblem } from '../src/build/index.ts';
+import { SDK_VERSION } from '../src/version.ts';
 
 // SDK 1.9.0 (M9, D3; G24; owner ZU A): the manifest guard's schema check, with the data model's schemas.
 const minimal = { id: 'acme-tracks', name: 'Acme tracks', version: '0.1.0', sdkVersion: '^1.9.0', kind: 'general', server: { entryClass: 'com.acme.tracks.TracksPlugin' } };
@@ -47,7 +48,7 @@ describe('manifestProblem', () => {
     for (const f of readdirSync(modelSchemas).filter((f) => f.endsWith('.schema.json'))) {
       writeFileSync(join(other, f), readFileSync(join(modelSchemas, f), 'utf8').replaceAll('(PDA)', '(old)'));
     }
-    expect(() => manifestProblem(minimal, { schemasDir: other })).toThrow(/not SDK 1\.9\.0's/);
+    expect(() => manifestProblem(minimal, { schemasDir: other })).toThrow(`not SDK ${SDK_VERSION}'s`);
     const empty = mkdtempSync(join(tmpdir(), 'emcc-schemas-'));
     expect(() => manifestProblem(minimal, { schemasDir: empty })).toThrow(MANIFEST_SCHEMA_ID);
   });

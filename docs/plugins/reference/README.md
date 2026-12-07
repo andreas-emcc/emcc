@@ -1,6 +1,6 @@
 # The emc2 plugin SDK reference
 
-The plugin SDK as it is today: **SDK 1.9.0** (Java and web) with **data model 1.9.0**. One page per concept, each with its rules and its tests. The Javadoc and the TSDoc hold the detail; these pages say which part to use, and how.
+The plugin SDK as it is today: **SDK 1.11.0** (Java and web; frozen on 2026-11-28, [sdk-v1.md](../sdk-v1.md)) with **data model 1.11.0**. One page per concept, each with its rules and its tests. The Javadoc and the TSDoc hold the detail; these pages say which part to use, and how.
 
 A plugin is a folder with a `plugin.json`, a server part in Java, a web part in TypeScript, or both. It depends on the SDKs only, and starts from the template, `plugins/_template/`.
 
@@ -31,6 +31,8 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 - … do something every few seconds? Timers: [workers.md](workers.md).
 - … run CPU-heavy work (rendering, parsing)? Compute tasks: [workers.md](workers.md).
 - … ask another worker and wait for the answer? `ask` with a timeout: [workers.md](workers.md).
+- … draw tracks as 3D models? The model library (1.11.0): [models.md](models.md).
+- … name my plugin's own release in a file or a message? `context.pluginVersion()` (1.11.0): [workers.md](workers.md).
 
 **Objects and data**
 - … create, change or delete objects? Change requests: [objects.md](objects.md).
@@ -73,6 +75,6 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 
 ## All pages
 
-[rules.md](rules.md) · [for-agents.md](../for-agents.md) · [manifest.md](manifest.md) · [testing.md](testing.md) · [build-and-install.md](build-and-install.md) · [workers.md](workers.md) · [objects.md](objects.md) · [permissions-and-labels.md](permissions-and-labels.md) · [connections.md](connections.md) · [channels.md](channels.md) · [streams.md](streams.md) · [monitor.md](monitor.md) · [map.md](map.md) · [actions.md](actions.md) · [settings.md](settings.md) · [panels-and-workspaces.md](panels-and-workspaces.md) · [services-and-dependencies.md](services-and-dependencies.md)
+[rules.md](rules.md) · [for-agents.md](../for-agents.md) · [manifest.md](manifest.md) · [testing.md](testing.md) · [build-and-install.md](build-and-install.md) · [workers.md](workers.md) · [objects.md](objects.md) · [permissions-and-labels.md](permissions-and-labels.md) · [connections.md](connections.md) · [channels.md](channels.md) · [streams.md](streams.md) · [monitor.md](monitor.md) · [map.md](map.md) · [actions.md](actions.md) · [settings.md](settings.md) · [panels-and-workspaces.md](panels-and-workspaces.md) · [services-and-dependencies.md](services-and-dependencies.md) · [models.md](models.md)
 
 The history of the SDK, version by version, is in [sdk-v1.md](../sdk-v1.md) and [sdk-v0.md](../sdk-v0.md); the design pattern in [design-pattern.md](../design-pattern.md); the pattern for links in [in-out/playbook.md](../in-out/playbook.md).

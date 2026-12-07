@@ -29,7 +29,8 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - the sensor's name with each character outside `0x20`–`0x7E` as "?", cut to 10 characters;
   - when another sensor on the link holds it, the name cut to 8 plus "~2" to "~9", then cut to 7 plus "~10" to "~99";
   - a sensor keeps its `P8` from its first dwell while the link runs, also when its track is renamed;
-  - a dwell without a sensor (a sender built before CR-0033) gets "SIM" plus seven hex digits of the sensor's id (assumption B2).
+  - a dwell without a sensor (a sender built before CR-0033) gets "SIM" plus seven hex digits of the sensor's id (assumption B2);
+  - from M10 the name may be a ground radar's own (M10's plan point 12, Q11 A): the simulator sends a radar's name in `ChannelItem.Sensor.name` when it has one, so `P8` names the radar, not its platform. `gmti` maps it as above, with no change; a sensor without a name keeps today's `P8`.
 - Keep: the name in `ChannelItem.Sensor.name` (CR-0033: 1 to 64 characters, of which a receiver sees 10).
 
 **G3. The format has no identity, symbol, name or track number.**
@@ -69,7 +70,7 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - a new mission segment changes the day for later dwells only;
   - the texts and the platform type go into the platform's extension;
   - two recordings send their mission segment only once, at the start. A link that joins such a stream later drops every dwell.
-- Out: a mission segment in every packet, or, with `oneSegmentPerPacket` on (the default; G17), in a packet of its own before the report's other segments. It has `M2` as spaces, `M3` 255 ("other") and `M4` "emcc". `M1` and `P9` come from the sensor's mission (CR-0034, owner Q4; approved KF, 2026-11-07, with the ACA's R1 to R3; criterion 20), an optional setting of each simulator sensor, a generic text of 1 to 64 characters (JQ) in `ChannelItem.Sensor`:
+- Out: a mission segment in every packet that holds several segments, the guide's ideal (A.1.3). With `oneSegmentPerPacket` on (the default; G17) it goes in a packet of its own: before the sensor's first dwell, when it changes, and every 5 s (M10; before, before every dwell, which no recording does: theirs come far less often). It has `M2` as spaces, `M3` 255 ("other") and `M4` "emcc". `M1` and `P9` come from the sensor's mission (CR-0034, owner Q4; approved KF, 2026-11-07, with the ACA's R1 to R3; criterion 20), an optional setting of each simulator sensor, a generic text of 1 to 64 characters (JQ) in `ChannelItem.Sensor`:
   - `M1` is the mission with each character outside `0x20`–`0x7E` as "?", one per code point, as `P8` (G2; R3), cut to 12 characters and padded with spaces. A mission longer than 12 characters counts `mission cut` once per sensor while the link runs; a replaced character alone counts nothing. Two missions that differ only after their twelfth character show the same `M1`, and their `P9`s tell them apart;
   - `P9` is the CRC-32 (ISO-HDLC, as `java.util.zip.CRC32`) of the mission's whole text as UTF-8, before the replacement and the cut, with 0 sent as 1 (R2). It is a contract between releases: the same mission gives the same `P9` across restarts, links and releases, so a receiver sees one mission per sortie, and only the reference day moves when a restart falls on another day;
   - with no mission, `M1` is spaces and `P9` the second of the day the link started, so a receiver sees each restart of the link as a new mission.
@@ -88,8 +89,8 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - there is one coverage per platform, so interleaved jobs share it, and one dwell area per dwell (M8, G12). Job ids may churn: simulator set B starts a new job before nearly every dwell.
 - Out:
   - one job per sensor, with ids from 1, and `J14` 1 (MTI);
-  - the definition goes before the sensor's first dwell, then with the first dwell once 20 s of dwell time have passed (M9.1, owner ADQ B: at 30 s, joined to the next dwell, it reached receivers 30.006 s and more apart, over the standard's 30 s);
-  - the bounding area is the sensor's job area (T-168): a convex four-corner area as its corners, A its first and then clockwise (owner, 2026-11-10: the standard's order wins over a counter-clockwise ring), any other as its box, counted `not held: J6` once per sensor; without one, the box round the dwell area. A changed job area sends the job definition again with the next dwell;
+  - the definition goes before the sensor's first dwell, **before the first dwell of every revisit** (M10: every recording has it at least once a revisit, most before every dwell), with the next dwell when its bounding area changes, and with the first dwell once 20 s of dwell time have passed (M9.1, owner ADQ B: at 30 s, joined to the next dwell, it reached receivers 30.006 s and more apart, over the standard's 30 s). A report without a sequence is its own revisit, so its job definition goes with it;
+  - the bounding area is the sensor's job area (T-168): a convex four-corner area as its corners, A its first and then clockwise (owner, 2026-11-10: the standard's order wins over a counter-clockwise ring), any other as its box, counted `not held: J6` once per sensor. Without one it is **what the sensor scanned** (M10; AEDP 3.7: "the actual scanned area"): the box round the dwell areas of its last whole revisit and of the current one so far, sent again when a dwell lies outside the area last sent, as the standard asks "when the scanned area differs". So the first pass sends it with nearly every dwell, and from then on a still radar once a revisit. Before M10 it was the box round the one dwell the definition went with, and most dwells and reports of a scanning radar lay outside their own job's area. A changed job area sends the job definition again with the next dwell;
   - the nominal values come from the sensor: `J15`, `J21`, `J22`, `J24` and `J25` (G10). The platform's own errors (`J16`–`J20`), `J23` and `J26` are "no statement".
 
 ## C. Time and sizes
@@ -109,8 +110,8 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
 | Value | Field | Largest | When it does not fit |
 |---|---|---|---|
 | Revisit interval | `J15`, 16 bits of 0.1 s | 6 553.5 s, about **109 min** | **no "no statement" value**: sent as 0, "not revisiting", and counted |
-| Range error | `J21`, `D32.12`, 16 bits of cm | about 655 m | `J21` 65 535; `D32.12` left out |
-| Cross-range error | `D32.13`, 16 bits of dm; `J22` as an angle | 6 553.5 m | left out; `J22` 180° when the area's centre is on the sensor |
+| Range error | `J21`, `D32.12`, 16 bits of cm | about 655 m | `J21` 65 535; `D32.12` left out, and `D32.13`–`D32.15` with it |
+| Cross-range error | `D32.13`, 16 bits of dm; `J22` as an angle | 6 553.5 m | left out, and `D32.12`, `D32.14`, `D32.15` with it; `J22` 180° when the area's centre is on the sensor |
 | Minimum detectable speed | `J24`, `D31`, 8 bits of dm/s | 25.4 m/s | `J24` 255; `D31` left out |
 | Detection probability | `J25`, percent | 100 % | 255 |
 | Radial speed | `D32.7`, signed 16 bits of cm/s | ±327.67 m/s | left out |
@@ -124,7 +125,9 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - each value is rounded to its field's unit, then sent when the field holds it. Otherwise it goes as the table's last column says, counted as `not held: <field>` once per dwell and field;
   - `J22` is the cross-range error seen from the sensor at the range of the area's centre (`D24`, `D25`). A `Circle` round the sensor has its centre halfway out (G12, CR-0035), so it is seen at half the radius, as a full `ArcBand` is. An area whose centre is on the sensor, such as an ellipse round it, gives no angle, so `J22` is "no statement" and counted;
   - `D15`–`D17` go only when the sensor gives both the platform's direction and its speed;
-  - when the reports carry `D32.12` or `D32.13`, the dwell gets `D12`–`D14` as 0, since the format needs them (AEDP 3.4.32.12);
+  - **the platform's orientation `D21`–`D23` goes in every dwell** (owner, 2026-11-26; G20): the heading `D21` is the platform's direction, 0 (north) when the sensor gives none; the pitch `D22` and the roll `D23` are 0, level. emcc holds no pitch and no roll, and a platform is taken to head the way it moves;
+  - **a report's four uncertainties `D32.12`–`D32.15` go together or not at all** (owner, 2026-11-25). The format: each "shall be sent with" the other three "if they are available", `D32.14` only with the height `D32.6` and `D32.15` only with the radial velocity `D32.7` (AEDP 3.4.32.12 to 3.4.32.15). A validator of the owner's named two of four as a fault, every recording that sends any sends all four, and a parser that takes them as one block reads three bytes too many per report when two are missing. So, when the sensor states its range and its cross-range error and both fit, a report with a radial velocity carries `D32.12` and `D32.13` from the sensor, **`D32.14` 0 m and `D32.15` 0 cm/s** (the simulator states neither, and adds no error to a height or a speed), and **a height `D32.6`: its altitude, else 0**, the ellipsoid. A report without a radial velocity, or whose height its field cannot hold, carries none of the four and no made-up height. A sensor that states one of the two errors only sends none, counted as `not held` for the one it stated;
+  - when the reports carry them, the dwell gets `D12`–`D14` as 0, since the format needs them (AEDP 3.4.32.12);
   - a target's height or radial speed beyond its `S16` is left out and counted (`D32.6`, `D32.7`), no longer clamped.
 - Keep (owner, JQ, 2026-11-07):
   - sensor settings stay generic, for any type of sensor. They are physical values in SI units with general ranges, and `ChannelItem.Sensor` carries them that way;
@@ -174,7 +177,7 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - the class picks the APP-6 symbol (README, "Symbols"); its name follows the packet's edition, so 143 is the tagging device in Edition 3 and older and reserved in Edition A (M9.1).
 - Out:
   - full-precision positions, with the height when the content has an altitude;
-  - the radial speed when the track has a speed and a direction: its part along the line from the sensor;
+  - the radial speed `D32.7` when the track has a speed and a direction: its part along the line from the sensor. **With it always the wrap velocity `D32.8`** (M10): "If field D32.7 is sent, then field D32.8 shall also be sent" (AEDP 3.4.32.7, and Edition 3's 2.4.32.7). A simulated radar does not alias, so `D32.8` is the field's largest value, 65 535 cm/s, as the simulators among the owner's recordings send it. Before M10 gmti sent `D32.7` alone, the one place where its packets broke the format;
   - a simulated class (128 to 255) from the track's symbol, with probability 100.
 - Keep:
   - the detection content's `Point` is the measured position;
@@ -184,7 +187,7 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
 **G14. There are many detections per dwell, so caps apply.**
 - 4607: `D5` counts the reports in one segment (16 bits). One dwell may span segments and packets. Senders and receivers must handle at least 120 reports per dwell (Guide G.9.5).
 - In: `maxReportsPerDwell` (default 1 000). The rest are skipped and counted.
-- Out: `maxReportsPerSegment` (default 120). Packets are at most 65 535 bytes over TCP and 65 507 over UDP.
+- Out: `maxReportsPerSegment` (default 120). Packets are at most 65 535 bytes over TCP. Over UDP they are at most 1 472 bytes (M10), so that each datagram fits one Ethernet frame and none is cut into IP fragments, which networks and receivers often drop; a dwell with more reports goes as several segments (about 70 reports each). The recordings' datagrams fit one frame too.
 - Keep: the simulator's "Most detections per dwell" (1 to 1 024) stays within those caps.
 
 ## F. Classification and exercise
@@ -230,6 +233,26 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
   - longitudes run from 0 to 360° east, so a western one decodes above 180°;
   - heights are above the WGS84 ellipsoid, in centimetres for the sensor and in metres for a target (reference 4.4).
 - `gmti` converts to emc2's longitude-first −180..180 (ADR-0007). Heights stay ellipsoidal: there is no geoid conversion (brief section 9).
+
+**G20. A stream is judged as a whole: what receivers see over a minute (M10).**
+- The owner's finding (2026-11-24): a dissector and one external system took gmti's Edition 3 stream, two other systems received the packets and silently treated them as no GMTI. So `gmti`'s output was compared field by field with the standard's text and with the owner's recordings, by a strict decoder written apart from the plugin's codec (`check/strict4607.mjs`, `check/compare4607.mjs`). It decodes every segment of every packet and names every departure with its clause.
+- What it found in gmti's packets against the format: `D32.7` without `D32.8` (G13). Nothing else: sizes, mask, order, encodings (two's complement `SA32`, `BA32` east, sign and magnitude `B16`), enumerations and both editions' `P10` rules held.
+- What it found against the recordings, each allowed by the format and changed all the same, since a receiver built against real senders may lean on it:
+  - the job's bounding area (G7): theirs holds their dwells; gmti's was one dwell's box;
+  - the job definition's rate (G7): theirs at least once a revisit; gmti's every 20 s;
+  - the mission's rate (G6): theirs far less often; gmti's before every dwell;
+  - the dwell's mask: theirs keep one mask for a sensor's dwells but for the report bits; gmti's gained `D12`–`D14` only in dwells with reports. From M10 a sensor with error values sends `D12`–`D14` (0, none stated) in every dwell;
+  - the datagrams (G14).
+- Left as they are, with the reason:
+  - `P3` and `P5` "XN" (NATO) by default, where the recordings have their nations': a setting (`nationality`);
+  - `P9`, `P8`, `M3` 255 ("other"), `M4` "emcc", `J2` 255, `J3` "SIM", `J5` 1, `J27` and `J28` 0: all values of the tables, and the recordings use the same or their own;
+  - no truth tag `D32.16`, `D32.17`: optional, and gmti has nothing true to send; the recordings send it. A height `D32.6` without an altitude went the same way until 2026-11-25; now it goes as 0 with the four uncertainties (G10);
+  - `D4` set on a revisit's last dwell, which one recording never does; `D2` from 0;
+  - no platform location segment: the simulator's sensor always collects.
+- Found later (owner, 2026-11-25, after the two systems dropped M9.3's stream too): a validator named the reports' uncertainties, two of four (`D32.12`, `D32.13` without `D32.14`, `D32.15`). The strict decoder had read the rule as "each when available" and let it pass; it now names it (`D32.12.together`), and gmti sends all four or none (G10).
+- Found after that (owner, 2026-11-26): with the validator content, one of the two systems still dropped the stream without a word. Variants of gmti's own captured stream, each with one group of differences moved toward what that system accepts, and seven minutes long since it indexes before it shows, found it: **the system takes a dwell only with the platform's orientation `D21`–`D23`**. The format sends the three "only when the platform provides these parameters" (AEDP 3.4.21 to 3.4.23; Edition 3, 2.4.21 to 2.4.23), so the system asks for more than the format does. gmti sends them all the same, in every dwell (G10): a heading from the platform's direction and a level platform claim little, and a stream nobody shows is of no use. Each of these made no difference on its own, and none is needed with `D21`–`D23` there: a platform location segment, a report index `D32.1` from 1, a sensor altitude above 0, the mission's texts, the sensor's orientation `D28`–`D30`, a truth tag, `D32.9`, `D32.18`, and leaving `D32.11` out.
+- Keep: `check/out-vectors.json` holds what an out link sends for one made-up scene, in both editions. `OutVectorsTest` pins the bytes, and `check/strict4607.test.mjs` judges them with the strict decoder, so a mistake the Java encoder and its own decoder share cannot hide. Change the output on purpose only, and let the strict decoder judge the new bytes.
+- To check a link's output against another sender's: `node check/compare4607.mjs capture --port <udp port> --seconds 90 --out ours.jsonl`, then `compare --ours ours.jsonl --ref <files or folders>` (`.pcap`, `.pcapng`, or packets back to back), or `profile` for one stream. Recordings are read where they are; the tool holds no data and stores none but the capture it is asked for.
 
 ## What emc2 must keep, by role
 
@@ -283,6 +306,7 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
 
 ## Changes
 
+- 2026-11-24: G6, G7, G13, G14 and the new G20 (M10, output conformance; the MCA's request after the owner's finding): `D32.8` with every `D32.7`; the bounding area what the sensor scanned; the job definition before every revisit; the mission every 5 s in packets of their own; one mask per sensor; UDP packets of at most 1 472 bytes; the strict decoder and the comparison tool in `check/`.
 - 2026-11-07: first version, G1 to G19.
 - 2026-11-07: G6's open point became CR-0034 (owner, Q4).
 - 2026-11-07: G6, G10 and the role list follow the owner's JQ: sensor settings are generic, and `gmti` fits them.
@@ -302,3 +326,6 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
 - 2026-11-12: G4 and G12 follow SDK 1.7.0 (CR-0042 option A; T-192, owner TA A, FA A, FB A, FC A): the fades in steps `detectionFade` and `dwellAreaFade`, and the dwell areas' own data type `gmti.dwell-area` (owner, 2026-11-12, for the brief's `gmti.dwellArea`).
 - 2026-11-12: G12, out (T-193, owner TB A): an `ArcBand` goes by its own shape wherever its centre lies, its cut measured from that centre; before, one not centred within 1 m of the platform was measured from the platform.
 - 2026-11-12: G5, G7 and G12 follow SDK 1.6.0 parts C, D and F (CR-0041; owner Q58 A, Q60 A): the pairing line's colour from `pairingColour`; the dwell areas marked `dwell-area` and the coverage `sensor-coverage`; the three colours shown as colour pickers.
+- 2026-11-24: G2, out (M10, Q11 A): `P8` may carry a ground radar's own name, which the simulator now sends; no mapping changes.
+- 2026-11-25: G10 and G20, out (owner, 2026-11-25): a report's four uncertainties `D32.12`–`D32.15` go together or not at all, with a height `D32.6` (0 without an altitude), `D32.14` 0 and `D32.15` 0; the strict decoder names two of four.
+- 2026-11-26: G10 and G20, out (owner, 2026-11-26): every dwell carries the platform's orientation `D21`–`D23`, heading from the platform's direction (0 without one), pitch and roll 0; a receiver of the owner's drops dwells without them.

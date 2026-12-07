@@ -8,6 +8,10 @@ export interface Health {
   version?: ReleaseVersion;
   /** M9 RC2: whether the release has its user manual at /manual/. */
   manual?: boolean;
+  /** M10 (owner AMH A): whether the release has its Administrators Manual at /manual/admin/. */
+  adminManual?: boolean;
+  /** M10 C3: whether the release has its third-party notices at /licences. */
+  licences?: boolean;
 }
 
 /** The `version` of GET /api/health (server/app ReleaseInfo); a key the file lacks is absent. */

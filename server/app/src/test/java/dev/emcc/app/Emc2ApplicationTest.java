@@ -2,6 +2,7 @@ package dev.emcc.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.emcc.ecore.plugin.OwnPorts;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -51,13 +52,23 @@ class Emc2ApplicationTest {
   }
 
   @Test
+  void noLinkMayListenOnTheServersHttpPort() { // owner AMK A
+    OwnPorts own = context.getBean(ECoreLifecycle.class).ownPorts();
+    assertThat(own.isOpen()).as("the links' tasks started once the web server held its port").isTrue();
+    assertThat(own.ports()).containsExactly(Integer.parseInt(environment.getProperty("local.server.port", "0")));
+  }
+
+  @Test
   void healthReportsThatECoreIsRunning() throws Exception {
     HttpResponse<String> response = get("/api/health");
 
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body()).contains("\"status\":\"UP\"").contains("\"ecore\":\"RUNNING\"")
         .as("M9 RC2: a developer run has no version.properties and no manual")
-        .contains("\"version\":{\"name\":\"dev\",\"sdk\":\"" + dev.emcc.sdk.Sdk.VERSION + "\"}").contains("\"manual\":false");
+        .contains("\"version\":{\"name\":\"dev\",\"sdk\":\"" + dev.emcc.sdk.Sdk.VERSION + "\"}").contains("\"manual\":false")
+        .contains("\"adminManual\":false").contains("\"licences\":false");
+    assertThat(get("/manual/admin/").statusCode()).as("owner AMH A: no Administrators Manual: 404").isEqualTo(404);
+    assertThat(get("/licences").statusCode()).as("M10 C3: no notices: 404").isEqualTo(404);
     assertThat(get("/manual/").statusCode()).as("no manual folder: 404").isEqualTo(404);
     assertThat(get("/manual/index.html").statusCode()).isEqualTo(404);
   }
@@ -76,6 +87,18 @@ class Emc2ApplicationTest {
 
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body()).contains("console.log");
+  }
+
+  /** The ITA's T5: the page names its icon, and the old name answers the same file, not a 404. */
+  @Test
+  void servesTheShellsIconUnderItsNameAndAsFaviconIco() throws Exception {
+    HttpResponse<String> svg = get("/favicon.svg");
+    assertThat(svg.statusCode()).isEqualTo(200);
+    assertThat(svg.headers().firstValue("Content-Type")).hasValueSatisfying(t -> assertThat(t).startsWith("image/svg+xml"));
+    assertThat(svg.body()).contains("<svg");
+    HttpResponse<String> ico = get("/favicon.ico");
+    assertThat(ico.statusCode()).isEqualTo(200);
+    assertThat(ico.body()).isEqualTo(svg.body());
   }
 
   @Test
@@ -144,17 +167,27 @@ class Emc2ApplicationTest {
     assertThat(get("/").headers().firstValue("Cache-Control")).hasValue("no-cache");
     assertThat(get("/index.html").headers().firstValue("Cache-Control")).hasValue("no-cache");
     assertThat(get("/api/health").headers().firstValue("Cache-Control")).hasValue("no-store");
+    // Owner AKH A: revalidated by the content's tag, never by date, so a new release's page shows on a reload.
+    HttpResponse<String> page = get("/index.html");
+    assertThat(page.headers().firstValue("ETag")).hasValueSatisfying(t -> assertThat(t).startsWith("W/\""));
+    assertThat(page.headers().firstValue("Last-Modified")).isEmpty();
   }
 
   @Test
   void textAnswersAreCompressedForClientsThatAcceptIt() throws Exception {
+    for (String path : List.of("/assets/big.js", "/big.js")) { // hashed, and revalidated by its (weak) tag
+      assertCompressed(path);
+    }
+  }
+
+  private void assertCompressed(String path) throws Exception {
     String port = environment.getRequiredProperty("local.server.port");
-    HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/assets/big.js"))
+    HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
         .header("Accept-Encoding", "gzip").timeout(Duration.ofSeconds(10)).build();
 
     HttpResponse<byte[]> response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
 
-    assertThat(response.headers().firstValue("Content-Encoding")).hasValue("gzip");
+    assertThat(response.headers().firstValue("Content-Encoding")).as(path).hasValue("gzip");
     try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(response.body()))) {
       assertThat(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).startsWith("console.log('emc2');");
     }
@@ -177,6 +210,8 @@ class Emc2ApplicationTest {
         + "<script type=\"importmap\">{\"imports\":{\"a\":\"/assets/app.js\"}}</script>");
     Files.createDirectories(root.resolve("assets"));
     Files.writeString(root.resolve("assets/app.js"), "console.log('emc2');");
+    Files.writeString(root.resolve("favicon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"/>");
     Files.writeString(root.resolve("assets/big.js"), "console.log('emc2');\n".repeat(1_000));
+    Files.writeString(root.resolve("big.js"), "console.log('emc2');\n".repeat(1_000));
   }
 }

@@ -3,11 +3,18 @@
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandLineOf, isAlive, killTree, spawnGroup } from './processes.mjs';
+import { commandLineOf, isAlive, isWindows, killTree, spawnGroup } from './processes.mjs';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-export const jarPath = join(root, 'server', 'app', 'target', 'emc2-app.jar');
-export const webRoot = join(root, 'web', 'shell', 'dist');
+/**
+ * EMC2_RELEASE_DIR: an unpacked release folder (M10 RC3, the MCA's "on RC3 itself"). When set, the test servers run
+ * the release's own server jar, web client, plugins (lib/plugins.mjs) and Java runtime instead of the tree's build;
+ * the tests' own settings, data and plugin folders stay as they are. Run with --skip-build.
+ */
+export const releaseDir = process.env.EMC2_RELEASE_DIR || '';
+export const jarPath = releaseDir ? join(releaseDir, 'app', 'emc2-app.jar') : join(root, 'server', 'app', 'target', 'emc2-app.jar');
+export const webRoot = releaseDir ? join(releaseDir, 'web') : join(root, 'web', 'shell', 'dist');
+const javaCommand = releaseDir ? join(releaseDir, 'runtime', 'bin', isWindows ? 'java.exe' : 'java') : 'java';
 
 const START_TIMEOUT_MS = 90_000;
 const STOP_TIMEOUT_MS = 30_000;
@@ -152,7 +159,7 @@ export async function startServer({ dataDir, pluginsDir, logFile, extraArgs = []
     ...extraArgs,
   ];
   const emccFolder = emccFolderOf(dataDir);
-  const child = spawnGroup('java', args, { cwd: emccFolder, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnGroup(javaCommand, args, { cwd: emccFolder, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   register(child, logFile, dataDir);
 
   let spawnError;
@@ -193,6 +200,8 @@ export async function startServer({ dataDir, pluginsDir, logFile, extraArgs = []
       return `${https ? 'https' : 'http'}://127.0.0.1:${port}`;
     },
     logFile,
+    /** The Java process's id (java is spawned directly, also from a release's runtime). */
+    pid: child.pid,
     /** Its emcc folder, the working directory (`emccFolderOf`). */
     emccFolder,
     get exitCode() {

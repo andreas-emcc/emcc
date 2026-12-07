@@ -79,7 +79,12 @@ Status colours are best kept off Accent soft: in a selected row, the lowest is B
 
 **Fixed in every look and theme:**
 - the APP-6 affiliation fills, drawn by the symbology plugin: friend `#80e0ff`, hostile `#ff8080`, neutral `#aaffaa`, unknown `#ffff80`;
-- the selection highlight `#ffd400`.
+- the selection highlight `#ffd400`;
+- a simulated camera's field of view, drawn by uav-simulation in Simulation (M10's U1; owner, 2026-11-24, instead of the brief's "from the theme's tokens"): violet `#9b00e8` on a white halo, never the look's accent (the accent is for the controls, and A dark's teal is 1.1:1 on OpenStreetMap's forest):
+  - the footprint's fill: violet at 15 % opacity;
+  - its edges: 2 px violet over a 4 px white line at 90 % opacity, dashed (both) where a corner was cut at 20 km;
+  - the line of sight: 1 px violet over a 3 px white line at 90 % opacity, dashed when it meets no ground;
+  - violet on the white halo is 5.9:1, on OpenStreetMap's land 5.1:1, on its forest 3.5:1 and on its water 3.7:1; its hue stands apart from the affiliation fills, the selection's yellow and every accent.
 
 **How the accents stand apart from them.** The accent colours are for the controls, never for the map, so a mix-up costs little. Still:
 - **A's** teal sits between the friend fill's cyan and the neutral fill's green, darker than both in light and about as light as the friend fill in dark; only its hue tells them apart.

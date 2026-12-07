@@ -16,9 +16,11 @@ class HealthController {
 
   /**
    * Response of {@code GET /api/health}: {@code version} is {@code name}, {@code date}, {@code commit}, {@code dirty} and
-   * {@code sdk} of {@code version.properties}, or {@code {"name": "dev", "sdk": ...}} without it.
+   * {@code sdk} of {@code version.properties}, or {@code {"name": "dev", "sdk": ...}} without it; M10 C3: {@code
+   * licences}, whether the release's third-party notices are there; M10 (owner AMH A): {@code adminManual}, whether its
+   * Administrators Manual is.
    */
-  record Health(String status, String ecore, Map<String, Object> version, boolean manual) {}
+  record Health(String status, String ecore, Map<String, Object> version, boolean manual, boolean adminManual, boolean licences) {}
 
   private final ECoreLifecycle ecore;
   private final ReleaseInfo release;
@@ -30,6 +32,7 @@ class HealthController {
 
   @GetMapping(PATH)
   Health health() {
-    return new Health(ecore.isRunning() ? "UP" : "DOWN", ecore.core().state().name(), release.version(), release.hasManual());
+    return new Health(ecore.isRunning() ? "UP" : "DOWN", ecore.core().state().name(), release.version(), release.hasManual(), release.hasAdminManual(),
+        release.hasLicences());
   }
 }

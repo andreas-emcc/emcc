@@ -10,6 +10,8 @@
 // the fades in steps `detectionFade` and `dwellAreaFade` in the model's form, which gmti.detection's and
 // gmti.dwell-area's `fadeSetting` point to, as the web SDK's test kit resolves them (`ctx.dataTypes`).
 // From SDK 1.8.0 part D (T-204): the settings form's hints, checked by the web SDK's settingsHintsProblem, and the icon Radar.
+// From SDK 1.11.0 (CR-0060; the port trap, owner ALI C, ALQ A): the peer and `listen` are shown by mode and direction
+// together, and the Links table's Port column shows the port a link uses.
 // Run by `node tools/test.mjs`, or alone: node --test plugins/gmti/check/manifest.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,12 +43,12 @@ const manifestValidator = () => {
   return validate;
 };
 
-test('criterion 23: the manifest is valid against the SDK\'s plugin manifest schema, and needs SDK 1.8.0, which it is built against', () => {
+test('criterion 23: the manifest is valid against the SDK\'s plugin manifest schema, and needs SDK 1.11.0, which it is built against', () => {
   const validate = manifestValidator();
   assert.ok(validate(manifest), JSON.stringify(validate.errors, null, 1));
-  assert.equal(manifest.sdkVersion, '^1.8.0', 'SDK 1.8.0 part D, the manifest\'s icon (T-204)');
+  assert.equal(manifest.sdkVersion, '^1.11.0', 'SDK 1.11.0: conditions on two fields and the Port column (CR-0060)');
   const [major, minor] = sdkVersion.split('.').map(Number);
-  assert.ok(major === 1 && minor >= 8, `^1.8.0 accepts the SDK ${sdkVersion}`);
+  assert.ok(major === 1 && minor >= 11, `^1.11.0 accepts the SDK ${sdkVersion}`);
   assert.equal(manifest.category, 'data-links', 'T-174');
 });
 
@@ -67,15 +69,17 @@ test('criterion 28: gmti.detection is a sensor report type, gmti.platform not', 
   assert.equal(types['gmti.dwell-area'].sensorReport, undefined);
 });
 
-// Section 5's list: the fields a link's form shows only for some values of a sibling, and those values.
-const PEER = { property: 'mode', in: ['tcp-client', 'udp'] };
-const LISTEN = { property: 'mode', in: ['tcp-server', 'udp'] };
+// Section 5's list: the fields a link's form shows only for some values of its siblings, and those values.
+// From SDK 1.11.0 (CR-0060) the peer and `listen` go by mode and direction together: a udp in link has no peer.
 const UDP = { property: 'mode', in: ['udp'] };
 const IN = { property: 'direction', in: ['in'] };
 const OUT = { property: 'direction', in: ['out'] };
+const UDP_IN = { allOf: [UDP, IN] };
+const PEER = { anyOf: [{ property: 'mode', in: ['tcp-client'] }, { allOf: [UDP, OUT] }] };
+const LISTEN = { anyOf: [{ property: 'mode', in: ['tcp-server'] }, UDP_IN] };
 const SHOWN_WHEN = {
   name: undefined, mode: undefined, direction: undefined, edition: OUT, host: PEER, port: PEER, listen: LISTEN,
-  multicastGroup: UDP, multicastInterface: UDP, idleSeconds: undefined, enabled: undefined,
+  multicastGroup: UDP_IN, multicastInterface: UDP, idleSeconds: undefined, enabled: undefined,
   targetLayer: IN, label: undefined, platformSymbol: IN, platformIdentity: IN, maxReportsPerDwell: IN, time: IN,
   classification: IN, classificationNames: IN, coverage: IN,
   highestClassification: OUT, nationality: OUT, exercise: OUT, maxReportsPerSegment: OUT, oneSegmentPerPacket: OUT,
@@ -84,17 +88,27 @@ const SHOWN_WHEN = {
 test('criterion 30: the link fields are shown by mode and direction, with the documented shape, none greyed', () => {
   const validate = manifestValidator();
   assert.ok(validate(manifest), JSON.stringify(validate.errors, null, 1));
-  // The shape of model/README.md ("Changes in 1.5.0"), as the data model's own example test checks it.
-  const condition = {
-    type: 'object',
-    properties: {
-      property: { type: 'string', minLength: 1 },
-      in: { type: 'array', minItems: 1, maxItems: 32, items: { type: ['string', 'number', 'boolean'] } },
-    },
-    required: ['property', 'in'],
-    additionalProperties: false,
-  };
+  // The shape of model/README.md ("Changes in 1.5.0", and "Changes in 1.11.0" for allOf and anyOf of 2 to 8 conditions).
+  const condition = { $ref: '#/$defs/condition' };
+  const several = { type: 'array', minItems: 2, maxItems: 8, items: condition };
   const shape = new Ajv2020({ strict: true, allowUnionTypes: true }).compile({
+    $defs: {
+      condition: {
+        oneOf: [
+          {
+            type: 'object',
+            properties: {
+              property: { type: 'string', minLength: 1 },
+              in: { type: 'array', minItems: 1, maxItems: 32, items: { type: ['string', 'number', 'boolean'] } },
+            },
+            required: ['property', 'in'],
+            additionalProperties: false,
+          },
+          { type: 'object', properties: { allOf: several }, required: ['allOf'], additionalProperties: false },
+          { type: 'object', properties: { anyOf: several }, required: ['anyOf'], additionalProperties: false },
+        ],
+      },
+    },
     type: 'object',
     properties: {
       kind: { enum: ['layer', 'colour'] }, allowNew: { type: 'boolean' }, enabledWhen: condition, visibleWhen: condition,
@@ -104,6 +118,7 @@ test('criterion 30: the link fields are shown by mode and direction, with the do
     additionalProperties: false,
   });
   const annotations = [];
+  const leaves = (c) => (c.allOf ?? c.anyOf)?.flatMap(leaves) ?? [c];
   const walk = (schema) => {
     if (schema === null || typeof schema !== 'object') return;
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
@@ -112,7 +127,9 @@ test('criterion 30: the link fields are shown by mode and direction, with the do
         assert.ok(shape(annotation), `${name}: ${JSON.stringify(shape.errors)}`);
         for (const key of ['enabledWhen', 'visibleWhen']) {
           if (annotation[key] !== undefined) {
-            assert.ok(annotation[key].property in schema.properties, `${name}: ${key} names a sibling`);
+            for (const leaf of leaves(annotation[key])) {
+              assert.ok(leaf.property in schema.properties && leaf.property !== name, `${name}: ${key} names a sibling, ${leaf.property}`);
+            }
             annotations.push(`${name}.${key}`);
           }
         }
@@ -322,9 +339,45 @@ test('criterion 40: a changed fade reaches ctx.dataTypes without a reload; off, 
   assert.equal(fadeOf(ctx, 'gmti.detection'), undefined, 'an end not above the start: none either (model rule 22; gmti names it in its status)');
 });
 
+// The port trap (the ITA's report of 2026-12-01; owner ALI C, ALQ A; brief criterion 31): a udp in link showed the
+// peer's Port, which it does not use, in its form and in the Links table. With CR-0060 the form shows each link the
+// fields it uses, and the table's Port the port it uses, as the web SDK's own rule for the form and the table says.
+test('criteria 30 and 31: a link\'s form shows the peer or Listen on, never both, and the table\'s Port is the port the link uses', async () => {
+  const { settingsConditionHolds, itemTableColumns, itemCell } = await import(pathToFileURL(join(webSdk, 'src', 'settings-form.ts')).href);
+  const links = manifest.settings.properties.links;
+  const fields = links.items.properties;
+  const CONNECTION = ['host', 'port', 'listen', 'multicastGroup', 'multicastInterface'];
+  const shown = (link) => CONNECTION.filter((f) => settingsConditionHolds(fields[f]['x-emc2'].visibleWhen, link, fields, f) === true);
+  for (const f of CONNECTION) {
+    assert.notEqual(settingsConditionHolds(fields[f]['x-emc2'].visibleWhen, {}, fields, f), null, `${f}: a condition the form can use`);
+  }
+  assert.deepEqual(shown({}), ['host', 'port'], 'a new link: tcp-client, in');
+  assert.deepEqual(shown({ mode: 'tcp-client', direction: 'out' }), ['host', 'port']);
+  assert.deepEqual(shown({ mode: 'tcp-server' }), ['listen']);
+  assert.deepEqual(shown({ mode: 'tcp-server', direction: 'out' }), ['listen']);
+  assert.deepEqual(shown({ mode: 'udp' }), ['listen', 'multicastGroup', 'multicastInterface'], 'udp in: no peer');
+  assert.deepEqual(shown({ mode: 'udp', direction: 'in' }), ['listen', 'multicastGroup', 'multicastInterface']);
+  assert.deepEqual(shown({ mode: 'udp', direction: 'out' }), ['host', 'port', 'multicastInterface'], 'udp out: no Listen on, and its group is the host');
+
+  const columns = itemTableColumns(links);
+  assert.deepEqual(columns.map((c) => [c.label, c.paths]),
+    [['Direction', ['/direction']], ['Mode', ['/mode']], ['Host', ['/host']], ['Port', ['/port', '/listen/port']]]);
+  const row = (link) => columns.slice(2).map((c) => itemCell(links, c, link));
+  assert.deepEqual(row({ name: 'cli', host: 'sensor', port: 8113 }), ['sensor', 8113]);
+  assert.deepEqual(row({ name: 'out', mode: 'udp', direction: 'out', host: '239.1.2.3', port: 46001 }), ['239.1.2.3', 46001]);
+  assert.deepEqual(row({ name: 'srv', mode: 'tcp-server', listen: { port: 8120 } }), [undefined, 8120]);
+  assert.deepEqual(row({ name: 'feed', mode: 'udp', direction: 'in', listen: { port: 46002 } }), [undefined, 46002]);
+  // The trap itself: a peer and its port left in a udp in link are hidden, so the row shows the listening port.
+  assert.deepEqual(row({ name: 'feed', mode: 'udp', direction: 'in', listen: { port: 46002 }, host: '10.0.0.9', port: 46003 }), [undefined, 46002]);
+  assert.deepEqual(row({ name: 'srv', mode: 'tcp-server', listen: { port: 8120 }, host: 'kept', port: 1 }), [undefined, 8120]);
+  // And the other way round: a listen port left in a link that has a peer is not shown.
+  assert.deepEqual(row({ name: 'out', mode: 'udp', direction: 'out', host: '10.0.0.9', port: 46001, listen: { port: 46002 } }), ['10.0.0.9', 46001]);
+  assert.deepEqual(row({ name: 'cli', host: 'sensor', port: 8113, listen: { port: 8120 } }), ['sensor', 8113]);
+});
+
 // T-204 (SDK 1.8.0 part D; owner UZ A): the settings form's hints and the manifest's icon, as the CDA's test case names them for gmti.
 test('T-204: the hints pass the SDK\'s check; a link\'s form in Connection, Picture, Classification and Advanced; the icon Radar', async () => {
-  const { settingsHintsProblem, formSections, itemWords, itemName, itemColumns, fieldHint, fieldWidth, pluginIcon, PLUGIN_ICONS } =
+  const { settingsHintsProblem, formSections, itemWords, itemName, itemTableColumns, fieldHint, fieldWidth, pluginIcon, PLUGIN_ICONS } =
     await import(pathToFileURL(join(webSdk, 'src', 'settings-form.ts')).href);
   assert.equal(settingsHintsProblem(manifest.settings), null);
   assert.equal(manifest.icon, 'Radar', 'sdk-v1.md part D suggests Radar for gmti');
@@ -341,7 +394,7 @@ test('T-204: the hints pass the SDK\'s check; a link\'s form in Connection, Pict
   assert.deepEqual(itemWords(links), { noun: 'link', add: 'Add link', remove: 'Delete link?', fresh: 'New link' });
   assert.equal(itemName(links, { name: 'vista' }, 0, true), 'vista');
   assert.equal(itemName(links, {}, 2, true), 'Link 3');
-  assert.deepEqual(itemColumns(links), ['direction', 'mode', 'host', 'port']);
+  assert.deepEqual(itemTableColumns(links).map((c) => c.key), ['direction', 'mode', 'host', '/port /listen/port']);
   assert.equal(links['x-emc2'].item.state, 'enabled');
 
   const hints = [];

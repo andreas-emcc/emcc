@@ -12,7 +12,7 @@ const look = read('shell-look.css');
  * that loading shell-look.css right after shell.css keeps every property's cascade as one file had it.
  */
 const LOOK = /^(color|background(-.*)?|border(?!-collapse)(-.*)?|box-shadow|outline(-.*)?|font(-.*)?|line-height|letter-spacing|text-align|text-transform|text-decoration(-.*)?|list-style(-.*)?|cursor|opacity|animation(-.*)?|stroke(-.*)?|padding(-.*)?|margin(-.*)?|gap|column-gap|row-gap)$/;
-const LAYOUT = /^(display|flex(-.*)?|grid(-.*)?|align-.*|justify-.*|place-.*|order|position|inset|top|right|bottom|left|width|height|(min|max)-(width|height|inline-size|block-size)|aspect-ratio|overflow(-x|-y)?|white-space|text-overflow|overflow-wrap|vertical-align|transform|z-index|isolation|pointer-events|touch-action|clip-path|box-sizing|border-collapse|container-type)$/;
+const LAYOUT = /^(display|flex(-.*)?|grid(-.*)?|align-.*|justify-.*|place-.*|order|position|inset|top|right|bottom|left|width|height|(min|max)-(width|height|inline-size|block-size)|aspect-ratio|overflow(-x|-y)?|white-space|text-overflow|overflow-wrap|vertical-align|transform|z-index|isolation|pointer-events|touch-action|clip-path|box-sizing|border-collapse|container-type|scrollbar-width)$/;
 
 /** The properties a file declares, comments left out. */
 function properties(text: string): string[] {

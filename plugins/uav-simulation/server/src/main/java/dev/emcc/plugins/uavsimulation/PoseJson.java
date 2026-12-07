@@ -8,6 +8,7 @@ import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.json.JsonString;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A pose as the payload of {@code fmv.camera-pose} (brief section 4; CR-0048 point 4). The label goes
@@ -25,6 +26,16 @@ final class PoseJson {
   private PoseJson() {}
 
   static JsonObject of(Pose pose, boolean overlay) {
+    return of(pose, overlay, null, CameraSettings.LIGHT);
+  }
+
+  /**
+   * With {@code objects}, the tracks in view (brief function 23; CR-0059 part 3 point 1), when the
+   * camera's 3D models checkbox is on; {@code null} leaves the member out (part 3 point 7). {@code
+   * modelSoftness} (AKT A), 0 to 3, goes with {@code objects} and only with it: without models it has
+   * nothing to soften.
+   */
+  static JsonObject of(Pose pose, boolean overlay, @Nullable JsonArray objects, int modelSoftness) {
     var platform = JsonObject.builder()
         .put("position", JsonArray.of(
             JsonNumber.of(pose.position().longitude()), JsonNumber.of(pose.position().latitude()), JsonNumber.of(pose.position().altitude())))
@@ -56,6 +67,10 @@ final class PoseJson {
       b.put("mission", JsonString.of(pose.mission()));
     }
     b.put("overlay", JsonBoolean.of(overlay));
+    if (objects != null) {
+      b.put("objects", objects);
+      b.put("modelSoftness", JsonNumber.of(modelSoftness));
+    }
     return b.build();
   }
 }

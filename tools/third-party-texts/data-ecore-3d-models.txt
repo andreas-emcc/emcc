@@ -1,0 +1,32 @@
+The 3D models of ECore's model library (SDK 1.11.0, CR-0059, ADR-0067), shipped inside the server
+jar as dev/emcc/ecore/plugin/model3d/*.glb. Each is its original, unchanged, with one root node added
+that scales it to its length, turns its front to +Z and stands it on the ground.
+
+All four are released under CC0 1.0 Universal (public domain dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+No permission is needed to use, change or distribute them. The authors are named with thanks.
+
+tank.glb: "Tank" by Quaternius, from the Animated Tanks Pack (2019).
+  Licence: CC0, as stated on https://quaternius.com/packs/animatedtanks.html (read 2026-11-28; the
+  same in the Wayback Machine's snapshot 20210620062552).
+  Downloaded from https://poly.pizza/m/FA5daiyZQq ("Public Domain (CC0)").
+  Original SHA-256 d46acaeb563f401bfb389bd7708342f97d0cd62f9b2c6dc88f8537be8c85ed80;
+  shipped SHA-256 fa6e9820ad364862aeed8bcab9745937e386c93206835b17e76adc5c585697c8.
+
+truck.glb: "Truck" by Quaternius, from the Zombie Apocalypse Kit (2024).
+  Licence: CC0, as stated on https://quaternius.com/packs/zombieapocalypsekit.html (read 2026-11-28;
+  the same in the Wayback Machine's snapshot 20240426040242).
+  Downloaded from https://poly.pizza/m/cXw6oiFtZ8 ("Public Domain (CC0)").
+  Original SHA-256 a5d107b5b06f8ca2d8d7e66ae6309f2e1a25cac577c5db8ebb661b3f0ca5ed8f;
+  shipped SHA-256 ce456226f8225b93eeef2f959f228310143349a0df04f7cd540223ab072d1f03.
+
+helicopter.glb: "Helicopter" by kazuma.
+  Licence: CC0, as stated on https://poly.pizza/m/EQJ2MECUbx ("Public Domain (CC0)", uploaded
+  2022-10-28; the same in the Wayback Machine's snapshot 20221208124135).
+  Original SHA-256 1eff0579e18e5a8585b4f2cdc4d234772a4285b2f93a435da545a41f42a76819;
+  shipped SHA-256 bc230fd444d3980f90540dfae154b2d00d29e679daa2e969fc0cb16f1c4dc404.
+
+fighter.glb: a generic delta-wing jet, emcc's own (spikes/s12-fmv-models/make_fighter.py),
+  released under CC0 1.0.
+  Original SHA-256 ec7bddb4aa9aed7234ba4e0b09014d5105de1ace182e391f4f9a2699a7d576bc;
+  shipped SHA-256 c99ae06a81593152249e2c2bd679668c09e89927c00857bb1bca3b3fb1cfe3a1.

@@ -1,8 +1,9 @@
 "use strict";
 // Builds the design documents in documents/design/:
-//   emcc-presentation.pptx  from deck.js
-//   emcc-SDD.pdf            from sdd/emc2-sdd.html, printed by a headless Chromium-based browser
-// Usage: npm run build | npm run build:deck | npm run build:sdd
+//   emcc-presentation.pptx    from deck.js
+//   emcc-plugin-concept.pptx  from plugin-deck.js
+//   emcc-SDD.pdf              from sdd/emc2-sdd.html, printed by a headless Chromium-based browser
+// Usage: npm run build | npm run build:deck | npm run build:plugins | npm run build:sdd
 // The documents reference the git commit they are built from (short hash of HEAD).
 // Set EMC2_BROWSER to the browser executable if it is not found automatically.
 
@@ -12,9 +13,11 @@ const os = require("os");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const { buildDeck } = require("./deck");
+const { buildPluginDeck } = require("./plugin-deck");
 
 const OUT_DIR = path.resolve(__dirname, "..");
 const DECK_OUTPUT = path.join(OUT_DIR, "emcc-presentation.pptx");
+const PLUGIN_DECK_OUTPUT = path.join(OUT_DIR, "emcc-plugin-concept.pptx");
 const SDD_SOURCE = path.join(__dirname, "sdd", "emc2-sdd.html");
 const SDD_OUTPUT = path.join(OUT_DIR, "emcc-SDD.pdf");
 
@@ -72,6 +75,10 @@ async function main() {
   if (what === "all" || what === "deck") {
     await buildDeck({ ...info, output: DECK_OUTPUT });
     console.log(`Presentation written to ${DECK_OUTPUT}`);
+  }
+  if (what === "all" || what === "plugins") {
+    await buildPluginDeck({ ...info, output: PLUGIN_DECK_OUTPUT });
+    console.log(`Plugin concept deck written to ${PLUGIN_DECK_OUTPUT}`);
   }
   if (what === "all" || what === "sdd") buildSdd(info);
 }

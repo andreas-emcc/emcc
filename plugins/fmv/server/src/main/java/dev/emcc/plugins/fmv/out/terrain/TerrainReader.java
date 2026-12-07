@@ -65,6 +65,12 @@ public final class TerrainReader<M extends Message> {
   private final Set<String> listing = new HashSet<>();
   private final Deque<String[]> queue = new ArrayDeque<>(); // {path, size}
   private final Map<String, CellKey> reading = new HashMap<>();
+  /** The listing's entry of each file queued or read, by path: what a loaded cell was read from. */
+  private final Map<String, FolderResult.Entry> entries = new HashMap<>();
+  /** The entry each cell the task holds was read from (owner AJG A: a refresh reads only what changed). */
+  private final Map<CellKey, FolderResult.Entry> loaded = new HashMap<>();
+  /** The columns listed again by {@link #refresh}: their done cells are checked against the new listing. */
+  private final Set<String> refreshing = new HashSet<>();
   private double aimLon = Double.NaN;
   private double aimLat = Double.NaN;
 
@@ -99,6 +105,7 @@ public final class TerrainReader<M extends Message> {
     wanted.clear();
     wanted.addAll(now);
     done.retainAll(now);
+    loaded.keySet().retainAll(now);
     queue.removeIf(q -> !now.contains(keyOf(q[0])));
     Set<String> columns = new LinkedHashSet<>();
     for (CellKey k : now) {
@@ -112,6 +119,23 @@ public final class TerrainReader<M extends Message> {
       }
     }
     return dropped;
+  }
+
+  /**
+   * The folder is looked at again (F1's pause, a camera back on an idle task; owner AJG A): each
+   * wanted cell's column is listed again, and a cell is read again only when its file changed (its
+   * size or time), a file came for a missing cell, or another level's file is the best now. A cell
+   * whose file has gone is {@link Outcome.Missing}: the worker drops it from the task.
+   */
+  public void refresh() {
+    for (CellKey k : wanted) {
+      if (done.contains(k)) {
+        refreshing.add(k.directory());
+        if (listing.add(k.directory())) {
+          folder.list(k.directory(), timeout, self, toMessage);
+        }
+      }
+    }
   }
 
   /** The cells the reader holds or reads for the current aim. */
@@ -145,7 +169,12 @@ public final class TerrainReader<M extends Message> {
             out.add(new Outcome.Failed(key, r.path(), FolderResult.Reason.TOO_LARGE, "read " + r.data().size() + " of " + r.fileSize() + " bytes"));
           } else {
             out.add(new Outcome.Loaded(key, r.path(), r.data()));
+            FolderResult.Entry e = entries.get(r.path());
+            if (e != null) {
+              loaded.put(key, e);
+            }
           }
+          entries.remove(r.path());
           done.add(key);
         }
       }
@@ -162,25 +191,37 @@ public final class TerrainReader<M extends Message> {
         byName.put(e.name().toLowerCase(Locale.ROOT), e);
       }
     }
+    boolean again = refreshing.remove(l.path());
     for (CellKey key : wanted) {
-      if (!key.directory().equals(l.path()) || done.contains(key) || isQueuedOrReading(key)) {
+      if (!key.directory().equals(l.path()) || isQueuedOrReading(key)) {
         continue;
       }
       FolderResult.Entry best = null;
       for (int level = 2; level >= 0 && best == null; level--) {
         best = byName.get(key.stem() + ".dt" + level);
       }
+      if (done.contains(key)) {
+        FolderResult.Entry held = loaded.get(key);
+        if (!again || (best == null ? held == null : best.equals(held))) {
+          continue; // the same file as the task holds, or still none
+        }
+        done.remove(key); // changed, gone, or come: as for a new cell
+        loaded.remove(key);
+      }
       if (best == null) {
         done.add(key);
         out.add(new Outcome.Missing(key));
       } else {
-        queue.add(new String[] {l.path() + "/" + best.name(), Long.toString(best.size())});
+        String path = l.path() + "/" + best.name();
+        entries.put(path, best);
+        queue.add(new String[] {path, Long.toString(best.size())});
       }
     }
   }
 
   private void failed(FolderResult.Failed f, List<Outcome> out) {
     if (listing.remove(f.path())) {
+      refreshing.remove(f.path()); // a column that cannot be listed again: its cells stay as they are
       for (CellKey key : wanted) {
         if (key.directory().equals(f.path()) && !done.contains(key) && !isQueuedOrReading(key)) {
           done.add(key);
@@ -197,6 +238,7 @@ public final class TerrainReader<M extends Message> {
       queue.addFirst(new String[] {f.path(), Integer.toString(LocalFolder.MAX_READ_BYTES)});
       return;
     }
+    entries.remove(f.path());
     done.add(key);
     out.add(new Outcome.Failed(key, f.path(), f.reason(), f.message()));
   }

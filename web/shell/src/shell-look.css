@@ -319,6 +319,49 @@ body,
   border-radius: var(--emc2-radius);
 }
 
+/* The More popover below 760 px (docs/ux/narrow-top-bar.md): the end's controls as a menu's rows, out to the
+   popover's edges, between Border lines. Only the controls' own buttons lose their frames; what a control opens
+   (the Look popover, a plugin's menu) keeps its look. */
+.top-bar-more-popover {
+  margin: calc(-1 * var(--emc2-space-padding));
+}
+.top-bar-more-popover .top-bar-items {
+  gap: 0;
+}
+.top-bar-more-popover .top-bar-item {
+  padding: 0;
+}
+.top-bar-more-popover .top-bar-controls > * + *,
+.top-bar-more-popover .top-bar-item + .top-bar-item {
+  border-top: 1px solid var(--emc2-color-border);
+}
+.top-bar-more-popover .top-bar-item > * > .emc2-button,
+.top-bar-more-popover .top-bar-controls > * > .emc2-button,
+.top-bar-more-popover .top-bar-controls > * > .emc2-icon-button,
+.top-bar-more-popover .top-bar-controls > .clock {
+  padding: var(--emc2-space-gap) var(--emc2-space-padding);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.top-bar-more-popover .top-bar-item > * > .emc2-button:not(:disabled):hover,
+.top-bar-more-popover .top-bar-controls > * > .emc2-button:not(:disabled):hover,
+.top-bar-more-popover .top-bar-controls > * > .emc2-icon-button:not(:disabled):hover,
+.top-bar-more-popover .top-bar-controls > .clock:hover {
+  background: color-mix(in srgb, var(--emc2-color-text) 6%, transparent);
+}
+/* The clock is a row itself, not inside one: its frame is gone above, its line comes back here. */
+.top-bar-more-popover .top-bar-controls > .clock:not(:first-child) {
+  border-top: 1px solid var(--emc2-color-border);
+}
+.top-bar-more-popover .login {
+  padding: var(--emc2-space-gap) var(--emc2-space-padding);
+}
+.top-bar-more-popover .login p {
+  color: var(--emc2-color-muted);
+}
+
 /* ---- Views ---- */
 
 /* The other views cover View, which stays laid out underneath: the map keeps its size. */
@@ -623,6 +666,42 @@ body,
 
 .settings-card p {
   margin: 4px 0;
+}
+
+/*
+ * M10 C2: Settings › Export and import (ui/settings/TransferEntry.tsx). A file name in the data font;
+ * the import report's "Skipped" and "Warnings" as small heads in the look's heading case, as a settings
+ * group's; their entries as rows between Border lines, not bullets.
+ */
+.settings-card code {
+  font-family: var(--emc2-font-data);
+  font-size: var(--emc2-size-text-small);
+}
+
+.settings-card h4 {
+  margin: var(--emc2-space-padding) 0 0;
+  padding: var(--emc2-space-gap) 0;
+  border-bottom: 1px solid var(--emc2-color-border);
+  color: var(--emc2-color-muted);
+  font-family: var(--emc2-font-heading);
+  font-size: var(--emc2-size-text-small);
+  font-weight: var(--emc2-heading-weight);
+  letter-spacing: var(--emc2-heading-letter-spacing);
+  text-transform: var(--emc2-heading-case);
+}
+
+.settings-card h4 + ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-card h4 + ul > li {
+  padding: var(--emc2-space-gap) 0;
+}
+
+.settings-card h4 + ul > li + li {
+  border-top: 1px solid var(--emc2-color-border);
 }
 
 /* A row of fields and buttons in a settings card (Settings › General, Settings › Layers). */
@@ -1351,6 +1430,12 @@ button.labeling-label[aria-pressed='true'] {
   border-top: var(--emc2-edge-width) solid var(--emc2-color-edge);
 }
 
+/* Below 760 px (docs/ux/narrow-view.md): an open side pane lies over the map as a menu does, its Edge line on the
+   map's side (above) and the look's menu shadow (Chart Room's; none in Night Watch and Signal). The map is not dimmed. */
+.workspace.narrow > .pane.over {
+  box-shadow: var(--emc2-shadow-menu);
+}
+
 .pane-toggle {
   padding: 2px;
 }
@@ -1489,9 +1574,25 @@ button.labeling-label[aria-pressed='true'] {
   cursor: row-resize;
 }
 
-.status-panel p {
-  margin: 0 0 4px;
-  color: var(--emc2-color-muted);
+/*
+ * M10 C3: the Status pop-over (ui/HelpMenu.tsx, .help-status, with ui/StatusPanel.tsx inside). The
+ * server and the live picture in the text colour, the state a word says, not a colour alone; the
+ * plugins fold under a small head in the look's heading case, as a settings group's; each plugin a
+ * row between Border lines, its name over its state in small muted text; Close below them.
+ */
+.help-status {
+  gap: var(--emc2-space-padding);
+}
+
+/* The pop-over is in the top bar's markup, whose p is smaller: the text size again. */
+.help-status .status-panel p {
+  margin: 0 0 var(--emc2-space-gap);
+  font-size: var(--emc2-size-text);
+}
+
+/* The setup note keeps its warning colour. */
+.help-status .status-panel p:not(.setup-problem) {
+  color: var(--emc2-color-text);
 }
 
 .no-login strong {
@@ -1511,37 +1612,69 @@ button.labeling-label[aria-pressed='true'] {
 }
 
 .plugin-list {
-  margin-top: 8px;
+  margin: var(--emc2-space-padding) 0 0;
+}
+
+.plugin-list > summary {
+  padding: var(--emc2-space-gap) 0;
+  border-bottom: 1px solid var(--emc2-color-border);
+  color: var(--emc2-color-muted);
+  font-family: var(--emc2-font-heading);
+  font-size: var(--emc2-size-text-small);
+  font-weight: var(--emc2-heading-weight);
+  letter-spacing: var(--emc2-heading-letter-spacing);
+  text-transform: var(--emc2-heading-case);
+  cursor: pointer;
+}
+
+.plugin-list > summary::marker {
+  color: var(--emc2-color-muted);
+}
+
+.plugin-list[open] > summary,
+.plugin-list > summary:hover {
+  color: var(--emc2-color-text);
+}
+
+.plugin-list > summary:focus-visible {
+  outline: var(--emc2-focus-width) solid var(--emc2-focus-color);
+  outline-offset: 1px;
 }
 
 .plugin-list ul {
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .plugin-list li {
-  margin-bottom: 6px;
+  padding: var(--emc2-space-gap) 0;
+}
+
+.plugin-list li + li {
+  border-top: 1px solid var(--emc2-color-border);
 }
 
 .plugin-name {
+  color: var(--emc2-color-text);
   font-weight: 600;
 }
 
-.plugin-state {
-  color: var(--muted);
+.plugin-state,
+.plugin-note {
+  color: var(--emc2-color-muted);
+  font-size: var(--emc2-size-text-small);
 }
 
 .plugin-degraded .plugin-state {
-  color: var(--warning);
+  color: var(--emc2-color-warning);
 }
 
 .plugin-failed .plugin-state {
-  color: var(--error);
+  color: var(--emc2-color-error);
 }
 
 .plugin-note {
-  color: var(--muted);
   font-style: italic;
 }
 

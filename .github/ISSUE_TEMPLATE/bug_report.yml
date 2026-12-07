@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in emcc does not work as the manual says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. emcc is a proof of concept, made to show what AI agents can build; reports are read, but a fix is not promised.
+
+        **Issues are public.** Put no classified or sensitive data in the report, its log lines or its pictures: no real positions, units or names, no passwords, keys, tokens or certificates, and no personal data. A security vulnerability goes by email, as the security policy says, not here.
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: The release's name, date and build number, as the help menu (?) shows them.
+      placeholder: emcc M10 · 2026-12-05 · 06379c8ce
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How emcc runs
+      options:
+        - start_standalone.bat or start.bat -standalone (no login, this computer only)
+        - start.bat with a login (OpenID Connect)
+        - The Windows service (service-install.bat)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps that lead to the problem, one per line.
+      placeholder: |
+        1. Open the Simulation workspace
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What you saw
+      description: The error message, if any. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The lines of logs/emcc.log around the problem. Read them first and remove anything sensitive.
+      render: text
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: Edge 131 on Windows 11; the server on Windows Server 2022
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you submit
+      options:
+        - label: The report, its log lines and its pictures hold no classified or sensitive data, no secrets and no personal data.
+          required: true

@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { fillLoginForm, isLoginPage, useTestRealm, withLoginServer } from '../../lib/login';
 import { settled } from '../../lib/collapsed';
-import { mapPane } from '../../lib/m0';
+import { mapPane, expectStatus } from '../../lib/m0';
 import { testCaMissing, writeHttpsSettings } from '../../lib/test-ca.mjs';
 
 // Login over HTTPS (M9 T1; ADR-0061 point 7, ADR-0022; server/README.md, "What T1 sees"): a server of the test's own
@@ -41,7 +41,7 @@ test('login over HTTPS: OIDC\'s redirect is https://, the session cookie is Secu
 
     await fillLoginForm(page, realm, 'editor');
     await page.waitForURL((url) => url.href.startsWith(server.baseUrl));
-    await expect(page.getByRole('status', { name: 'Live picture', includeHidden: true })).toHaveText('Live picture: connected', { timeout: 60_000 });
+    await expectStatus(page, 'Live picture', 'Live picture: connected', 60_000);
     await expect(page.getByRole('status', { name: 'Login', includeHidden: true })).toHaveText('Logged in as ita-editor');
     // Every plugin's web part loaded before the logout: the shell loads them one by one, and a logout during
     // their load gives 401s, as it should.

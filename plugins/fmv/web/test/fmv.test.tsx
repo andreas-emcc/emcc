@@ -270,6 +270,152 @@ describe('the panel (criterion 15)', () => {
   });
 });
 
+describe('the pop-out (M10 F7, criterion 51)', () => {
+  /** A pop-up of the same origin: its own document, closable, with `pagehide`. */
+  function fakePopup() {
+    const doc = document.implementation.createHTMLDocument('');
+    const events = new EventTarget();
+    const win = {
+      document: doc,
+      closed: false,
+      close: vi.fn(() => {
+        win.closed = true;
+      }),
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      dispatchEvent: events.dispatchEvent.bind(events),
+    };
+    return win;
+  }
+  const stream = { id: 'captured' };
+  let popup: ReturnType<typeof fakePopup> | null;
+  const open = vi.fn<(url?: string, name?: string, features?: string) => Window | null>(() => popup as unknown as Window | null);
+
+  beforeEach(() => {
+    popup = fakePopup();
+    open.mockClear();
+    vi.stubGlobal('open', open);
+    Object.defineProperty(HTMLMediaElement.prototype, 'captureStream', { configurable: true, value: vi.fn(() => stream) });
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: vi.fn(() => Promise.resolve()) });
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const sheet = document.createElement('style');
+    sheet.id = 'shell-look';
+    sheet.textContent = '.emc2-shell { color: red; }';
+    document.head.appendChild(sheet);
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLMediaElement.prototype, 'captureStream');
+    Reflect.deleteProperty(HTMLMediaElement.prototype, 'play');
+    document.documentElement.removeAttribute('data-theme');
+    document.getElementById('shell-look')?.remove();
+  });
+
+  async function watching() {
+    list.current = [row()];
+    await shown();
+    fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
+    expect(players).toHaveLength(1);
+  }
+
+  const mainVideo = () => screen.getByRole('dialog').querySelector('video');
+
+  it('shows the playing video in a window of the same origin with the theme kept, its title the stream, and no second stream request', async () => {
+    await watching();
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    expect(open).toHaveBeenCalledTimes(1);
+    const [url, name, features] = open.mock.calls[0] ?? [];
+    expect(url).toBe(''); // about:blank: the opener's origin, nothing loaded
+    expect(name).toBe('emcc-fmv-fmv-link-1');
+    expect(String(features)).toContain('popup');
+    expect(String(features)).not.toContain('noopener'); // this window renders into it
+    const doc = (popup as ReturnType<typeof fakePopup>).document;
+    expect(doc.title).toBe('emcc FMV: MQ-9 Reaper');
+    expect(doc.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(doc.head.querySelector('#shell-look')?.textContent).toContain('.emc2-shell');
+    const copy = doc.querySelector<HTMLVideoElement>('.fmv-popout video');
+    expect(copy).not.toBeNull();
+    expect(copy?.srcObject).toBe(stream); // a copy of the playing element
+    expect(doc.querySelector('.fmv-popout')?.textContent).toContain('UNCLASSIFIED');
+    // the stream stays this window's: one player, the element still here, playing, unseen
+    expect(players).toHaveLength(1);
+    expect(players[0]?.destroyed).toBe(false);
+    expect(mainVideo()?.className).toContain('fmv-window-video-away');
+    expect(screen.getByText('The video plays in its own window.')).toBeDefined();
+  });
+
+  it('brings the video back when the pop-out is closed, by its pagehide or found closed', async () => {
+    await watching();
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    act(() => {
+      (popup as ReturnType<typeof fakePopup>).closed = true;
+      (popup as ReturnType<typeof fakePopup>).dispatchEvent(new Event('pagehide'));
+    });
+    expect(screen.queryByText('The video plays in its own window.')).toBeNull();
+    expect(mainVideo()?.className).not.toContain('away');
+    expect(screen.getByRole('button', { name: 'Pop out' })).toBeDefined();
+
+    const again = fakePopup(); // again, closed without a pagehide
+    popup = again;
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    again.closed = true;
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(mainVideo()?.className).not.toContain('away');
+    expect(players).toHaveLength(1);
+  });
+
+  it('closes the pop-out when the main window is closed or reloaded (pagehide), or the video window is closed', async () => {
+    await watching();
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    const first = popup as ReturnType<typeof fakePopup>;
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(first.close).toHaveBeenCalled();
+
+    const second = fakePopup();
+    popup = second;
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(second.close).toHaveBeenCalled();
+    expect(players[0]?.destroyed).toBe(true);
+  });
+
+  it('brings the video back with Bring back, closing the pop-out', async () => {
+    await watching();
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back' }));
+    expect((popup as ReturnType<typeof fakePopup>).close).toHaveBeenCalled();
+    expect(mainVideo()?.className).not.toContain('away');
+  });
+
+  it('leaves the video where it was and says so when the browser blocks the pop-up', async () => {
+    popup = null;
+    await watching();
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
+    expect(screen.getByRole('alert').textContent).toBe('The browser blocked the pop-out window; allow pop-ups for emcc');
+    expect(mainVideo()?.className).not.toContain('away');
+    expect(players).toHaveLength(1);
+    expect(players[0]?.destroyed).toBe(false);
+  });
+
+  it('offers no pop-out where the browser cannot copy a video, nor for a stream that does not play', async () => {
+    Reflect.deleteProperty(HTMLMediaElement.prototype, 'captureStream');
+    await watching();
+    const button = screen.getByRole('button', { name: 'Pop out' });
+    expect(button.hasAttribute('disabled')).toBe(true);
+    expect(button.getAttribute('title')).toBe('This browser cannot pop out the video');
+    cleanup();
+    Object.defineProperty(HTMLMediaElement.prototype, 'captureStream', { configurable: true, value: vi.fn(() => stream) });
+    vi.stubGlobal('MediaSource', { isTypeSupported: () => false });
+    list.current = [row({ format: 'H.265', h265: true })]; // a window that plays nothing here
+    await shown();
+    fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
+    expect(screen.getByRole('button', { name: 'Pop out' }).hasAttribute('disabled')).toBe(true);
+  });
+});
+
 describe('the window (criteria 16 and 17)', () => {
   it('opens per stream, several at once, with its classification, and plays the stream from the server part', async () => {
     list.current = [row(), row({ link: 'l2', name: 'FMV link 2', title: 'Another', stream: 'fmv-link-2', label: 'SECRET' })];

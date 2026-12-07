@@ -3,6 +3,7 @@ package dev.emcc.sdk.http;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.User;
 import dev.emcc.sdk.json.JsonValue;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,7 +24,16 @@ import org.jspecify.annotations.Nullable;
  * // SDK 1.6.0, a POST endpoint that accepts("application/xml"):
  * Bytes xml = request.rawBody();       // never null for such an endpoint; body() is null
  * if (request.caller().kind() == Caller.Kind.SERVICE) { ... }   // a service endpoint's caller
+ *
+ * // SDK 1.11.0: ask the store with the time that is left, less a margin for the reply
+ * Duration left = Duration.between(clock.instant(), request.deadline()).minus(MARGIN);   // clock: an InstantSource
  * }</pre>
+ *
+ * <p><b>The deadline</b> (SDK 1.11.0, CR-0059 part 7): ECore's clock is the JVM's system clock,
+ * which a plugin's server part shares; the SDK has no clock of its own. A plugin that compares with
+ * the deadline reads the time through an {@code InstantSource} it is given: {@code
+ * InstantSource.system()} in production, the test kit's {@code ctx::clock} in its tests, where
+ * {@code ctx.call(...)} sets the deadline on the fake clock.
  *
  * <p>Plugins do not build requests; ECore and the test kit do.
  *
@@ -38,6 +48,7 @@ import org.jspecify.annotations.Nullable;
  * @param userTime SDK 1.4.0: the time the requesting session's user picked (ADR-0045); always {@code now} for a plugin that is not temporal
  * @param rawBody SDK 1.6.0: for a {@code POST} to an endpoint that {@link Endpoint#accepts} raw bodies, the body's bytes as sent (ECore checked its media type and size); {@code null} otherwise, and then {@code body} is the parsed JSON
  * @param caller SDK 1.6.0: who sent it: a browser session, or for a service endpoint another system ({@link Caller})
+ * @param deadline SDK 1.11.0 (CR-0059 part 7): when ECore answers {@code 504} itself, on ECore's clock: the request's arrival plus its endpoint's {@link Endpoint#timeout}. ECore always sets it; {@code null} only in a request a test builds by hand ("not known")
  */
 public record EndpointRequest(
     String path,
@@ -50,7 +61,8 @@ public record EndpointRequest(
     @Nullable JsonValue body,
     dev.emcc.sdk.UserTime userTime,
     @Nullable Bytes rawBody,
-    Caller caller) {
+    Caller caller,
+    @Nullable Instant deadline) {
 
   public EndpointRequest {
     Objects.requireNonNull(path, "path");
@@ -80,6 +92,13 @@ public record EndpointRequest(
     if (caller.kind() == Caller.Kind.SERVICE && !user.equals(Caller.SERVICE_USER)) {
       throw new IllegalArgumentException("a service call's user is Caller.SERVICE_USER in SDK 1.6.0");
     }
+  }
+
+  /** The SDK 1.6.0 canonical form, eleven components: the deadline is not known ({@code null}). */
+  public EndpointRequest(
+      String path, Map<String, String> pathParameters, Map<String, List<String>> query, Headers headers, User user, ResponseHandle response,
+      String method, @Nullable JsonValue body, dev.emcc.sdk.UserTime userTime, @Nullable Bytes rawBody, Caller caller) {
+    this(path, pathParameters, query, headers, user, response, method, body, userTime, rawBody, caller, null);
   }
 
   /** The SDK 1.4.0 constructor: a JSON body or none, from a browser session. */

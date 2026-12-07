@@ -3,12 +3,15 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { withM0 } from '../../lib/m0';
 
 // gmti's link fields by mode and direction (T-160; gmti criteria 30 and 31; SDK 1.5.0 part 4,
-// CR-0039 point 8; the owner's Q45 A; the CDA's A1 and A2): in Settings › gmti a link shows only the
-// fields its mode and direction use (`visibleWhen`; hidden, not greyed): host and port for
-// tcp-client and udp, listen for tcp-server and udp, the multicast fields for udp; the in fields
-// for in, the out fields for out. A hidden field keeps its value through a save. The schema's own
-// if/then requires listen for a udp in link: Save is refused and the problem is shown at the item
-// (A2). The link is a form of fields, not "As JSON" (A1). Each test has a server of its own.
+// CR-0039 point 8; the owner's Q45 A; the CDA's A1 and A2; from SDK 1.11.0 CR-0060, ALQ A): in
+// Settings › gmti a link shows only the fields its mode and direction use (`visibleWhen`, compound
+// from 1.11.0; hidden, not greyed): host and port for tcp-client and udp out, listen for tcp-server
+// and udp in, the multicast group for udp in, the multicast interface for udp; the in fields for in,
+// the out fields for out. A hidden field keeps its value through a save. The schema's own if/then
+// requires listen for a udp in link: Save is refused and the problem is shown at the item (A2). The
+// link is a form of fields, not "As JSON" (A1). The Links table shows "–" where the form hides a
+// field, and under Port the port a link uses: /port, or /listen/port for a listening link (the ITA's
+// port-trap case of 2026-12-01). Each test has a server of its own.
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -108,10 +111,14 @@ async function shows(parts: Parts, visible: Name[], hidden: Name[], what: string
 const PEER: Name[] = ['host', 'port'];
 const LISTEN: Name[] = ['listen'];
 const MULTICAST: Name[] = ['multicastGroup', 'multicastInterface'];
+/** udp in only (CR-0060): the group to join. */
+const GROUP: Name[] = ['multicastGroup'];
+/** Every udp link: the interface to join or send on. */
+const INTERFACE: Name[] = ['multicastInterface'];
 const IN: Name[] = ['platformSymbol', 'maxReportsPerDwell'];
 const OUT: Name[] = ['nationality', 'exercise'];
 
-test('criterion 31: a link\'s fields follow its mode and direction (hidden, not greyed), a udp link shows both directions\' peer and listen fields and the multicast ones, the form is fields and not "As JSON", and a hidden host keeps its value through a save', async ({ browser }, testInfo) => {
+test('criterion 31: a link\'s fields follow its mode and direction (hidden, not greyed), a udp in link shows listen and the multicast fields and not host or port, a udp out link host, port and the multicast interface and not listen, the form is fields and not "As JSON", and a hidden host keeps its value through a save', async ({ browser }, testInfo) => {
   await withM0(testInfo, browser, async ({ server, open }) => {
     const page = await open();
     const form = await gmtiForm(page);
@@ -133,11 +140,11 @@ test('criterion 31: a link\'s fields follow its mode and direction (hidden, not 
     await link.listenPort.fill('47012');
 
     await link.mode.selectOption('udp');
-    await shows(link, [...PEER, ...LISTEN, ...MULTICAST, ...IN, 'idleSeconds'], OUT, 'udp in');
+    await shows(link, [...LISTEN, ...MULTICAST, ...IN, 'idleSeconds'], [...PEER, ...OUT], 'udp in');
     await link.direction.selectOption('out');
-    await shows(link, [...PEER, ...LISTEN, ...MULTICAST, ...OUT, 'idleSeconds'], IN, 'udp out');
+    await shows(link, [...PEER, ...INTERFACE, ...OUT, 'idleSeconds'], [...LISTEN, ...GROUP, ...IN], 'udp out');
     await link.direction.selectOption('in');
-    await shows(link, IN, OUT, 'udp in again');
+    await shows(link, [...LISTEN, ...MULTICAST, ...IN], [...PEER, ...OUT], 'udp in again');
 
     // Saved as a tcp-server in link: its hidden host and port are kept, and still there after switching back.
     await link.mode.selectOption('tcp-server');
@@ -169,7 +176,7 @@ test('criterion 31: Save refuses a udp in link without a listen port, the RC1 ca
     const link = linkParts(section);
     await link.name.fill('ita-udp-in');
     await link.mode.selectOption('udp');
-    await shows(link, [...LISTEN, ...IN], OUT, 'udp in');
+    await shows(link, [...LISTEN, ...IN], [...PEER, ...OUT], 'udp in');
     await section.getByRole('button', { name: 'Save link', exact: true }).click();
     await expect(form.getByRole('alert').filter({ hasText: /./ }).first(), 'refused').toBeVisible();
     await expect(section, 'the problem at the link names listen').toContainText(/listen/i);
@@ -185,4 +192,43 @@ test('criterion 31: Save refuses a udp in link without a listen port, the RC1 ca
     expect(await stored(server.baseUrl)).toEqual([expect.objectContaining({ name: 'ita-udp-in', mode: 'udp', listen: expect.objectContaining({ port: 47013 }) })]);
     await expect(section, 'the problem is gone').not.toContainText(/required property/i);
   }, { allowConsoleErrors: /Failed to load resource: the server responded with a status of 400/ }); // the refused save
+});
+
+/** A row of the Links table as header → cell text, found by the link's name. */
+async function tableRow(form: Locator, name: string): Promise<Record<string, string>> {
+  const table = links(form).getByRole('table');
+  await expect(table.getByRole('button', { name, exact: true })).toBeVisible();
+  return table.evaluate((t, n) => {
+    const text = (c: Element) => (c.textContent ?? '').trim();
+    const heads = [...t.querySelectorAll('thead th')].map(text);
+    const row = [...t.querySelectorAll('tbody tr')].find((r) => [...r.querySelectorAll('td, th')].some((c) => text(c) === n));
+    const cells = row ? [...row.querySelectorAll('td, th')].map(text) : [];
+    return Object.fromEntries(heads.map((h, i) => [h, cells[i] ?? '']));
+  }, name);
+}
+
+test('criterion 31, the Links table: a udp in link\'s row shows "–" under Host and its listen port under Port, also with another port stored (the ITA\'s vista-in case: listen 64395 and port 59786 show 64395); a udp out link\'s row shows its host and port', async ({ browser }, testInfo) => {
+  await withM0(testInfo, browser, async ({ server, open }) => {
+    const url = `${server.baseUrl}/api/settings/plugins/gmti`;
+    const { values } = await (await fetch(url)).json();
+    // Both off, so that nothing binds or sends: the table shows what is stored.
+    const response = await fetch(url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...values,
+        links: [
+          { name: 'vista-in', mode: 'udp', direction: 'in', listen: { port: 64395 }, port: 59786, enabled: false },
+          { name: 'vista', mode: 'udp', direction: 'out', host: '127.0.0.1', port: 59786, enabled: false },
+        ],
+      }),
+    });
+    expect(response.status, await response.text()).toBe(200);
+    const page = await open();
+    const form = await gmtiForm(page);
+    const inRow = await tableRow(form, 'vista-in');
+    const outRow = await tableRow(form, 'vista');
+    testInfo.annotations.push({ type: 'the rows', description: JSON.stringify({ inRow, outRow }) });
+    expect(inRow, 'udp in: no host, its listen port').toMatchObject({ Host: '–', Port: '64395' });
+    expect(outRow, 'udp out: its host and port').toMatchObject({ Host: '127.0.0.1', Port: '59786' });
+  });
 });

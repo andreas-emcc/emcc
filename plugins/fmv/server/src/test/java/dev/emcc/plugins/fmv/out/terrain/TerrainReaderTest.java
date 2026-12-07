@@ -84,6 +84,33 @@ class TerrainReaderTest {
   }
 
   @Test
+  void ajgA1ARefreshReadsOnlyTheCellsWhoseFileChangedCameOrWent() throws Exception {
+    write("e017/n62.dt0", DtedFiles.cell(17, 62, 121, (i, j) -> 1));
+    write("e018/n62.dt0", DtedFiles.cell(18, 62, 121, (i, j) -> 1));
+    write("e018/n63.dt0", DtedFiles.cell(18, 63, 121, (i, j) -> 1));
+    start();
+    reader.aim(17.95, 62.96); // four cells: e017/n63 has no file
+    assertThat(settle()).filteredOn(o -> o instanceof TerrainReader.Outcome.Loaded).hasSize(3);
+    long reads = ctx.folders().calls().stream().filter(c -> c.operation().equals("read")).count();
+
+    reader.refresh(); // nothing changed: listed again, nothing read
+    assertThat(settle()).isEmpty();
+    assertThat(ctx.folders().calls().stream().filter(c -> c.operation().equals("read")).count()).isEqualTo(reads);
+
+    // e017/n62 changed (same size, a new time), e018/n62 went, a file came for e017/n63, e018/n63 the same
+    Files.setLastModifiedTime(dir.resolve("e017/n62.dt0"), java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2030-01-01T00:00:00Z")));
+    Files.delete(dir.resolve("e018/n62.dt0"));
+    write("e017/n63.dt0", DtedFiles.cell(17, 63, 121, (i, j) -> 1));
+    reader.refresh();
+    List<TerrainReader.Outcome> out = settle();
+    assertThat(out).filteredOn(o -> o instanceof TerrainReader.Outcome.Loaded).extracting(o -> ((TerrainReader.Outcome.Loaded) o).path())
+        .containsExactlyInAnyOrder("e017/n62.dt0", "e017/n63.dt0");
+    assertThat(out).filteredOn(o -> o instanceof TerrainReader.Outcome.Missing).extracting(o -> ((TerrainReader.Outcome.Missing) o).key())
+        .containsExactly(new CellKey(18, 62));
+    assertThat(reader.wanted()).hasSize(4);
+  }
+
+  @Test
   void movingFiveKilometresAimsAgainAndLetsCellsGo() throws Exception {
     write("e017/n62.dt0", DtedFiles.cell(17, 62, 121, (i, j) -> 1));
     write("e016/n62.dt0", DtedFiles.cell(16, 62, 121, (i, j) -> 1));

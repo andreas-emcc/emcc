@@ -38,7 +38,30 @@ ctx.onSettingsChange((s) => { greeting = read(s); redraw(); });
 
 ### The generated form
 
-The Settings workspace builds the plugin's form from its schema: each property's `title`, `description`, type, `enum` and `default`, and the `x-emc2` annotations (the hints): groups, a hint line, field width and unit, tables of items with a side form, conditions that hide a field, and the layer, colour and TLS credential pickers. The hints are annotations only: they never change validation, and a schema without them still gets a form. The schema and every hint are in [manifest.md](manifest.md#settings) and its [hints section](manifest.md#settings-hints). [`settings-form.ts`](../../../web/plugin-sdk/src/settings-form.ts) holds the rules the shell uses to read them, as functions (`fieldHint`, `fieldWidth`, `formSections`, `itemColumns`, `itemName`, `itemId`), and `settingsHintsProblem(schema)`, which finds the first wrong `x-emc2` annotation.
+The Settings workspace builds the plugin's form from its schema: each property's `title`, `description`, type, `enum` and `default`, and the `x-emc2` annotations (the hints): groups, a hint line, field width and unit, tables of items with a side form whose cells show what the form shows, conditions that hide a field (from SDK 1.11.0 on several fields, `allOf` and `anyOf`), the layer, colour and TLS credential pickers, and from SDK 1.10.0 a group's presets and a field the plugin draws. The hints are annotations only: they never change validation, and a schema without them still gets a form. The schema and every hint are in [manifest.md](manifest.md#settings) and its [hints section](manifest.md#settings-hints). [`settings-form.ts`](../../../web/plugin-sdk/src/settings-form.ts) holds the rules the shell uses to read them, as functions (`fieldHint`, `fieldWidth`, `formSections`, `itemTableColumns` and `itemCell` (1.11.0; `itemColumns` before), `itemName`, `itemId`, `matchingPreset`, `applyPreset`, `settingsField`, `settingsConditionHolds` (1.11.0)), and `settingsHintsProblem(schema)`, which finds the first wrong `x-emc2` annotation.
+
+### Presets (SDK 1.10.0)
+
+A group of related fields may offer named sets of values, e.g. "Low-bandwidth downlink" and "HD" for a link's frame size, rate and bitrate: `presets` on the group ([manifest.md](manifest.md#hint-presets)). The form shows a Preset drop-down with them and Custom.
+
+- **Nothing new is stored.** The form shows the first preset whose values all equal the fields' (`matchingPreset`), else Custom. The server part reads the fields as always.
+- Choosing a preset sets its fields in the draft (`applyPreset`), saved as any other change; while it is shown, its fields are hidden. Custom shows every field and changes nothing.
+- Declare `sdkVersion` `^1.10.0`.
+
+### A field the plugin draws (SDK 1.10.0)
+
+When one field needs more than the form can draw, e.g. a WMS address with a capabilities button and the layer list from the answer, mark that property with `"x-emc2": { "field": "wms-source" }` and register a component for the name; the rest of the form stays generated.
+
+```ts
+const off = ctx.ui.addSettingsField({ name: 'wms-source', component: WmsSource });
+function WmsSource({ value, onChange, siblings }: SettingsFieldProps) { /* draw, then onChange(newValue) */ }
+```
+
+- The component gets `value` (the draft's), `onChange(value)` and `siblings` (the other values of the same object, a list item's for a field in a list item), and nothing else. The shell frames it with the property's title, hint and description, and honours `visibleWhen` and `groups`; `enabledWhen` is not allowed on it.
+- The title shows once: a component built of the SDK's `TextField`, `Select`, `ColorField` or `Slider` passes `hideLabel`, so their label stays for screen readers but is not shown (CR-0056 addendum).
+- The property keeps its schema, and ECore validates the value at save. Without the component, or when it throws, the form draws the field as generated, so the setting can always be edited.
+- Data from the plugin's server part comes from its own endpoints under `ctx.serverBase`, which require `settings.admin`. Such an endpoint never takes a host from the request: it calls out with the **saved** settings, so the address is saved before it is tried, and it names a list item by its stable id (`item.id`).
+- Declare `sdkVersion` `^1.10.0`.
 
 ### The texts rule
 
@@ -86,7 +109,8 @@ A string setting with `"x-emc2": { "kind": "tls-credential" }` (without `enum` o
 - A host, port, path or URL a plugin connects to or reads comes from its settings, which only an admin sets, never from a browser request, a message or an object's data ([ADR-0030](../../adr/0030-offline-first-configurable-hosts.md)).
 - Apply a change without a restart: `subscribeSettings` on the server, `onSettingsChange` in the browser.
 - Validate a value where you read it and report a bad one in the plugin's status ([monitor.md](monitor.md)). Ignore the value of a field its condition hides: the form keeps it, and validation does not change.
-- Use an own settings panel only when the form cannot do the job; it saves the whole settings.
+- Use an own settings panel only when the form cannot do the job; it saves the whole settings. For one field the form cannot draw, draw that field instead (`x-emc2.field`).
+- An endpoint behind a drawn field calls out only with the saved settings, never with a host from its request; so does one behind a panel, by the same rule ([ADR-0030](../../adr/0030-offline-first-configurable-hosts.md)).
 
 ## Testing
 
@@ -108,9 +132,12 @@ const ctx = createFakeContext({ pluginId: 'my-plugin', settings: { greeting: 'Hi
 await plugin.activate(ctx);
 ctx.changeSettings({ greeting: 'Hello' });            // ctx.settings and every onSettingsChange listener
 render(<ctx.settingsPanel!.component {...ctx.settingsPanelProps()} />);   // the own panel, if any
+const Field = ctx.settingsFields.get('wms-source')!.component;            // a drawn field (1.10.0)
+render(<Field {...ctx.settingsFieldProps('wms-source', { value: { url: 'https://wms.example/wms' } })} />);
 ```
 
 - `settingsPanel`, `settingsPanelProps()`, `settingsSaves` and `settingsPanelUnsaved` drive and check an own panel; the `saveSettings` option sets ECore's answer, and `save` rejects for a user without `settings.admin`.
+- `settingsFields`, `settingsFieldProps(name, { value?, siblings? })` and `settingsFieldChanges` (every `onChange`, with the name) drive and check a drawn field.
 - The manifest guard, kept from the template: `manifestProblem(manifest)` from `@emc2/plugin-sdk/build`, `settingsTextProblem(manifest.settings)` and `settingsHintsProblem(manifest.settings)` each expect `null` ([testing.md](testing.md)).
 
 ## See also

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App.tsx';
@@ -142,7 +143,7 @@ describe('the top bar', () => {
       remove = store.addTopBarItem('search', { id: 'box', component: () => <button type="button">Search</button> });
       store.addTopBarItem('coordinates', { id: 'bad', order: 10, component: () => { throw new Error('no'); } });
     });
-    const end = container.querySelector('.top-bar-end');
+    const end = container.querySelector('.top-bar-end > .top-bar-controls'); // wide: the controls' element in the bar's end
     expect([...(end?.children ?? [])].map((c) => c.className)).toEqual(['top-bar-items', 'look-control', 'clock', 'no-login', 'help-control']);
     expect([...(end?.querySelectorAll('.top-bar-item') ?? [])].map((i) => i.textContent)).toEqual(['coordinates failed: no', 'Bookmarks', 'Search']);
     expect(store.getView().plugins.find((p) => p.id === 'coordinates')?.observed).toEqual({ state: 'DEGRADED', detail: 'top bar item bad failed: no' });
@@ -195,5 +196,92 @@ describe('the workspace tabs (ADR-0039 point 2)', () => {
     expect(sim.getAttribute('aria-controls')).toBe('view-view');
     expect(view.getAttribute('aria-controls')).toBeNull();
     expect(screen.getByRole('tabpanel', { name: 'Simulation' })).toBeTruthy();
+  });
+});
+
+/**
+ * The UXA's docs/ux/narrow-top-bar.md: below 760 px the bar keeps the logo, the tabs and the short "No login"; the
+ * end's controls go into More, the same components moved. jsdom draws nothing, so the 375 px width itself (no
+ * sideways scroll) is checked in a browser; here only where each control is.
+ */
+describe('the top bar below 760 px', () => {
+  let narrow = true;
+  const listeners = new Set<() => void>();
+  const setWidth = (isNarrow: boolean) => {
+    narrow = isNarrow;
+    act(() => { listeners.forEach((l) => { l(); }); });
+  };
+
+  beforeEach(() => {
+    narrow = true;
+    listeners.clear();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return query === '(max-width: 760px)' ? narrow : false; },
+      media: query,
+      addEventListener: (_type: string, listener: () => void) => { if (query === '(max-width: 760px)') listeners.add(listener); },
+      removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener); },
+    }));
+  });
+
+  /** A plugin's item with state of its own, to tell a moved component from a new one. */
+  function Counter() {
+    const [count, setCount] = useState(0);
+    return <button type="button" onClick={() => { setCount(count + 1); }}>{`Pressed ${String(count)}`}</button>;
+  }
+
+  it('keeps the logo, the tabs and "No login" in the bar, cut to its bold words, and puts the rest into More, in the bar\'s order', () => {
+    const { store, container } = shell({ mode: 'none', user: { id: 'local', name: 'Local user' } });
+    act(() => { store.addTopBarItem('bookmarks', { id: 'menu', component: Counter }); });
+    const bar = container.querySelector('.top-bar') as HTMLElement;
+    expect(bar.querySelector('.top-bar-controls'), 'More closed: the controls are not in the page').toBeNull();
+    expect(tabNames()).toEqual(['View', 'Settings', 'Monitor']);
+    const mark = within(bar).getByRole('status', { name: 'Login' });
+    expect(mark.querySelector('strong')?.textContent).toBe('No login');
+    expect(mark.querySelector('.no-login-full')?.textContent).toBe(': everyone who reaches this server works as Local user, with all permissions.');
+    expect(mark.getAttribute('title')).toBe('No login: everyone who reaches this server works as Local user, with all permissions.');
+    const more = within(bar).getByRole('button', { name: 'More' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect([...(container.querySelector('.top-bar-end')?.children ?? [])].map((c) => c.className)).toEqual(['no-login', 'top-bar-more-control']);
+
+    fireEvent.click(more);
+    const popover = screen.getByRole('dialog', { name: 'More' });
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    const controls = popover.querySelector('.top-bar-more-popover > .top-bar-controls');
+    expect([...(controls?.children ?? [])].map((c) => c.className)).toEqual(['top-bar-items', 'look-control', 'clock', 'help-control']);
+    expect(within(popover).queryByRole('status', { name: 'Login' }), 'the mark stays in the bar').toBeNull();
+    expect(within(popover).getByRole('button', { name: 'Help' }).textContent, 'Help shows its word in More').toBe('Help');
+  });
+
+  it('keeps one instance of each control: its state survives closing More and a wider window', () => {
+    const { store } = shell({ mode: 'none', user: { id: 'local', name: 'Local user' } });
+    act(() => { store.addTopBarItem('bookmarks', { id: 'menu', component: Counter }); });
+    const more = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'More' })).getByRole('button', { name: 'Pressed 0' }));
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Pressed 1' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'More' }), 'Escape closes it').toBeNull();
+    expect(document.activeElement, 'and gives the focus back to More').toBe(more);
+
+    fireEvent.click(more);
+    expect(screen.getByRole('button', { name: 'Pressed 1' })).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('dialog', { name: 'More' }), 'a press outside closes it').toBeNull();
+
+    setWidth(false);
+    expect(screen.queryByRole('button', { name: 'More' }), 'no More in a wide window').toBeNull();
+    expect(document.querySelector('.top-bar-end > .top-bar-controls')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pressed 1' }), 'the same item, back in the bar').toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Login' }).querySelector('.no-login-full')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Help' }).textContent, 'only its icon in the bar').toBe('');
+  });
+
+  it('puts who is logged in, with Log out, into More', () => {
+    shell({ mode: 'oidc', user: { id: 'u1', name: 'Ada' } });
+    expect(screen.queryByText('Logged in as Ada'), 'not in the bar').toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const popover = within(screen.getByRole('dialog', { name: 'More' }));
+    expect(popover.getByText('Logged in as Ada')).toBeTruthy();
+    expect(popover.getByRole('button', { name: 'Log out' })).toBeTruthy();
   });
 });

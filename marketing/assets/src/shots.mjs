@@ -3,13 +3,16 @@
 //   node scene.mjs [base-url]                 once, on a freshly unpacked release started without login
 //   node shots.mjs [base-url] [out-folder]    default http://127.0.0.1:18103 and ../screenshots
 //
-// The pictures show the real UI with the release's demo scenario, the fictional exercise that
-// scene.mjs adds, and Natural Earth as the background (never OpenStreetMap tiles; agents/dma.md
-// rule 4). It uses Playwright's Chromium, the browser that the integration tests install.
+// The pictures show the real UI with the release's demo scenario and the fictional exercise that
+// scene.mjs adds. The background is OpenStreetMap's standard tiles through basemap-osm where the map
+// matters (Gotland and Sundsvall), and Natural Earth otherwise and for the polar picture (CR-0057,
+// agents/dma.md rules 4 and 6); a run fetches only the tiles on screen. The release must be online
+// for OpenStreetMap. It uses Playwright's Chromium, the browser that the integration tests install.
 // Each shot is a JPEG at 1600 x 900 (the website scales them down); `--only=<name>` takes one and
 // `--skip=<name>[,<name>]` leaves steps out. gmti.jpg needs a release of its own: reset, `node gmti-scene.mjs`,
 // wait about four minutes, then `node shots.mjs --only=gmti`; fmv.jpg needs our own stream running,
-// uav.jpg an M9 release with uav-scene.mjs (marketing/README.md).
+// uav.jpg an M9 release with uav-scene.mjs, uav-models.jpg an M10 release with uav-models-scene.mjs
+// (marketing/README.md).
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,11 +35,35 @@ const FMV_WAIT = 8000;
 // The UAV picture: the orbit of uav-scene.mjs round the same harbour, west of centre for the same reason.
 const UAV_CENTRE = "62.392 17.238";
 const UAV_SCALE = "4 km"; // one zoom level in from FMV_SCALE once Go to has moved north (the bar then reads 2 km)
+// The 3D models picture (M10): uav-models-scene.mjs's column north of the harbour, east of the map's
+// centre so that the video window, larger here so that the models show, leaves it and the UAV in view.
+const MODELS_CENTRE = "62.393 17.262";
+const MODELS_SCALE = "2 km";
+const MODELS_WINDOW = [820, 560];
+// The shot waits until the UAV is south-east of the column's road (62.395 N) and near the point it looks at,
+// so that the column is seen from the side and large. The ground is flat at 0 m (no height data), so
+// that distance follows from the camera's height and depression.
+async function modelsReady() {
+  for (let i = 0; i < 360; i++) {
+    const r = await fetch(`${BASE}/api/plugins/uav-simulation/cameras`);
+    const cam = (await r.json()).cameras.find((c) => c.running && c.pose);
+    if (cam) {
+      const [lon, lat, alt] = cam.pose.platform.position;
+      const d = alt / Math.tan((cam.pose.pointing.depression * Math.PI) / 180);
+      if (lat < 62.3915 && lon > 17.335 && d < 1500) return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("the UAV never came south of the column");
+}
 // The height map's circle: hilly ground west of Sundsvall, inside the demo data (62-63 N, 16-18 E).
 const TERRAIN_CENTRE = "62.32 16.62"; // a valley to the north, the highest point (about 502 m) to the south
 const TERRAIN_SCALE = "10 km";
 const TERRAIN_RADIUS_M = 18000;
 const TERRAIN_METRES_PER_PX = [50, 100]; // the zoom the circle is framed for (the 5 km bar at about 67 m)
+// The background maps, by their names in Map controls.
+const NATURAL_EARTH = "Natural Earth";
+const OSM = "OpenStreetMap";
 const W = 1600;
 const H = 900;
 fs.mkdirSync(OUT, { recursive: true });
@@ -44,7 +71,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 const failures = [];
 
-async function open(scheme, projection = "EPSG:3857") {
+async function open(scheme, projection = "EPSG:3857", background = NATURAL_EARTH) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: scheme, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
   const h = helpers(p);
@@ -55,8 +82,8 @@ async function open(scheme, projection = "EPSG:3857") {
   await h.mapControls();
   await h.select("EPSG:3413").selectOption({ label: projection });
   await h.wait(1500);
-  await h.select("Natural Earth").selectOption({ label: "Natural Earth" });
-  await h.wait(1500);
+  await h.select(NATURAL_EARTH).selectOption({ label: background });
+  await h.wait(background === NATURAL_EARTH ? 1500 : 4000);
   await h.btn("Close").first().click();
   await h.wait(300);
   return { p, ctx, h };
@@ -168,7 +195,7 @@ await step("arctic", async () => {
 
 for (const scheme of ["light", "dark"]) {
   await step(`view-${scheme}`, async () => {
-    const { p, ctx, h } = await open(scheme);
+    const { p, ctx, h } = await open(scheme, "EPSG:3857", OSM);
     await h.view("57.605 18.55", "10 km");
     await h.objectsOf("Exercise – control measures");
     await h.pointAt(0.47, 0.32);
@@ -180,7 +207,7 @@ for (const scheme of ["light", "dark"]) {
 }
 
 await step("view-select", async () => {
-  const { p, ctx, h } = await open("light");
+  const { p, ctx, h } = await open("light", "EPSG:3857", OSM);
   await h.view("57.605 18.55", "10 km");
   await h.expand("Symbols");
   await h.expand("Symbol properties");
@@ -194,7 +221,7 @@ await step("view-select", async () => {
 });
 
 await step("simulation", async () => {
-  const { p, ctx, h } = await open("dark");
+  const { p, ctx, h } = await open("dark", "EPSG:3857", OSM);
   await p.getByText("Simulation", { exact: true }).first().click();
   await h.wait(3000);
   if (await h.btn("Dismiss").isVisible()) await h.btn("Dismiss").click();
@@ -211,7 +238,7 @@ await step("simulation", async () => {
 // areas, the coverage box, the detections), shown in Simulation as a reference layer. The Simulation
 // layer itself is hidden in this browser, so the detections are not under the tracks' symbols.
 await step("gmti", async () => {
-  const { p, ctx, h } = await open("dark");
+  const { p, ctx, h } = await open("dark", "EPSG:3857", OSM);
   await p.getByText("Simulation", { exact: true }).first().click();
   await h.wait(3000);
   if (await h.btn("Dismiss").isVisible()) await h.btn("Dismiss").click();
@@ -258,7 +285,7 @@ await step("settings", async () => {
 // %emcc%/settings/terrain: a circle drawn with the panel's tool (press on the centre, drag to the
 // radius), 16 bands from red (lowest) to green (highest) and the highest point's white cross.
 await step("terrain", async () => {
-  const { p, ctx, h } = await open("dark");
+  const { p, ctx, h } = await open("dark", "EPSG:3857", OSM);
   await h.view(TERRAIN_CENTRE, TERRAIN_SCALE);
   for (const panel of ["Symbols", "Graphics", "Symbol properties"]) await h.collapse(panel);
   await h.expand("Terrain");
@@ -299,8 +326,8 @@ await step("terrain", async () => {
 // its field of view on the map, the FMV panel's row, and the stream in its window (Watch).
 // The UAV picture (uav-simulation, from M9) is the same view of the release's own simulated camera,
 // after uav-scene.mjs.
-const video = (name, centre, scale) => step(name, async () => {
-  const { p, ctx, h } = await open("dark");
+const video = (name, centre, scale, size = [500, 360], ready = null) => step(name, async () => {
+  const { p, ctx, h } = await open("dark", "EPSG:3857", OSM);
   await h.view(centre, scale);
   for (const panel of ["Symbols", "Graphics", "Symbol properties", "Terrain"]) await h.collapse(panel);
   await h.expand("FMV");
@@ -321,9 +348,10 @@ const video = (name, centre, scale) => step(name, async () => {
   const wb = await p.locator(".emc2-window").first().boundingBox();
   await p.mouse.move(wb.x + wb.width - 4, wb.y + wb.height - 4);
   await p.mouse.down();
-  await p.mouse.move(wb.x + 500, wb.y + 360, { steps: 15 });
+  await p.mouse.move(wb.x + size[0], wb.y + size[1], { steps: 15 });
   await p.mouse.up();
   await h.wait(FMV_WAIT);
+  if (ready) await ready();
   // Last over the map's lower right, so that the corner readout shows a position in this view.
   const right = await p.locator(".pane-right").boundingBox();
   const bottom = await p.locator(".pane-bottom").boundingBox();
@@ -334,6 +362,7 @@ const video = (name, centre, scale) => step(name, async () => {
 });
 await video("fmv", FMV_CENTRE, FMV_SCALE);
 await video("uav", UAV_CENTRE, UAV_SCALE);
+await video("uav-models", MODELS_CENTRE, MODELS_SCALE, MODELS_WINDOW, modelsReady);
 
 // Settings > Labeling with scene.mjs's premade labels: the NATO policy open, the SWE policy folded
 // (the page names no policy but NATO; owner, 2026-11-12), and the New label form with its preview.

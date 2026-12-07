@@ -5,6 +5,7 @@ import java.awt.image.Raster;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.Objects;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
@@ -60,6 +61,27 @@ public final class TilePicture {
     return cb != null;
   }
 
+  /**
+   * Whether the picture is one colour (M10's F3, "no imagery for the area"): every luma and chroma
+   * sample within 2 of the first, as a blank WMS tile is (white, or transparent as black).
+   */
+  public boolean oneColour() {
+    return flat(luma) && (cb == null || flat(cb) && flat(Objects.requireNonNull(cr)));
+  }
+
+  private static boolean flat(byte[] plane) {
+    if (plane.length == 0) {
+      return true;
+    }
+    int first = plane[0] & 0xFF;
+    for (byte b : plane) {
+      if (Math.abs((b & 0xFF) - first) > 2) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** The luma plane, row by row; the renderer reads it and never writes it. */
   byte[] luma() {
     return luma;
@@ -106,6 +128,38 @@ public final class TilePicture {
       }
     } catch (IOException | RuntimeException e) {
       throw new PictureException("cannot decode: " + e.getMessage());
+    }
+    return of(image);
+  }
+
+  /**
+   * The samples of a GeoTIFF window (M10 F8; the SDK's {@code GeoTiffResult.Raster}, 8-bit,
+   * pixel-interleaved, row by row): 1 band grey, 3 RGB, 4 RGB and a mask (ignored), converted as a
+   * decoded tile is ({@link #of}, BT.709 limited range).
+   *
+   * @throws IllegalArgumentException for another number of bands, or samples of another size
+   */
+  public static TilePicture ofSamples(int width, int height, int bands, byte[] samples) {
+    if (bands != 1 && bands != 3 && bands != 4) {
+      throw new IllegalArgumentException("1, 3 or 4 bands, not " + bands);
+    }
+    if (width < 1 || height < 1 || samples.length != width * height * bands) {
+      throw new IllegalArgumentException("samples are " + width + " × " + height + " × " + bands + " bytes, not " + samples.length);
+    }
+    BufferedImage image;
+    if (bands == 1) {
+      image = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY);
+      image.getRaster().setDataElements(0, 0, width, height, samples);
+    } else {
+      image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+      int[] row = new int[width];
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          int at = (y * width + x) * bands;
+          row[x] = (samples[at] & 0xFF) << 16 | (samples[at + 1] & 0xFF) << 8 | (samples[at + 2] & 0xFF);
+        }
+        image.setRGB(0, y, width, 1, row, 0, width);
+      }
     }
     return of(image);
   }

@@ -39,7 +39,7 @@ describe('enabledWhen in the form model (SDK 1.3.0, CR-0028 part 5)', () => {
 
   it('enables the field while the sibling\'s value is in "in"; an absent sibling counts as its default, with neither it is enabled', () => {
     const field = property(object({ property: 'mode', in: ['b', 2, true] }), 'field');
-    expect(field.enabledWhen).toEqual({ property: 'mode', label: 'Mode', default: 'a', in: ['b', 2, true] });
+    expect(field.enabledWhen).toMatchObject({ properties: ['mode'], words: 'Mode is b, 2 or true' });
     expect(isEnabled(field, { mode: 'b' })).toBe(true);
     expect(isEnabled(field, { mode: 'a' })).toBe(false);
     expect(isEnabled(field, { mode: 2 })).toBe(true);

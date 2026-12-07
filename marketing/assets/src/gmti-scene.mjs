@@ -99,7 +99,7 @@ for (let i = 0; i < 6; i++) colC.push(await track(HOSTILE_ARMOUR, [18.53, 57.2])
 const r0 = await route("HAWK", [[17.72, 57.0], [17.74, 57.95]], 140, "stop", "#1f78b4");
 const rA = await route("COLUMN A", [[18.25, 57.43], [18.38, 57.41], [18.5, 57.38], [18.6, 57.37]], 20, "stop", "#d4382c");
 const rB = await route("COLUMN B", [[18.3, 57.13], [18.32, 57.22], [18.36, 57.3], [18.38, 57.36]], 20, "stop", "#d4382c");
-const rC = await route("COLUMN C", [[18.53, 57.2], [18.45, 57.18], [18.38, 57.17]], 18, "stop", "#d4382c");
+const rC = await route("COLUMN C", [[18.47, 57.22], [18.41, 57.2], [18.34, 57.19]], 18, "stop", "#d4382c");
 
 await sim_("/put-on-route", { route: r0, kind: "single", objects: [hawk] });
 await sim_("/put-on-route", { route: rA, kind: "convoy", spacing: 600, objects: colA });

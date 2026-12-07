@@ -70,7 +70,7 @@ final class PluginStore implements Store {
     Objects.requireNonNull(toMessage, "toMessage");
     runtime.<StoreMsg, PictureSnapshot, M>askFor(owner, objectStore,
         replyTo -> new StoreMsg.Find(query.within() == null ? null : area(query.within()), query::matchesAttributes, query.limit(),
-            workspaces(query), replyTo),
+            workspaces(query), ids(query), replyTo),
         timeout,
         PluginWorkers.handleOf(target), answer -> toMessage.apply(result(answer)));
   }
@@ -79,7 +79,12 @@ final class PluginStore implements Store {
   public <M extends Message> Cancellable subscribe(ObjectQuery query, WorkerRef<M> target, Function<StoreUpdate, ? extends M> toMessage) {
     Objects.requireNonNull(query, "query");
     Objects.requireNonNull(toMessage, "toMessage");
-    return feed.subscribe(pluginId, filter(query), workspaces(query), PluginWorkers.handleOf(target), toMessage);
+    return feed.subscribe(pluginId, filter(query), workspaces(query), ids(query), PluginWorkers.handleOf(target), toMessage);
+  }
+
+  /** SDK 1.10.0 (CR-0056 part 4, C5): the ids a query names, looked up by the store; {@code null} when it names none. */
+  static @Nullable Set<UUID> ids(ObjectQuery query) {
+    return query.ids().isEmpty() ? null : query.ids();
   }
 
   /** The workspaces a query names (SDK 1.2.0, ADR-0039); {@code null} when it names none: every one (N9). */

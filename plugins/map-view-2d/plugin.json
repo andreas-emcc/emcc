@@ -43,6 +43,12 @@
             "worldExtent": [-180, -85.0511287798066, 180, 85.0511287798066]
           },
           {
+            "code": "EPSG:4326",
+            "proj4": "+proj=longlat +datum=WGS84 +no_defs",
+            "extent": [-180, -90, 180, 90],
+            "worldExtent": [-180, -90, 180, 90]
+          },
+          {
             "code": "EPSG:3413",
             "proj4": "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=-45 +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
             "extent": [-4194304, -4194304, 4194304, 4194304],

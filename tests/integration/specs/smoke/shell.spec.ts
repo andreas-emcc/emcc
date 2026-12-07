@@ -1,9 +1,11 @@
 // Quick run: @always
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../../fixtures';
+import { closeStatus, expectStatus, openStatus } from '../../lib/m0';
 
 // Smoke: the web client loads without login, with no console errors (fixture) and no requests
-// to other hosts (fixture). The shell (T-014) shows two status lines: "Server" and "Live picture".
+// to other hosts (fixture). The shell (T-014) shows two status lines: "Server" and "Live picture", since M10 C3 in the
+// help menu's Status pop-over (the Status panel is gone).
 
 test('the shell loads without login and shows its layout', async ({ page }) => {
   const failed: string[] = [];
@@ -16,20 +18,20 @@ test('the shell loads without login and shows its layout', async ({ page }) => {
   await expect(page).toHaveTitle('emcc'); // the product's name as users see it (T-134)
   await expect(page.getByRole('main', { name: 'Map Pane' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Control Pane' })).toBeVisible();
-  await expect(page.getByRole('status', { name: 'Server' })).toHaveText('Server: UP (ECore RUNNING)');
+  await expectStatus(page, 'Server', 'Server: UP (ECore RUNNING)');
   expect(failed, 'responses with an error status').toEqual([]);
 });
 
 test('the shell reloads cleanly', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('status', { name: 'Server' })).toHaveText('Server: UP (ECore RUNNING)');
+  await expectStatus(page, 'Server', 'Server: UP (ECore RUNNING)');
   await page.reload();
-  await expect(page.getByRole('status', { name: 'Server' })).toHaveText('Server: UP (ECore RUNNING)');
+  await expectStatus(page, 'Server', 'Server: UP (ECore RUNNING)');
 });
 
 test('the shell connects to the live picture', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+  await expectStatus(page, 'Live picture', 'Live picture: connected');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -61,16 +63,20 @@ test("every installed plugin's web part loads, and known panels are shown", asyn
   expect(plugins, "the run's plugin folder holds no installed plugin with a web part (node tools/build.mjs)").not.toEqual([]);
 
   await page.goto('/');
-  await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
-  const pane = page.getByRole('complementary', { name: 'Control Pane' });
-  await pane.getByText(`Plugins (`).click();
+  await expectStatus(page, 'Live picture', 'Live picture: connected');
+  // The plugin list is in the help menu's Status pop-over (M10 C3).
+  const status = await openStatus(page);
+  await status.getByText(`Plugins (`).click();
   // The rows of the plugin list (a <details>, role group); a row is the plugin's when its name is
   // one element of exactly that text. A name such as "Objects" also occurs in other rows and in
   // other panels' lists, and one plugin's name may begin another's.
-  const list = pane.getByRole('group').filter({ hasText: 'Plugins (' });
+  const list = status.getByRole('group').filter({ hasText: 'Plugins (' });
   for (const plugin of plugins) {
     const line = list.getByRole('listitem').filter({ has: page.getByText(plugin.name, { exact: true }) });
     await expect(line, plugin.id).toContainText(EXPECTED_WEB_STATE[plugin.id] ?? 'web OK');
+  }
+  await closeStatus(page);
+  for (const plugin of plugins) {
     // Where the plugin puts it by default (ADR-0031).
     for (const shown of KNOWN[plugin.id]?.(page) ?? []) {
       await expect(shown, `${plugin.id} shows its panel, tab or button`).toBeVisible();

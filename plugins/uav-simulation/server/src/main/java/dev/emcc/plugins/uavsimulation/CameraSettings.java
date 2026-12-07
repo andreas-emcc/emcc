@@ -41,6 +41,11 @@ import org.jspecify.annotations.Nullable;
  * @param sway the micro sway is on (M9.2's V3; M10 plan point 8), off by default
  * @param swaySettings the micro sway's values, kept while it is off
  * @param overlay {@code fmv} burns the camera's data into the video (CR-0055; M9.2's V2), off by default
+ * @param models the poses carry the simulated tracks in view, which {@code fmv} draws as 3D models
+ *     (brief function 24; CR-0059 part 3 point 7), off by default and for a camera stored or exported before it
+ * @param modelSoftness how much {@code fmv} softens the models' layer (brief function 25; AKT A): 0 Off, 1 Light, 2 Medium,
+ *     3 Strong, a blur of that many pixels at 1280 × 720; Light by default and for a camera stored or
+ *     exported before it; kept while the models are off
  */
 record CameraSettings(
     Mode mode,
@@ -59,7 +64,9 @@ record CameraSettings(
     @Nullable ChannelId output,
     boolean sway,
     Sway.Settings swaySettings,
-    boolean overlay) {
+    boolean overlay,
+    boolean models,
+    int modelSoftness) {
 
   /** The pointing modes, by their JSON names. */
   enum Mode {
@@ -101,6 +108,10 @@ record CameraSettings(
   static final double MIN_JOLT_DECAY = 0.05;
   static final double MAX_JOLT_DECAY = 5;
   static final long MAX_SEED = Integer.MAX_VALUE;
+  /** The model softness's values (AKT A): Off, Light, Medium, Strong. */
+  static final int OFF = 0;
+  static final int LIGHT = 1;
+  static final int MAX_MODEL_SOFTNESS = 3;
 
   /**
    * The micro sway's values a camera starts with (M9.2; brief function 14): with the sway switched on, a
@@ -109,9 +120,9 @@ record CameraSettings(
    */
   static final Sway.Settings SWAY_DEFAULTS = new Sway.Settings(0.3, 0.5, 3, 2, 0.5, 0.5, 1);
 
-  /** Brief section 5's defaults: Fixed angles, ahead and 30° down, 20°, 1280 × 720 at 25, 1 000 m, no sway, no overlay. */
+  /** Brief section 5's defaults: Fixed angles, ahead and 30° down, 20°, 1280 × 720 at 25, 1 000 m, no sway, no overlay, no models (their softness Light). */
   static final CameraSettings DEFAULTS = new CameraSettings(Mode.FIXED, null, 0, null, 0, 30, 315, 45, 10, 20, Frame.DEFAULT, 1_000, "", null, false,
-      SWAY_DEFAULTS, false);
+      SWAY_DEFAULTS, false, false, LIGHT);
 
   /** A value outside its limits, or of the wrong type: the field's name and what it must be. */
   static final class Invalid extends Exception {
@@ -143,7 +154,7 @@ record CameraSettings(
       return this;
     }
     return new CameraSettings(mode, Position.of(at.longitude(), at.latitude()), pointHeight, target, azimuth, depression, sectorStart, sectorEnd,
-        sweepRate, horizontalFov, frame, height, mission, output, sway, swaySettings, overlay);
+        sweepRate, horizontalFov, frame, height, mission, output, sway, swaySettings, overlay, models, modelSoftness);
   }
 
   /** These settings with the sway's seed {@code seed}: a new camera's own, unless its request gave one (brief section 5). */
@@ -151,7 +162,13 @@ record CameraSettings(
     Sway.Settings w = swaySettings;
     return new CameraSettings(mode, point, pointHeight, target, azimuth, depression, sectorStart, sectorEnd, sweepRate, horizontalFov, frame, height, mission,
         output, sway, new Sway.Settings(w.amplitude(), w.minFrequency(), w.maxFrequency(), w.joltsPerMinute(), w.joltStrength(), w.joltDecay(), seed),
-        overlay);
+        overlay, models, modelSoftness);
+  }
+
+  /** These settings with {@code target} and {@code output}: an imported camera's, as the worker found them (M10's V5). */
+  CameraSettings withLinks(@Nullable UUID target, @Nullable ChannelId output) {
+    return new CameraSettings(mode, point, pointHeight, target, azimuth, depression, sectorStart, sectorEnd, sweepRate, horizontalFov, frame, height, mission,
+        output, sway, swaySettings, overlay, models, modelSoftness);
   }
 
   /** What the chosen mode still needs before the camera can start, or {@code null} when nothing (B4). */
@@ -219,8 +236,14 @@ record CameraSettings(
     boolean sway = flag(body, "sway", base.sway);
     Sway.Settings swaySettings = swaySettings(body, base.swaySettings);
     boolean overlay = flag(body, "overlay", base.overlay);
+    boolean models = flag(body, "models", base.models);
+    double softness = number(body, "modelSoftness", base.modelSoftness, OFF, MAX_MODEL_SOFTNESS, "a whole number, 0 to 3 (Off, Light, Medium, Strong)");
+    if (softness != Math.rint(softness)) {
+      throw new Invalid("modelSoftness", "a whole number, 0 to 3 (Off, Light, Medium, Strong)");
+    }
+    int modelSoftness = (int) softness;
     return new CameraSettings(mode, point, pointHeight, target, azimuth, depression, sectorStart, sectorEnd, sweepRate, horizontalFov, frame, height, mission,
-        output, sway, swaySettings, overlay);
+        output, sway, swaySettings, overlay, models, modelSoftness);
   }
 
   /** The settings as JSON, the shape {@link #parse} reads. */
@@ -249,7 +272,9 @@ record CameraSettings(
         .put("swayJoltStrength", JsonNumber.of(swaySettings.joltStrength()))
         .put("swayJoltDecay", JsonNumber.of(swaySettings.joltDecay()))
         .put("swaySeed", JsonNumber.of(swaySettings.seed()))
-        .put("overlay", JsonBoolean.of(overlay));
+        .put("overlay", JsonBoolean.of(overlay))
+        .put("models", JsonBoolean.of(models))
+        .put("modelSoftness", JsonNumber.of(modelSoftness));
     return b.build();
   }
 

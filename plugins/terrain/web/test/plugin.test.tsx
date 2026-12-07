@@ -393,6 +393,33 @@ describe('terrain web part', () => {
     expect(screen.getAllByText(/The height folder cannot be read, so height maps are not available/)).toHaveLength(1);
   });
 
+  it('function 13: a viewshed planned at a GeoTIFF file says its source and its files, and partly from coarser data', async () => {
+    stubServer({ viewshed: () => jsonResponse(viewshedAnswer({ level: null, source: 'GeoTIFF 2 m', spacing: 2, cells: 1, partlyFromCoarser: true })) });
+    const { ctx, map } = await activated();
+    renderPanel(ctx);
+    fireEvent.click(screen.getByRole('button', { name: 'Pick the observer' }));
+    await click(map, [18.1, 59.3]);
+    const result = await screen.findByLabelText('Viewshed result');
+    expect(result.textContent).toContain('GeoTIFF 2 m, 1 file read');
+    expect(screen.getByText(/Partly from coarser data: some ground within range takes its height from a source coarser than GeoTIFF 2 m/)).toBeDefined();
+  });
+
+  it('function 13: a folder with GeoTIFF files and no DTED cell is not empty, and one with neither says so', async () => {
+    stubServer({ status: () => jsonResponse({ state: 'ready', cells: 0, geoTiffFiles: 2 }) });
+    const { ctx } = await activated();
+    renderPanel(ctx);
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Pick the observer' }).disabled).toBe(false);
+    });
+    expect(screen.queryByText(/holds no usable height data/)).toBeNull();
+    cleanup();
+
+    stubServer({ status: () => jsonResponse({ state: 'ready', cells: 0, geoTiffFiles: 0 }) });
+    const second = await activated();
+    renderPanel(second.ctx);
+    expect((await screen.findAllByText('The height folder holds no usable height data: DTED cells or GeoTIFF files.')).length).toBeGreaterThan(0);
+  });
+
   it('refuses to draw an overlay the map view would refuse, and says so', async () => {
     const huge = Array.from({ length: 30_000 }, () => [[[18, 59], [18.1, 59], [18.1, 59.1], [18, 59]]]);
     stubServer({ viewshed: () => jsonResponse(viewshedAnswer({ areas: huge })) });

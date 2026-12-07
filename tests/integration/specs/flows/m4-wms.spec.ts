@@ -1,6 +1,6 @@
 // Quick run: @plugin-basemap-wms @plugin-map-view-2d @settings
 import { expect, test, type Page } from '@playwright/test';
-import { colourAround, mapCentre, mapPane, openMapControls, switchProjection, withM0 } from '../../lib/m0';
+import { colourAround, mapCentre, mapPane, openMapControls, switchProjection, withM0, expectStatus } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
 import { GETMAP_PARAMETERS, startWmsDouble, WMS_COLOURS } from '../../lib/wms-double.mjs';
 
@@ -310,7 +310,7 @@ test('the fallback when a provider goes: the WMS server stops, the server part s
       expect(await choices(page)).not.toContain('basemap-wms.land');
       await mapPane(page).getByRole('button', { name: 'Close map controls' }).click();
       await expect.poll(async () => colourAround(page, await mapCentre(page), WMS_COLOURS['ita:land'], 60), { message: 'the WMS map is gone' }).toBe(0);
-      await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+      await expectStatus(page, 'Live picture', 'Live picture: connected');
     }, { allowConsoleErrors: /Failed to load resource: the server responded with a status of (400|50[234])/ }); // the images of the server that went: 502, then 400 once it is not offered, until the page's next question
   } finally {
     await double.close();

@@ -24,7 +24,7 @@ describe('WMS requests (brief function 3, criteria 55 and 56)', () => {
     }
   });
 
-  it('send EPSG:4326 latitude first in WMS 1.3.0 with CRS, and longitude first in 1.1.1 with SRS (criterion 56)', () => {
+  it('send EPSG:4326 latitude first in WMS 1.3.0 with CRS, and longitude first in 1.1.1 with SRS (criteria 56 and 111)', () => {
     const query = (source: WmsSource) => new URL(wmsRequestUrl(source, 'EPSG:4326', [10, 55, 20, 65], 256, 256), 'http://x').searchParams;
     expect(query(SOURCE).get('BBOX')).toBe('55,10,65,20');
     expect(query(SOURCE).get('CRS')).toBe('EPSG:4326');

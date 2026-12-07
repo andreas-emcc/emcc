@@ -4,8 +4,8 @@ import { registerProjections, type Projection } from '../../src/core/projections
 import { DEFAULT_SETTINGS } from '../../src/core/settings.ts';
 
 const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
-const mercator = projections[0] as Projection;
-const polar = projections[1] as Projection;
+const mercator = projections.find((p) => p.def.code === 'EPSG:3857') as Projection;
+const polar = projections.find((p) => p.def.code === 'EPSG:3413') as Projection;
 const DEG = Math.PI / 180;
 
 describe('appearance', () => {

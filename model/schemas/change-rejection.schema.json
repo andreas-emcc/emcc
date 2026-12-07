@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:change-rejection",
   "title": "emc2 change rejection",
-  "description": "Sent by the object store to the requester (not published on objects.changed) when it does not apply a change request. A change request is answered by exactly one change event or one change rejection, correlated by requestId. Data model 1.9.0 (PDA), see model/README.md.",
+  "description": "Sent by the object store to the requester (not published on objects.changed) when it does not apply a change request. A change request is answered by exactly one change event or one change rejection, correlated by requestId. Data model 1.11.0 (PDA), see model/README.md.",
   "type": "object",
   "properties": {
     "requestId": { "$ref": "urn:emc2:schema:common#/$defs/uuid" },

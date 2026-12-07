@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json"
   },
   "dependencies": {
-    "@emc2/plugin-sdk": "1.9.0",
+    "@emc2/plugin-sdk": "1.11.0",
     "lucide-react": "1.49.0",
     "milsymbol": "3.0.4",
     "ol": "10.10.0",

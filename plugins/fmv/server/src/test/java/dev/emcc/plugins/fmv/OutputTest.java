@@ -8,6 +8,7 @@ import dev.emcc.plugins.fmv.ts.TsMuxer;
 import dev.emcc.plugins.fmv.ts.TsReader;
 import dev.emcc.plugins.fmv.ts.VideoSize;
 import dev.emcc.sdk.Bytes;
+import dev.emcc.sdk.PluginStatus;
 import dev.emcc.sdk.channel.ChannelId;
 import dev.emcc.sdk.channel.ChannelInfo;
 import dev.emcc.sdk.channel.ChannelState;
@@ -147,7 +148,7 @@ class OutputTest {
   String status() {
     ctx.advance(Duration.ofMillis(500));
     ctx.runUntilIdle();
-    return ctx.pluginStatus().detail();
+    return FullStatus.of(ctx, ctx.pluginStatus().detail()); // the short status, then the tasks' details (M10)
   }
 
   static int freePort() {
@@ -177,7 +178,7 @@ class OutputTest {
 
     useLinks(out(LINK, "UAV North 2", ",\"enabled\":false"));
     assertThat(ctx.channels().offered()).isEmpty();
-    assertThat(status()).contains("UAV North 2 [out, no destination]: Disabled");
+    assertThat(status()).contains("UAV North 2: Disabled"); // no task: the state only (M10)
 
     useLinks();
     assertThat(ctx.channels().offered()).isEmpty();
@@ -188,7 +189,7 @@ class OutputTest {
     start(8);
     useLinks(out(LINK, "UAV North", ""), "{\"name\":\"In 1\",\"port\":9,\"enabled\":false}");
     assertThat(ctx.channels().offered()).extracting(ChannelInfo::name).containsExactly("UAV North");
-    assertThat(status()).contains("In 1 [").contains("UAV North [out, no destination]").doesNotContain("is named or identified twice");
+    assertThat(status()).contains("In 1: ").contains("UAV North: No destination").doesNotContain("is named or identified twice");
   }
 
   @Test
@@ -198,7 +199,7 @@ class OutputTest {
     send(LINK, CAMERA, UNCLASSIFIED);
     assertThat(ctx.compute().names()).isEmpty();
     assertThat(ctx.conversions().encoders()).isEmpty();
-    assertThat(status()).contains("UAV North [out, no destination]: No destination");
+    assertThat(status()).contains("UAV North: No destination");
     assertThat(channel(LINK).state()).isEqualTo(ChannelState.NOT_SENDING); // part U: the senders see it (section 10.2 point 7)
     assertThat(channel(LINK).stateDetail()).isEqualTo("No destination");
 
@@ -226,10 +227,10 @@ class OutputTest {
     ctx.runUntilIdle();
     assertThat(ctx.compute().names()).isEmpty(); // the thread is free (owner, Q3)
     assertThat(ctx.connections().names()).isEmpty();
-    assertThat(status()).contains("UAV North [out, udp 127.0.0.1:").contains("No encoder installed (no converter)");
+    assertThat(status()).contains("UAV North: No encoder installed (no converter)");
     assertThat(ctx.pluginStatus().state().name()).isEqualTo("DEGRADED");
     assertThat(channel(LINK).state()).isEqualTo(ChannelState.NOT_SENDING);
-    assertThat(channel(LINK).stateDetail()).isEqualTo("No encoder installed");
+    assertThat(channel(LINK).stateDetail()).isEqualTo("No encoder installed (no converter)");
 
     for (int i = 0; i < 130; i++) { // poses for more than RETRY_AFTER: nothing starts again (owner, 2026-11-17)
       ctx.advance(Duration.ofMillis(500));
@@ -252,6 +253,30 @@ class OutputTest {
     assertThat(encoder(LINK).name()).isEqualTo("out-" + LINK + "-2");
     ctx.computeTask("render-" + LINK).awaitIdle();
     assertThat(status()).contains("Rendering Hawk 1");
+  }
+
+  @Test
+  void ajiAWhyThereIsNoEncoderShowsAfterNoEncoderInstalledInTheStatusAndTheChannelWithinItsLimit() {
+    start(8);
+    useLinks(out(LINK, "UAV North", to(freePort())));
+    send(LINK, CAMERA, UNCLASSIFIED);
+    // ECore's UNAVAILABLE reason (the CDA's ConverterCheck, 54624464): with "No encoder installed (" longer than a channel's detail
+    String why = "Windows blocked tools\\ffmpeg\\ffmpeg.exe (Smart App Control or another application control policy); see the readme";
+    encoder(LINK).fail(ConversionEvent.Failure.UNAVAILABLE, why);
+    ctx.runUntilIdle();
+    assertThat(status()).contains("UAV North: No encoder installed (" + why + ")");
+    String detail = channel(LINK).stateDetail();
+    assertThat(channel(LINK).state()).isEqualTo(ChannelState.NOT_SENDING);
+    assertThat(detail).startsWith("No encoder installed (Windows blocked tools\\ffmpeg\\ffmpeg.exe (Smart App Control").endsWith("…");
+    assertThat(detail.length()).isLessThanOrEqualTo(dev.emcc.sdk.channel.ChannelInfo.MAX_STATE_DETAIL);
+
+    ctx.advance(Duration.ofMillis(500));
+    send(LINK, CAMERA, UNCLASSIFIED); // a pose meanwhile: still why
+    assertThat(channel(LINK).stateDetail()).isEqualTo(detail);
+    ctx.advance(Duration.ofMillis(2100)); // the camera released: the reason stays, nothing starts until the settings change
+    ctx.runUntilIdle();
+    assertThat(status()).contains("UAV North: No encoder installed (Windows blocked");
+    assertThat(channel(LINK).stateDetail()).isEqualTo(detail);
   }
 
   @Test
@@ -377,16 +402,31 @@ class OutputTest {
   }
 
   @Test
+  void m10ManyLinksKeepThePluginsStatusWithin512CharactersTheRestCounted() {
+    start(8);
+    String[] links = new String[30];
+    for (int i = 0; i < links.length; i++) {
+      links[i] = out(String.format("0193a1f2-7c4e-7d10-9a3b-%012d", 100 + i), "Output link " + (i + 1), "");
+    }
+    useLinks(links);
+    status(); // checks the 512 characters itself
+    String plugin = ctx.pluginStatus().detail();
+    assertThat(plugin.length()).isLessThanOrEqualTo(PluginStatus.MAX_DETAIL);
+    assertThat(plugin).startsWith("Output link 1: No destination; Output link 2: No destination").matches(".*; … and \\d+ more");
+  }
+
+  @Test
   void criterion26TheReleaseLimitStopsASecretPoseAndLetsAnUnclassifiedOneThrough() {
     start(8);
     useLinks(out(LINK, "UAV North", to(freePort()) + ",\"highestClassification\":{\"policy\":\"NATO\",\"classification\":\"RESTRICTED\"}"));
     send(LINK, CAMERA, SecurityLabel.of("NATO", "SECRET"));
     assertThat(ctx.compute().names()).isEmpty();
-    assertThat(status()).contains("Above release limit").contains("above release limit 1");
+    assertThat(status()).contains("UAV North: Above release limit"); // no task yet: its counters come with its details
 
     send(LINK, CAMERA, UNCLASSIFIED);
     ctx.computeTask("render-" + LINK).awaitIdle();
     assertThat(pictures(LINK)).isEqualTo(1);
+    assertThat(status()).contains("above release limit 1"); // in the task's details, once it runs (M10)
   }
 
   @Test
@@ -406,7 +446,7 @@ class OutputTest {
     send(LINK, CAMERA, UNCLASSIFIED);
     send(OTHER_LINK, SECOND_CAMERA, UNCLASSIFIED);
     assertThat(ctx.compute().refused(ComputeEvent.Refusal.PLUGIN_LIMIT)).isEqualTo(1);
-    assertThat(status()).contains("UAV South [out, udp").contains("No render thread (PLUGIN_LIMIT)");
+    assertThat(status()).contains("UAV South: No render thread (PLUGIN_LIMIT)");
 
     // the first camera stops; 2 s later its link frees the thread and the encoder
     for (int i = 0; i < 6; i++) {
@@ -520,6 +560,42 @@ class OutputTest {
   }
 
   @Test
+  void criterion47AUdpLinkWithAPortAndNoAddressSendsTo127001AndItsStatusNamesIt() throws Exception {
+    start(8);
+    try (var receiver = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
+      receiver.setSoTimeout(5000);
+      int port = receiver.getLocalPort();
+      // no address (the form leaves an emptied field out), and an empty string, should one arrive by another way
+      for (String address : List.of(",\"address\":\"\"", "")) {
+        useLinks(out(LINK, "UAV North", ",\"mode\":\"udp\"" + address + ",\"port\":" + port));
+        String task = "render-" + LINK;
+        send(LINK, CAMERA, UNCLASSIFIED);
+        ctx.computeTask(task).awaitIdle();
+        encode(encoder(LINK));
+        ctx.computeTask(task).awaitIdle();
+        ctx.advance(Duration.ofMillis(40));
+        send(LINK, CAMERA, UNCLASSIFIED);
+        ctx.computeTask(task).awaitIdle();
+        var p = new DatagramPacket(new byte[65_536], 65_536);
+        receiver.receive(p); // the first datagram arrives on this machine
+        assertThat(p.getLength()).isEqualTo(TsMuxer.DATAGRAM);
+        assertThat(status()).contains("UAV North [out, udp 127.0.0.1:" + port + " (no address set)]: Rendering Hawk 1 640×360 25 to 127.0.0.1:" + port + " (no address set)");
+        assertThat(channel(LINK).state()).isEqualTo(ChannelState.READY);
+        useLinks();
+        ctx.runUntilIdle();
+      }
+    }
+    // without a port, and a multicast link without a group: no destination, as before (one without an interface is refused, as before)
+    for (String more : List.of(",\"mode\":\"udp\"", ",\"mode\":\"multicast\",\"port\":15000,\"interface\":\"lo\"")) {
+      useLinks(out(LINK, "UAV North", more));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      assertThat(ctx.compute().names()).as(more).isEmpty();
+      assertThat(status()).as(more).contains("UAV North: No destination");
+      assertThat(channel(LINK).stateDetail()).isEqualTo("No destination");
+    }
+  }
+
+  @Test
   void ImageryAndTerrainAreReadOnlyThroughTheDeclaredFolders() {
     start(8);
     useLinks(out(LINK, "UAV North", to(freePort())));
@@ -588,7 +664,7 @@ class OutputTest {
     // the grey ground (no imagery) moved towards the haze's grey, and the noise made it uneven
     int centre = 180 * 640 + 320;
     assertThat(pictures.get(1)[centre] & 0xFF).isGreaterThan(pictures.get(0)[centre] & 0xFF);
-    assertThat(status()).contains("Rendering Hawk 1 640×360 25, degraded");
+    assertThat(status()).contains("Rendering Hawk 1 640×360 25 to 127.0.0.1:" + port + ", degraded");
 
     // off again: today's picture, byte for byte
     encode(encoder(LINK));
@@ -710,6 +786,35 @@ class OutputTest {
   }
 
   @Test
+  void criterion52AGeoTiffWindowIsDrawnByTheTaskAndRefusedFilesAreNamedInTheStatus() throws Exception {
+    Path dir = java.nio.file.Files.createDirectories(imagery.resolve("geo"));
+    dev.emcc.sdk.testkit.GeoTiffTestFiles.writeAll(dir); // ROTATED and a 16-bit file among them
+    dev.emcc.sdk.testkit.GeoTiffTestFiles.write(dir.resolve("here.tif"), dev.emcc.sdk.testkit.GeoTiffTestFiles.rgb(200, 200), 64, -1, null,
+        dev.emcc.sdk.testkit.GeoTiffTestFiles.keys(2, 1, 4326, null), dev.emcc.sdk.testkit.GeoTiffTestFiles.tiepoint(0, 0, 17.25, 62.45),
+        dev.emcc.sdk.testkit.GeoTiffTestFiles.scale(0.0005, 0.0005), null, null); // 17.25–17.35° E, 62.35–62.45° N: round the camera
+    java.nio.file.Files.writeString(dir.resolve("imagery.json"), "{\"name\":\"Geo\",\"source\":\"emcc tests\",\"licence\":\"CC0-1.0\",\"crs\":\"EPSG:4326\",\"tiles\":["
+        + "{\"file\":\"here.tif\"},{\"file\":\"" + dev.emcc.sdk.testkit.GeoTiffTestFiles.ROTATED + "\"},{\"file\":\""
+        + dev.emcc.sdk.testkit.GeoTiffTestFiles.POINT_4326_UINT16 + "\"}]}");
+    start(8);
+    useLinks(out(LINK, "UAV North", to(freePort())));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    for (long until = System.nanoTime() + 20_000_000_000L; ctx.computeTask(task).counter("tiles decoded") < 1 && System.nanoTime() < until; ) {
+      ctx.runUntilIdle();
+      encode(encoder(LINK));
+      ctx.advance(Duration.ofMillis(40));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      LockSupport.parkNanos(20_000_000L);
+    }
+    assertThat(ctx.computeTask(task).counter("tiles decoded")).isEqualTo(1); // one window of here.tif, as a tile
+    assertThat(ctx.computeTask(task).counter("tile refused")).isZero();
+    assertThat(ctx.folders().calls()).filteredOn(c -> c.operation().equals("readGeoTiff")).singleElement()
+        .satisfies(c -> assertThat(c.path()).isEqualTo("geo/here.tif"));
+    assertThat(status()).contains("imagery Geo (emcc tests, CC0-1.0)", "imagery file geo/" + dev.emcc.sdk.testkit.GeoTiffTestFiles.ROTATED + " refused: ROTATED",
+        "imagery file geo/" + dev.emcc.sdk.testkit.GeoTiffTestFiles.POINT_4326_UINT16 + " refused: a GeoTIFF of 1 band of UINT16 samples");
+  }
+
+  @Test
   void f1FramesGoOnReachingTheEncoderWhileALargeSetIsDecoded() throws Exception {
     imagerySet("large", "Large", 4, 2048); // 16 tiles of 4 M pixels: seconds of decoding
     start(8);
@@ -748,7 +853,8 @@ class OutputTest {
   @Test
   void f6TheOverlayIsDrawnForAPoseThatAsksAndTheStatusSaysSo() {
     start(8);
-    useLinks(out(LINK, "UAV North", to(freePort())));
+    int port = freePort();
+    useLinks(out(LINK, "UAV North", to(port)));
     ChannelId channel = new ChannelId("fmv", "out-" + LINK);
     String task = "render-" + LINK;
     List<String> statuses = new ArrayList<>();
@@ -764,9 +870,9 @@ class OutputTest {
     assertThat(pictures).hasSize(3);
     assertThat(pictures.get(1)).as("overlay false: today's frame, byte for byte").isEqualTo(pictures.get(0));
     assertThat(pictures.get(2)).as("overlay true: drawn").isNotEqualTo(pictures.get(0));
-    assertThat(statuses.get(0)).contains("Rendering Hawk 1 640×360 25,").doesNotContain("overlay");
+    assertThat(statuses.get(0)).containsPattern("Rendering Hawk 1 640×360 25 to 127\\.0\\.0\\.1:\\d+,").doesNotContain("overlay");
     assertThat(statuses.get(1)).doesNotContain("overlay");
-    assertThat(statuses.get(2)).contains("Rendering Hawk 1 640×360 25, overlay,");
+    assertThat(statuses.get(2)).contains("Rendering Hawk 1 640×360 25 to 127.0.0.1:" + port + ", overlay,");
     assertThat(ctx.computeTask(task).counter("overlays")).isEqualTo(1);
   }
 
@@ -777,12 +883,226 @@ class OutputTest {
     useLinks(out(LINK, "UAV North", to(port)));
     send(LINK, CAMERA, UNCLASSIFIED);
     assertThat(encoders(LINK)).hasSize(1);
-    useLinks(out(LINK, "UAV North", to(port) + ",\"bitrate\":6"));
+    useLinks(out(LINK, "UAV North", to(port) + ",\"maxRate\":10")); // the sender's pacing: a new pipeline
     assertThat(encoder(LINK).state()).isEqualTo(FakeConversions.FakeConversion.State.STOPPED);
+    assertThat(ctx.compute().names()).isEmpty();
     send(LINK, CAMERA, UNCLASSIFIED);
     assertThat(encoders(LINK)).hasSize(2);
-    assertThat(encoder(LINK).spec().bitrate()).isEqualTo(6_000_000);
     assertThat(encoder(LINK).state()).isEqualTo(FakeConversions.FakeConversion.State.RUNNING);
     assertThat(ctx.compute().task("render-" + LINK).state()).isEqualTo(FakeComputes.FakeCompute.State.RUNNING);
+  }
+
+  /** Poses every 40 ms until the task has decoded {@code tiles} tiles. */
+  void untilDecoded(String task, int tiles) {
+    for (long until = System.nanoTime() + 20_000_000_000L; ctx.computeTask(task).counter("tiles decoded") < tiles && System.nanoTime() < until; ) {
+      ctx.advance(Duration.ofMillis(40));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      ctx.computeTask(task).awaitIdle();
+      LockSupport.parkNanos(5_000_000L);
+    }
+    assertThat(ctx.computeTask(task).counter("tiles decoded")).isEqualTo(tiles);
+  }
+
+  @Test
+  void ajgA1ANewBitRateOrKeyframeIntervalGivesTheRunningTaskANewEncoderAndItKeepsItsImagery() throws Exception {
+    imagerySet("sundsvall", "Sundsvall", 8, 64); // 17.26 to 17.34° E: where the camera looks, 1.4 to 2 km east
+    start(8);
+    int port = freePort();
+    useLinks(out(LINK, "UAV North", to(port)));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    byte[] withImagery = pictureOnce(task, "tiles decoded", 64);
+    encode(encoder(LINK));
+    ctx.computeTask(task).awaitIdle();
+    long muxed = ctx.computeTask(task).counter("muxed");
+    assertThat(muxed).isPositive();
+    FakeEncoder first = encoder(LINK);
+
+    useLinks(out(LINK, "UAV North", to(port) + ",\"bitrate\":6,\"keyframeSeconds\":2"));
+    assertThat(first.state()).isEqualTo(FakeConversions.FakeConversion.State.STOPPED);
+    assertThat(encoders(LINK)).as("a new encoder at once, not at the next pose").hasSize(2);
+    assertThat(encoder(LINK).spec().bitrate()).isEqualTo(6_000_000);
+    assertThat(encoder(LINK).spec().keyframeSeconds()).isEqualTo(2);
+    assertThat(ctx.compute().names()).as("the same task").containsExactly(task);
+    assertThat(ctx.connections().names()).as("the same sender").contains("send-" + LINK);
+
+    // the stopped encoder's last pictures are not muxed: RenderTaskTest
+    ctx.advance(Duration.ofMillis(40));
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.computeTask(task).awaitIdle();
+    assertThat(encoder(LINK).pictures()).as("the next pose is rendered at once").hasSize(1);
+    assertThat(ctx.computeTask(task).counter("tiles decoded")).as("the imagery stayed: nothing decoded again").isEqualTo(64);
+    assertThat(imageryListings()).as("nor read again").isEqualTo(1);
+    assertThat(encoder(LINK).pictures().getFirst().data().toArray()).as("the same pose, the same imagery: the same picture at once")
+        .isEqualTo(withImagery);
+    encode(encoder(LINK));
+    ctx.computeTask(task).awaitIdle();
+    assertThat(ctx.computeTask(task).counter("muxed")).as("the new encoder's pictures go on in the same stream").isEqualTo(muxed + 1);
+    assertThat(ctx.computeTask(task).restarts()).isZero();
+    assertThat(status()).contains("Rendering Hawk 1 640×360 25");
+  }
+
+  @Test
+  void ajgA1AReleasedLinksTaskWaitsIdleForSixtySecondsAndACameraBackMeanwhileGetsANewEncoderAndSender() {
+    start(8);
+    int port = freePort();
+    useLinks(out(LINK, "UAV North", to(port)));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.computeTask(task).awaitIdle();
+    FakeEncoder first = encoder(LINK);
+
+    ctx.advance(Duration.ofMillis(2100)); // the camera's poses stopped (O2)
+    ctx.runUntilIdle();
+    assertThat(first.state()).as("the conversion slot is free").isEqualTo(FakeConversions.FakeConversion.State.STOPPED);
+    assertThat(ctx.connections().names()).as("the sender stopped").doesNotContain("send-" + LINK);
+    assertThat(ctx.compute().names()).as("the task waits with its imagery").containsExactly(task);
+    assertThat(status()).contains("UAV North: Waiting for a pose");
+
+    useLinks(out(LINK, "UAV North", to(port) + ",\"bitrate\":6")); // meanwhile a new bit rate: nothing to start yet
+    assertThat(encoders(LINK)).hasSize(1);
+    assertThat(ctx.compute().names()).containsExactly(task);
+    ctx.advance(Duration.ofSeconds(30)); // the camera starts again half a minute later
+    ctx.runUntilIdle();
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.computeTask(task).awaitIdle();
+    assertThat(encoders(LINK)).as("a new encoder").hasSize(2);
+    assertThat(encoder(LINK).spec().bitrate()).as("with the bit rate set while idle").isEqualTo(6_000_000);
+    assertThat(encoder(LINK).pictures()).as("the pose rendered at once").hasSize(1);
+    assertThat(ctx.connections().names()).as("a new sender").contains("send-" + LINK);
+    assertThat(ctx.compute().names()).containsExactly(task);
+    assertThat(ctx.computeTask(task).restarts()).isZero();
+    assertThat(status()).contains("UAV North: Rendering Hawk 1");
+
+    // stopped again: after 60 s idle the thread is free too
+    ctx.advance(Duration.ofMillis(2100));
+    ctx.runUntilIdle();
+    assertThat(ctx.compute().names()).containsExactly(task);
+    ctx.advance(IDLE_SECONDS.minusMillis(600));
+    ctx.runUntilIdle();
+    assertThat(ctx.compute().names()).as("still within the 60 s").containsExactly(task);
+    ctx.advance(Duration.ofMillis(1100));
+    ctx.runUntilIdle();
+    assertThat(ctx.compute().names()).isEmpty();
+    assertThat(status()).contains("UAV North: Waiting for a pose");
+  }
+
+  @Test
+  void ajgA1ACameraBackOnTheIdleTaskHasItsImageryAtOnceAndOnlyAChangedTileIsDecodedAgain() throws Exception {
+    imagerySet("sundsvall", "Sundsvall", 8, 64); // where the camera looks
+    start(8);
+    useLinks(out(LINK, "UAV North", to(freePort())));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    byte[] before = pictureOnce(task, "tiles decoded", 64);
+
+    ctx.advance(Duration.ofMillis(2100)); // released: idle with its imagery
+    ctx.runUntilIdle();
+    java.nio.file.Files.setLastModifiedTime(imagery.resolve("sundsvall/t0_0.jpg"),
+        java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2030-01-01T00:00:00Z"))); // one tile copied in again
+    ctx.advance(Duration.ofSeconds(20));
+    ctx.runUntilIdle();
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.computeTask(task).awaitIdle();
+    assertThat(encoder(LINK).pictures().getFirst().data().toArray()).as("the first picture has the imagery").isEqualTo(before);
+    untilDecoded(task, 65); // the changed tile, and only it, again
+    ctx.runUntilIdle();
+    ctx.computeTask(task).awaitIdle();
+    assertThat(ctx.computeTask(task).counter("tiles decoded")).isEqualTo(65);
+    assertThat(imageryListings()).as("the folders looked at again").isEqualTo(2);
+    assertThat(status()).contains("folders read again 1").contains("imagery Sundsvall");
+  }
+
+  /** The link's latest picture after poses every 40 ms, once the task's counter {@code counter} has reached {@code n}. */
+  byte[] pictureOnce(String task, String counter, long n) {
+    for (long until = System.nanoTime() + 20_000_000_000L; ctx.computeTask(task).counter(counter) < n && System.nanoTime() < until; ) {
+      ctx.advance(Duration.ofMillis(40));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      ctx.computeTask(task).awaitIdle();
+      encode(encoder(LINK)); // the test's encoder takes two pictures at most until they are encoded
+      ctx.computeTask(task).awaitIdle();
+      LockSupport.parkNanos(5_000_000L);
+    }
+    assertThat(ctx.computeTask(task).counter(counter)).as(counter).isEqualTo(n);
+    int pictures = pictures(LINK);
+    for (int i = 0; i < 50 && pictures(LINK) == pictures; i++) { // a pose after it, rendered and taken (a late one is skipped)
+      ctx.advance(Duration.ofMillis(40));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      ctx.computeTask(task).awaitIdle();
+    }
+    assertThat(pictures(LINK)).isGreaterThan(pictures);
+    return encoder(LINK).pictures().getLast().data().toArray();
+  }
+
+  /** The camera stops, the link goes idle, and the camera comes back 5 s later: the folders are looked at again. */
+  void idleAndBack() {
+    ctx.advance(Duration.ofMillis(2100));
+    ctx.runUntilIdle();
+    ctx.advance(Duration.ofSeconds(5));
+    send(LINK, CAMERA, UNCLASSIFIED);
+  }
+
+  @Test
+  void ajgA1AHeightCellThatCameIsReadAndOneWhoseFileWentLeavesTheTask() throws Exception {
+    imagerySet("sundsvall", "Sundsvall", 8, 64); // 17.26 to 17.34° E: where the camera looks, 1.4 to 2 km east
+    start(8);
+    useLinks(out(LINK, "UAV North", to(freePort())));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    byte[] flat = pictureOnce(task, "tiles decoded", 64);
+
+    java.nio.file.Files.createDirectories(terrain.resolve("e017"));
+    java.nio.file.Files.write(terrain.resolve("e017/n62.dt0"), dev.emcc.plugins.fmv.out.terrain.DtedFiles.cell(17, 62, 121, (i, j) -> 600)); // 600 m hills
+    idleAndBack();
+    byte[] hills = pictureOnce(task, "cells parsed", 1);
+    assertThat(hills).as("the cell that came is read and drawn").isNotEqualTo(flat);
+
+    java.nio.file.Files.delete(terrain.resolve("e017/n62.dt0"));
+    idleAndBack();
+    assertThat(pictureOnce(task, "cells dropped", 1)).as("the cell whose file went is dropped: flat ground again").isEqualTo(flat);
+    assertThat(ctx.computeTask(task).counter("tiles decoded")).as("the imagery stayed throughout").isEqualTo(64);
+  }
+
+  /** {@code OutputWorker.IDLE}: the owner's 60 s. */
+  static final Duration IDLE_SECONDS = Duration.ofSeconds(60);
+
+  @Test
+  void ajgA1AnIdleTaskGivesItsThreadUpToALinkThatIsRefusedOne() {
+    start(1);
+    useLinks(out(LINK, "UAV North", to(freePort())), out(OTHER_LINK, "UAV South", to(freePort())));
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.advance(Duration.ofMillis(2100));
+    ctx.runUntilIdle();
+    assertThat(ctx.compute().names()).as("idle, holding the one thread").containsExactly("render-" + LINK);
+
+    send(OTHER_LINK, SECOND_CAMERA, UNCLASSIFIED);
+    assertThat(ctx.compute().refused(ComputeEvent.Refusal.PLUGIN_LIMIT)).isEqualTo(1);
+    assertThat(ctx.compute().names()).as("the idle task gave its thread up").doesNotContain("render-" + LINK);
+    Instant refused = ctx.clock();
+    for (int i = 0; i < 40 && !ctx.compute().names().contains("render-" + OTHER_LINK); i++) {
+      ctx.advance(Duration.ofMillis(500));
+      ctx.runUntilIdle();
+      send(OTHER_LINK, SECOND_CAMERA, UNCLASSIFIED);
+    }
+    assertThat(ctx.compute().names()).containsExactly("render-" + OTHER_LINK);
+    assertThat(Duration.between(refused, ctx.clock())).isLessThanOrEqualTo(Duration.ofSeconds(11)); // at its next try, after RETRY
+  }
+
+  @Test
+  void ajgA2AFailedEncoderStartIsClearedOnceTheCameraIsReleased() {
+    start(8);
+    useLinks(out(LINK, "UAV North", to(freePort())));
+    String task = "render-" + LINK;
+    send(LINK, CAMERA, UNCLASSIFIED);
+    ctx.computeTask(task).awaitIdle();
+    encoder(LINK).fail(ConversionEvent.Failure.START, "no output 10 s after its first input");
+    ctx.runUntilIdle();
+    assertThat(status()).contains("UAV North: Encoder failed, started again after 60 s (encoder start: no output 10 s after its first input)");
+
+    ctx.advance(Duration.ofMillis(2100)); // the camera's poses stopped: the link releases it (O2)
+    ctx.runUntilIdle();
+    String released = status();
+    assertThat(released).contains("UAV North: Waiting for a pose").doesNotContain("encoder start");
+    assertThat(ctx.pluginStatus().detail()).startsWith("UAV North: Waiting for a pose"); // no fault left to come first
   }
 }

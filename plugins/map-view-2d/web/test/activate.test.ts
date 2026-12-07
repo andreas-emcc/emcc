@@ -192,7 +192,7 @@ describe('settings changed while the map runs (design pattern section 7)', () =>
 
   it('switches to the first projection left when the current one is no longer configured', () => {
     const { ctx, engine, result: { controller } } = activate();
-    const [, arctic] = DEFAULT_SETTINGS.projections;
+    const arctic = DEFAULT_SETTINGS.projections.find((p) => p.code === 'EPSG:3413');
     ctx.changeSettings({ projections: [arctic] as unknown as JsonValue });
     expect(engine?.projection.def.code).toBe('EPSG:3413');
     expect(controller.projectionCodes).toEqual(['EPSG:3413']);

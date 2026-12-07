@@ -43,6 +43,7 @@ public final class Monitor implements AutoCloseable {
   private final Instant startedAt;
   private final Supplier<String> state;
   private final Allocation allocation;
+  private volatile Supplier<MonitorSnapshot.Telemetry> telemetry = () -> MonitorSnapshot.Telemetry.OFF;
 
   public Monitor(WorkerRuntime runtime, PluginHost plugins, LiveGateway live, StoreCounts counts, Clock clock, Instant startedAt,
       Supplier<String> state, Allocation allocation) {
@@ -54,6 +55,11 @@ public final class Monitor implements AutoCloseable {
     this.startedAt = Objects.requireNonNull(startedAt, "startedAt");
     this.state = Objects.requireNonNull(state, "state");
     this.allocation = Objects.requireNonNull(allocation, "allocation");
+  }
+
+  /** M10 C6: where the OTLP export's state comes from, once it runs. */
+  public void telemetry(Supplier<MonitorSnapshot.Telemetry> source) {
+    telemetry = Objects.requireNonNull(source, "source");
   }
 
   public MonitorSnapshot snapshot() {
@@ -91,7 +97,7 @@ public final class Monitor implements AutoCloseable {
     StoreCounts.Counts c = counts.current();
     return new MonitorSnapshot(now.toEpochMilli(), new MonitorSnapshot.Core(state.get(),
         Math.max(0, Duration.between(startedAt, now).toSeconds()), jvm(), live.openSessions(), c.layers(), c.objects(),
-        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now)),
+        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now), telemetry.get()),
         pluginViews, core);
   }
 

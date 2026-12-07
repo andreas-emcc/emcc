@@ -1,0 +1,297 @@
+{
+  "id": "gmti",
+  "name": "STANAG 4607 GMTI",
+  "version": "0.4.0",
+  "sdkVersion": "^1.11.0",
+  "kind": "general",
+  "properties": [
+    "ingoing",
+    "outgoing"
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "links": {
+        "description": "SDK 1.11.0 (CR-0060, owner ALQ A): a field is shown for the mode and direction that use it, by a condition on both (anyOf and allOf), and the table shows what the form shows: Host where the peer is used, and one Port column with the peer's port or the one the link listens on.",
+        "type": "array",
+        "default": [],
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+              "maxLength": 64
+            },
+            "mode": {
+              "enum": [
+                "tcp-client",
+                "tcp-server",
+                "udp"
+              ],
+              "default": "tcp-client"
+            },
+            "direction": {
+              "enum": [
+                "in",
+                "out"
+              ],
+              "default": "in"
+            },
+            "host": {
+              "description": "The peer: where a TCP client connects, and where UDP sends.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "x-emc2": {
+                "visibleWhen": {
+                  "anyOf": [
+                    {
+                      "property": "mode",
+                      "in": [
+                        "tcp-client"
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "property": "mode",
+                          "in": [
+                            "udp"
+                          ]
+                        },
+                        {
+                          "property": "direction",
+                          "in": [
+                            "out"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "x-emc2": {
+                "visibleWhen": {
+                  "anyOf": [
+                    {
+                      "property": "mode",
+                      "in": [
+                        "tcp-client"
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "property": "mode",
+                          "in": [
+                            "udp"
+                          ]
+                        },
+                        {
+                          "property": "direction",
+                          "in": [
+                            "out"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "listen": {
+              "description": "Where a TCP server or a receiving UDP link binds; loopback unless an admin sets another address.",
+              "type": "object",
+              "x-emc2": {
+                "visibleWhen": {
+                  "anyOf": [
+                    {
+                      "property": "mode",
+                      "in": [
+                        "tcp-server"
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "property": "mode",
+                          "in": [
+                            "udp"
+                          ]
+                        },
+                        {
+                          "property": "direction",
+                          "in": [
+                            "in"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "default": "127.0.0.1"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "required": [
+                "port"
+              ],
+              "additionalProperties": false
+            },
+            "multicastInterface": {
+              "type": "string",
+              "x-emc2": {
+                "visibleWhen": {
+                  "property": "mode",
+                  "in": [
+                    "udp"
+                  ]
+                }
+              }
+            },
+            "targetLayer": {
+              "type": "object",
+              "x-emc2": {
+                "kind": "layer",
+                "visibleWhen": {
+                  "property": "direction",
+                  "in": [
+                    "in"
+                  ]
+                }
+              },
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "tcp-server"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "required": [
+                  "listen"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "udp"
+                  },
+                  "direction": {
+                    "const": "in"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "required": [
+                  "listen"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "udp"
+                  },
+                  "direction": {
+                    "const": "out"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "direction"
+                ]
+              },
+              "then": {
+                "required": [
+                  "host",
+                  "port"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "tcp-client"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "host",
+                  "port"
+                ]
+              }
+            }
+          ]
+        },
+        "x-emc2": {
+          "item": {
+            "name": "name",
+            "noun": "link",
+            "columns": [
+              "direction",
+              "mode",
+              "host",
+              {
+                "label": "Port",
+                "show": [
+                  "/port",
+                  "/listen/port"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "server": {
+    "entryClass": "dev.emcc.plugins.gmti.GmtiPlugin"
+  }
+}

@@ -1,7 +1,7 @@
 // Quick run: @settings @plugin-draw-symbols
 import { expect, test as base, type Page, type Response } from '@playwright/test';
 import { test } from '../../fixtures';
-import { keepCollapsed, withM0 } from '../../lib/m0';
+import { keepCollapsed, withM0, expectStatus } from '../../lib/m0';
 
 // The M2 workspace in the browser (T-056; ADR-0031; web/README.md "Layout", "Settings", "Setups"):
 // the Settings list, panels moved between panes and resized panes, remembered and named setups,
@@ -19,8 +19,8 @@ test('the Settings list: one entry per running plugin with runtime settings, by 
   const withSettings = plugins.filter((p) => p.active && p.hasSettings);
   expect(withSettings.length, 'some plugins have runtime settings').toBeGreaterThan(0);
   const inCategory = (id: string) => withSettings.filter((p) => (p.category ?? 'general') === id).sort(byName).map((p) => p.name);
-  // The shell's own entries lead General (Display: SDK 1.4.0 part 5; Labeling: T-170); flows/m7-settings checks the headings.
-  const SHELL = ['General', 'Display', 'Data types', 'Layers', 'Labeling'];
+  // The shell's own entries lead General (Display: SDK 1.4.0 part 5; Labeling: T-170; Export and import: M10's C2, ADR-0065); flows/m7-settings checks the headings.
+  const SHELL = ['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import'];
   const expected = CATEGORIES.flatMap((id) => (id === 'general' ? [...SHELL, ...inCategory(id)] : inCategory(id)));
 
   await page.goto('/#settings');
@@ -208,7 +208,7 @@ base('the side panels start collapsed; a click on a panel\'s header expands it, 
 
     await new Promise((resolve) => setTimeout(resolve, 1_500)); // the setup is saved about once a second
     await page.reload();
-    await expect(page.getByRole('status', { name: 'Live picture', includeHidden: true })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     await expect(header, 'remembered').toHaveAttribute('aria-expanded', 'true');
     await expect(palette.getByRole('button', { name: 'Infantry', exact: true })).toBeVisible();
     expect(await expanded(), 'and still only that one').toEqual(['Symbols: true']);

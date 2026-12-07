@@ -85,6 +85,29 @@ describe('the Monitor tab', () => {
       .toEqual(['HTTPS', 'Off', 'plain HTTP: no certificate is set (ADR-0061)']);
   });
 
+  it('shows the OTLP export as a tile in Core: off, sending, or failing with why (M10 C6)', async () => {
+    const tileText = () => [...within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: 'OpenTelemetry' }).children]
+      .map((c) => c.textContent);
+    show(first);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['OpenTelemetry', 'Off', 'no collector is set (emc2.telemetry.otlp.endpoint)']);
+    cleanup();
+
+    const on = { state: 'ok', endpoint: 'http://127.0.0.1:4318/v1/metrics', intervalSeconds: 30, lastSentMillis: first.atMillis,
+      lastError: null, sent: 4, failed: 1, skipped: 0 };
+    const sentAt = new Date(first.atMillis).toLocaleTimeString();
+    show({ ...first, core: { ...first.core, telemetry: on } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['OpenTelemetry', 'Sending', 'sent',
+      `last sent ${sentAt} · to http://127.0.0.1:4318/v1/metrics every 30 s · 4 sent, 1 failed`]);
+    cleanup();
+
+    show({ ...first, core: { ...first.core, telemetry: { ...on, state: 'failing', lastError: 'ConnectException', skipped: 2 } } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['OpenTelemetry', 'Failing', 'not sending',
+      `ConnectException · last sent ${sentAt} · to http://127.0.0.1:4318/v1/metrics every 30 s · 4 sent, 1 failed, 2 skipped`]);
+  });
+
   it('shows no TLS section without credentials', async () => {
     show(first);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });

@@ -60,6 +60,13 @@ public interface ComputeContext<I extends Message> {
   /** The plugin's log. */
   PluginLog log();
 
+  /**
+   * SDK 1.11.0 (CR-0059 part 1; ADR-0067): the model library, the same one as {@code
+   * context.models()}, so that a task reads its meshes directly. Every call is a look-up in memory
+   * that never blocks. The test kit gives a {@code FakeModelLibrary}.
+   */
+  dev.emcc.sdk.model3d.ModelLibrary models();
+
   /** This task's own handle. */
   ComputeRef<I> self();
 }

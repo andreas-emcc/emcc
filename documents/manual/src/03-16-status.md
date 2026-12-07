@@ -1,6 +1,6 @@
 # Status
 
-The Status panel shows whether emcc is working. It is in the right pane. It is short: use it as a quick check. Administrators get the full picture in the [Monitor](06-00-monitor.md).
+The Status panel shows whether emcc is working. It is short: use it as a quick check. You open it from the help menu: click the `?` button at the right end of the top bar, and then **Status** (see [The user interface](02-00-ui-overview.md)). The panel opens under the menu, in every workspace, and **Close** closes it. Administrators get the full picture in the [Monitor](06-00-monitor.md).
 
 ## What it shows
 

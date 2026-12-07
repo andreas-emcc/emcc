@@ -128,6 +128,7 @@ expect(screen.queryByText(/km\/h/)).toBeNull();
 - **A password, token or key in settings:** the settings reach every logged-in browser. Name a credential from the server's local configuration instead, e.g. a TLS credential with `"kind": "tls-credential"`.
 - **Reading settings once** in `init` or `activate` and never again: an admin's change then needs a restart (R72).
 - **A field hidden by `visibleWhen`** keeps its value: ignore it in your code when its condition is off.
+- **A field shown where it is not used:** a link whose host and port matter for some mode and direction pairs only (`tcp-client`, or `udp` out) needs a condition on both, `{ "anyOf": [ { "property": "mode", "in": ["tcp-client"] }, { "allOf": [ { "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["out"] } ] } ] }` (SDK 1.11.0, CR-0060). Shown for every `udp` link, the peer's port looks like the port an `in` link listens on, and a user changes the wrong one (gmti, 2026-12-01). The table's cells follow the form, and a `{ "label": "Port", "show": ["/port", "/listen/port"] }` column shows each link the port it uses.
 - **Keying state by a list item's name**: a rename then looks like a new item. Key it by the item's stable `id` (R73).
 
 ## See also

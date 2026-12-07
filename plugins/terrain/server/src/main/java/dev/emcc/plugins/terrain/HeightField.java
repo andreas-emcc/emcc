@@ -13,4 +13,12 @@ interface HeightField {
    * @param lat latitude in degrees
    */
   double height(double lon, double lat);
+
+  /**
+   * Whether a height so far came from a source coarser than the one the computation was planned at
+   * (function 13, "partly from coarser data"); a field of one source never says so.
+   */
+  default boolean usedCoarser() {
+    return false;
+  }
 }

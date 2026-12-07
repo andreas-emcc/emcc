@@ -32,7 +32,7 @@ const FULL_LIST = [
   '# Drawing', 'Draw shapes', 'Draw symbols', 'Draw tactical graphics',
   '# Simulation', 'Simulator',
   // The shell's own entries first, in their order; then the General plugins by name (layer-panel has no settings).
-  '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Bookmarks', 'Objects',
+  '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Bookmarks', 'Objects',
 ];
 
 function views(page: Page) {
@@ -91,7 +91,7 @@ test('an empty category is hidden (T-174): with only cot, map-view-2d, symbology
       '# Data Links', 'Cursor on Target',
       '# Map and Symbols', '2D map view', 'Symbology',
       '# Simulation', 'Simulator',
-      '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling',
+      '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import',
     ]);
     await closeGuarded(page);
     await stopOwnServer(server);

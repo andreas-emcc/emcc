@@ -143,6 +143,96 @@ class RunningTest {
   }
 
   @Test
+  @DisplayName("Criterion 29 (V1, ACW A finding 1): with the target deleted, a Mission change saves, Target gone and the angles hold; "
+      + "another gone target is refused at the field; another mode saves; a new target saves and is tracked")
+  void saveWithTheTargetGone() {
+    Rig rig = new Rig().started();
+    UUID platform = rig.track(rig.layer, Position.of(17.3, 62.4, 1000), null, null, "Hawk 1");
+    UUID target = rig.track(rig.layer, Geodesy.direct(Position.of(17.3, 62.4), 270, 100), null, null, "Truck");
+    UUID id = rig.camera(platform, "\"mode\": \"trackObject\", \"target\": \"" + target + "\"");
+    rig.post("/cameras/" + id + "/start", "{}");
+    rig.ctx.advance(Duration.ofMillis(200));
+    rig.delete(target);
+    rig.ctx.advance(Duration.ofMillis(200));
+    JsonObject held = pose(rig, id).getObject("pointing");
+    // The form sends every shown value, the kept target with them.
+    Rig.answer(rig.post("/cameras/" + id, "{\"mode\": \"trackObject\", \"target\": \"" + target + "\", \"mission\": \"RECCE\"}"), 200);
+    rig.ctx.advance(Duration.ofMillis(400));
+    JsonObject c = rig.camera(id);
+    assertThat(c.getString("state")).isEqualTo("targetGone");
+    assertThat(c.getObject("settings").getString("mission")).isEqualTo("RECCE");
+    assertThat(pose(rig, id).getObject("pointing")).as("the angles hold").isEqualTo(held);
+
+    UUID other = rig.track(rig.layer, Position.of(17.31, 62.41), null, null, "Car");
+    rig.delete(other);
+    CamerasTest.assertField(rig.post("/cameras/" + id, "{\"target\": \"" + other + "\"}"), 400, "target");
+
+    Rig.answer(rig.post("/cameras/" + id, "{\"mode\": \"fixed\", \"azimuth\": 10}"), 200);
+    rig.ctx.advance(Duration.ofMillis(200));
+    assertThat(rig.camera(id).getString("state")).isEqualTo("running");
+    assertThat(pose(rig, id).getObject("pointing").getNumber("azimuth").doubleValue()).isCloseTo(10, within(0.001));
+
+    UUID east = rig.track(rig.layer, Geodesy.direct(Position.of(17.3, 62.4), 90, 100), null, null, "Truck 2");
+    Rig.answer(rig.post("/cameras/" + id, "{\"mode\": \"trackObject\", \"target\": \"" + east + "\"}"), 200);
+    rig.ctx.advance(Duration.ofMillis(200));
+    assertThat(rig.camera(id).getString("state")).isEqualTo("running");
+    assertThat(pose(rig, id).getObject("pointing").getNumber("azimuth").doubleValue()).isCloseTo(90, within(0.05));
+  }
+
+  @Test
+  @DisplayName("Criterion 31 (V4): GET /footprints gives each running camera's corners and centre from its latest pose, "
+      + "[longitude, latitude] and cut; none for a stopped one; without view, or without Simulation's, 403")
+  void footprints() {
+    Rig rig = new Rig().started();
+    UUID platform = rig.track(rig.layer, Position.of(17.30, 62.40, 1000), null, null, "Hawk 1");
+    UUID id = rig.camera(platform, "\"mode\": \"fixed\", \"azimuth\": 0, \"depression\": 90, \"horizontalFov\": 30");
+    UUID still = rig.camera(rig.track(Position.of(17.4, 62.5)), "");
+    assertThat(footprints(rig).values()).as("none before a camera runs").isEmpty();
+    rig.post("/cameras/" + id + "/start", "{}");
+    rig.ctx.advance(Duration.ofMillis(100));
+    JsonArray list = footprints(rig);
+    assertThat(list.values()).hasSize(1);
+    JsonObject f = (JsonObject) list.values().get(0);
+    assertThat(f.getString("camera")).isEqualTo(id.toString());
+    assertThat(f.get("position")).isEqualTo(dev.emcc.sdk.testkit.TestJson.parse("[17.3, 62.4]"));
+    JsonArray corners = (JsonArray) f.get("corners");
+    assertThat(corners.values()).hasSize(4);
+    // Top left, straight down from 1 000 m with 30° across: about 268 m west and 151 m north (1280 × 720 gives 17.1° up and down).
+    JsonArray topLeft = (JsonArray) corners.values().get(0);
+    Position corner = Position.of(num(topLeft, 0), num(topLeft, 1));
+    var leg = Geodesy.inverse(Position.of(17.30, 62.40), corner);
+    double az = Math.toRadians(leg.initialAzimuth());
+    assertThat(leg.distanceMetres() * Math.sin(az)).isCloseTo(-267.9, within(1.0));
+    assertThat(leg.distanceMetres() * Math.cos(az)).isCloseTo(1000 * 0.5625 * Math.tan(Math.toRadians(15)), within(1.0));
+    assertThat(f.get("cut")).isEqualTo(dev.emcc.sdk.testkit.TestJson.parse("[false, false, false, false]"));
+    assertThat(num((JsonArray) f.get("centre"), 0)).isCloseTo(17.30, within(1e-6));
+    assertThat(num((JsonArray) f.get("centre"), 1)).isCloseTo(62.40, within(1e-6));
+    assertThat(f.getBoolean("centreCut")).isFalse();
+
+    // Fixed angles at the horizon: the far corners and the centre are cut.
+    rig.post("/cameras/" + id, "{\"depression\": 0}");
+    rig.ctx.advance(Duration.ofMillis(100));
+    f = (JsonObject) footprints(rig).values().get(0);
+    assertThat(f.get("cut")).isEqualTo(dev.emcc.sdk.testkit.TestJson.parse("[true, true, false, false]"));
+    assertThat(f.getBoolean("centreCut")).isTrue();
+
+    rig.post("/cameras/" + id + "/stop", "{}");
+    assertThat(footprints(rig).values()).as("none after it stops").isEmpty();
+    assertThat(still).isNotNull();
+    for (dev.emcc.sdk.User user : new dev.emcc.sdk.User[] {Rig.user("plugin.simulator.view"), Rig.user(CameraWorker.VIEW)}) {
+      var call = rig.ctx.call("/footprints", user);
+      rig.ctx.runUntilIdle();
+      assertThat(call.reply().status()).isEqualTo(403);
+    }
+  }
+
+  private static JsonArray footprints(Rig rig) {
+    var call = rig.ctx.call("/footprints");
+    rig.ctx.runUntilIdle();
+    return (JsonArray) Rig.answer(call, 200).get("footprints");
+  }
+
+  @Test
   @DisplayName("Criterion 10: a sweep's azimuth follows the triangle wave from the camera's start")
   void sweep() {
     Rig rig = new Rig().started();

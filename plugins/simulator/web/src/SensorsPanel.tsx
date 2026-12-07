@@ -20,7 +20,7 @@ import type { ChannelInfo } from './outputs.ts';
 import { EDIT_HINT } from './permissions.ts';
 import type { Rights } from './permissions.ts';
 import type { SimulationPicture } from './picture.ts';
-import { DWELL_SETTINGS, KIND_LABELS, LIMITS, MAX_MISSION, MODE_LABELS, OFFERED_KINDS, PRESET_LABELS, PRESETS, warnings } from './sensors.ts';
+import { DWELL_SETTINGS, KIND_LABELS, LIMITS, MAX_MISSION, MODE_LABELS, nameError, OFFERED_KINDS, PRESET_LABELS, PRESETS, warnings } from './sensors.ts';
 import type { Mode, NumberSetting, Preset, SensorInfo, SensorKind, SensorSettings, SensorsModel } from './sensors.ts';
 import { SPEED_LABELS, speedIn, speedToMps } from './units.ts';
 import type { SpeedUnit } from './units.ts';
@@ -259,6 +259,7 @@ function SensorForm(props: {
   const [mode, setMode] = useState<Mode>(s.mode);
   const systematic = radar && mode === 'systematic';
   const [mission, setMission] = useState(s.mission ?? '');
+  const [name, setName] = useState(s.name ?? '');
   const [detectAll, setDetectAll] = useState(s.detectAll);
   const [outputs, setOutputs] = useState<readonly string[]>(s.outputs);
   const [removing, setRemoving] = useState(false);
@@ -282,6 +283,7 @@ function SensorForm(props: {
   for (const c of checked) if ('error' in c.result) errors.set(c.field.key, c.result.error);
   if (radar && values.minRange !== undefined && values.maxRange !== undefined && !(values.minRange < values.maxRange)) errors.set('maxRange', 'Above the min range');
   const missionError = mission.length > MAX_MISSION ? `At most ${String(MAX_MISSION)} characters` : null;
+  const nameProblem = radar ? nameError(name) : null;
   const changed: Partial<SensorSettings> = {};
   for (const c of checked) {
     const v = values[c.field.key];
@@ -293,9 +295,10 @@ function SensorForm(props: {
   if (radar && preset !== s.preset) (changed as { preset: Preset }).preset = preset;
   if (radar && preset === 'custom' && mode !== s.mode) (changed as { mode: Mode }).mode = mode;
   if (mission.trim() !== (s.mission ?? '')) (changed as { mission: string }).mission = mission.trim();
+  if (radar && name.trim() !== (s.name ?? '')) (changed as { name: string }).name = name.trim();
   if (detectAll !== s.detectAll) (changed as { detectAll: boolean }).detectAll = detectAll;
   if (JSON.stringify(outputs) !== JSON.stringify(s.outputs)) (changed as { outputs: readonly string[] }).outputs = outputs;
-  const canSave = !readOnly && !props.busy && errors.size === 0 && missionError === null && Object.keys(changed).length > 0;
+  const canSave = !readOnly && !props.busy && errors.size === 0 && missionError === null && nameProblem === null && Object.keys(changed).length > 0;
   // Function 45: the coverage, its labels and the job area drawn at once from the fields; an invalid
   // field keeps the last valid drawing, and leaving the edit brings back the saved one. Nothing is sent.
   const previewKey = errors.size === 0 ? JSON.stringify({ ...s, ...values, detectAll }) : null;
@@ -314,6 +317,18 @@ function SensorForm(props: {
     <section className="simulator-section" aria-label={`Sensor ${sensor.name}`}>
       <h3 className="simulator-heading">{sensor.name}</h3>
       <p className="simulator-muted">{KIND_LABELS[s.type]}</p>
+      {radar ? (
+        <TextField
+          label="Name"
+          value={name}
+          onChange={setName}
+          placeholder="The track's name"
+          {...(nameProblem === null ? {} : { error: nameProblem })}
+          readOnly={readOnly}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      ) : null}
       {fields.map((f) => {
         if (f.key === 'targetRevisitSeconds' && !systematic) return null; // function 50: shown in Systematic only
         const unit = f.factor === 'speed' ? SPEED_LABELS[speed] : f.unit;

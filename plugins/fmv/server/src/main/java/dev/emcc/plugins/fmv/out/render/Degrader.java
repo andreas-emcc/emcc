@@ -49,6 +49,9 @@ public final class Degrader {
   private final int width;
   private final int height;
   private final Renderer small;
+  private final ModelRaster smallModels;
+  private ModelRaster.Result models = ModelRaster.Result.NONE;
+  private long modelNanos;
   private final byte[] picture;
   private final byte[] lumaTable = new byte[256];
   private final byte[] chromaTable = new byte[256];
@@ -76,6 +79,7 @@ public final class Degrader {
     int sw = width / 2 / Renderer.STEP * Renderer.STEP;
     int sh = height / 2 / Renderer.STEP * Renderer.STEP;
     small = new Renderer(sw, sh);
+    smallModels = new ModelRaster(sw, sh);
     picture = new byte[small.pictureBytes()];
     for (int v = 0; v < 256; v++) {
       lumaTable[v] = (byte) clamp((int) Math.round(MID_LUMA + (v - MID_LUMA) * CONTRAST), 16, 235);
@@ -94,6 +98,16 @@ public final class Degrader {
     taps(width / 2, sw / 2, chromaX, chromaFx);
     taps(height / 2, sh / 2, chromaY, chromaFy);
     state = seed == 0 ? 0x9E3779B97F4A7C15L : seed;
+  }
+
+  /** What the last frame's models came to. */
+  public ModelRaster.Result models() {
+    return models;
+  }
+
+  /** How long the last frame's models took to draw, in nanoseconds. */
+  public long modelNanos() {
+    return modelNanos;
   }
 
   /** The size the picture is drawn at before it is scaled up: half the frame's, in whole grid cells. */
@@ -126,10 +140,26 @@ public final class Degrader {
    */
   public int render(Pose pose, Terrain terrain, GroundFallback fallback, @Nullable Imagery imagery, @Nullable Imagery wms, boolean bilinear, Settings settings,
       byte[] out) {
+    return render(pose, terrain, fallback, imagery, wms, bilinear, settings, null, out);
+  }
+
+  /**
+   * Renders the degraded picture of a pose with its models (brief section 12 function 41): drawn into
+   * the half-size picture right after the ground, before the contrast and colour cut, the scale-up
+   * and the noise, so that they degrade as the ground does. {@link #models()} then says what they came to.
+   *
+   * @param scene the models, or {@code null} for none
+   */
+  public int render(Pose pose, Terrain terrain, GroundFallback fallback, @Nullable Imagery imagery, @Nullable Imagery wms, boolean bilinear, Settings settings,
+      ModelRaster.@Nullable Scene scene, byte[] out) {
     if (out.length != width * height * 3 / 2) {
       throw new IllegalArgumentException("an I420 picture of " + width + " × " + height + " is " + width * height * 3 / 2 + " bytes: " + out.length);
     }
-    int missing = small.draw(pose, terrain, fallback, imagery, wms, new Renderer.Options(bilinear, false, settings.haze()), picture);
+    Renderer.Options options = new Renderer.Options(bilinear, false, settings.haze());
+    int missing = small.draw(pose, terrain, fallback, imagery, wms, options, picture);
+    long modelStart = System.nanoTime();
+    models = scene == null ? ModelRaster.Result.NONE : smallModels.draw(pose, scene, options, picture);
+    modelNanos = System.nanoTime() - modelStart;
     int sw = small.width();
     int sh = small.height();
     int lumaBytes = sw * sh;

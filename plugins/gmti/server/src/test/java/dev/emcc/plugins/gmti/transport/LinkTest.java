@@ -43,6 +43,26 @@ class LinkTest {
   }
 
   @Test
+  void aUdpInLinkNamesThePortItDoesNotUse() {
+    String in = "{\"name\":\"vista-in\",\"mode\":\"udp\",\"listen\":{\"port\":46001}";
+    assertThat(unused(in + "}")).as("no peer port").isZero();
+    assertThat(unused(in + ",\"port\":46002}")).as("the trap: the link listens on 46001").isEqualTo(46002);
+    assertThat(link(in + ",\"port\":46002}").where()).as("it loads, and listens where it did").isEqualTo("in udp on 127.0.0.1:46001");
+    assertThat(unused(in + ",\"port\":46001}")).as("the listening port itself misleads nobody").isZero();
+    assertThat(unused(in + ",\"port\":46002.5}")).as("no port").isZero();
+    assertThat(unused(in + ",\"port\":\"46002\"}")).as("no number").isZero();
+    assertThat(unused("{\"name\":\"out\",\"mode\":\"udp\",\"direction\":\"out\",\"host\":\"h\",\"port\":46002}")).as("an out link uses it").isZero();
+    assertThat(unused("{\"name\":\"cli\",\"host\":\"h\",\"port\":46002}")).as("a tcp-client uses it").isZero();
+    assertThat(unused("{\"name\":\"srv\",\"mode\":\"tcp-server\",\"listen\":{\"port\":46001},\"port\":46002}"))
+        .as("a tcp-server's form hides Port, so nobody changes it there").isZero();
+  }
+
+  private static int unused(String json) {
+    JsonObject entry = (JsonObject) TestJson.parse(json);
+    return Link.from(entry).unusedPort(entry);
+  }
+
+  @Test
   void aUdpOutLinkSendsToItsHostAGroupIncluded() {
     Link l = link("{\"name\":\"out\",\"mode\":\"udp\",\"direction\":\"out\",\"host\":\"239.255.46.2\",\"port\":46002,\"multicastInterface\":\"127.0.0.1\"}");
     assertThat(l.listen()).isNull();

@@ -3,9 +3,13 @@ package dev.emcc.sdk.testkit;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.folder.FolderResult;
+import dev.emcc.sdk.folder.GeoTiffReader;
+import dev.emcc.sdk.folder.GeoTiffRegion;
+import dev.emcc.sdk.folder.GeoTiffResult;
 import dev.emcc.sdk.folder.LocalFolder;
 import dev.emcc.sdk.folder.LocalFolders;
 import dev.emcc.sdk.worker.WorkerRef;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -25,6 +29,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,6 +38,10 @@ import org.jspecify.annotations.Nullable;
  * outside the folder, reads over {@link LocalFolder#MAX_READ_BYTES} and listings over {@link
  * LocalFolder#MAX_ENTRIES} refused, at most {@link LocalFolder#MAX_CONCURRENT_CALLS} calls at a
  * time, and nothing ever written. Each result arrives at the next {@code ctx.runUntilIdle()}.
+ *
+ * <p>SDK 1.10.0 (CR-0056 part 3): {@code geoTiffInfo} and {@code readGeoTiff} decode a test file's
+ * bytes with the SDK's own {@link GeoTiffReader}, as ECore decodes the file, with the same checks
+ * and limits. {@link GeoTiffTestFiles#writeAll} writes small test files into a test folder.
  *
  * <pre>{@code
  * var ctx = FakePluginContext.builder("terrain").folder("heights", tempDir).build();
@@ -46,8 +55,21 @@ import org.jspecify.annotations.Nullable;
  */
 public final class FakeFolders implements LocalFolders {
 
-  /** One call the plugin made, in order. */
-  public record Call(String folder, String operation, String path) {}
+  /**
+   * One call the plugin made, in order.
+   *
+   * @param region SDK 1.10.0 (PCA-terrain's finding, 2026-11-24): the region a {@code readGeoTiff}
+   *     asked for, as given (before ECore clamps it); {@code null} for the other calls. A call
+   *     compares its region too, so a test comparing a {@code readGeoTiff} call uses the
+   *     four-argument constructor
+   */
+  public record Call(String folder, String operation, String path, @Nullable GeoTiffRegion region) {
+
+    /** A call without a region: {@code list}, {@code read} and {@code geoTiffInfo}. */
+    public Call(String folder, String operation, String path) {
+      this(folder, operation, path, null);
+    }
+  }
 
   private final FakePluginContext ctx;
   private final Map<String, @Nullable Path> paths;
@@ -130,9 +152,36 @@ public final class FakeFolders implements LocalFolders {
       }
       call(new Call(id, "read", relativePath), timeout, target, toMessage, () -> doRead(id, relativePath, offset, length));
     }
+
+    @Override
+    public <M extends Message> void geoTiffInfo(String relativePath, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage) {
+      Objects.requireNonNull(relativePath, "relativePath");
+      callGeoTiff(new Call(id, "geoTiffInfo", relativePath), timeout, target, toMessage, () -> doGeoTiff(id, relativePath, null));
+    }
+
+    @Override
+    public <M extends Message> void readGeoTiff(
+        String relativePath, GeoTiffRegion region, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage) {
+      Objects.requireNonNull(relativePath, "relativePath");
+      Objects.requireNonNull(region, "region");
+      callGeoTiff(new Call(id, "readGeoTiff", relativePath, region), timeout, target, toMessage, () -> doGeoTiff(id, relativePath, region));
+    }
   }
 
   private <M extends Message> void call(Call call, Duration timeout, WorkerRef<M> target, Function<FolderResult, ? extends M> toMessage, Supplier<FolderResult> work) {
+    call(call, timeout, target, toMessage, work,
+        why -> new FolderResult.Failed(call.path(), FolderResult.Reason.BUSY, why),
+        why -> new FolderResult.Failed(call.path(), FolderResult.Reason.TIMEOUT, why));
+  }
+
+  private <M extends Message> void callGeoTiff(Call call, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage, Supplier<GeoTiffResult> work) {
+    call(call, timeout, target, toMessage, work,
+        why -> new GeoTiffResult.Failed(call.path(), GeoTiffResult.Reason.BUSY, why),
+        why -> new GeoTiffResult.Failed(call.path(), GeoTiffResult.Reason.TIMEOUT, why));
+  }
+
+  private <R, M extends Message> void call(
+      Call call, Duration timeout, WorkerRef<M> target, Function<R, ? extends M> toMessage, Supplier<R> work, Function<String, R> busy, Function<String, R> timedOut) {
     Objects.requireNonNull(target, "target");
     Objects.requireNonNull(toMessage, "toMessage");
     if (timeout.compareTo(Duration.ofMillis(1)) < 0 || timeout.compareTo(Duration.ofMinutes(10)) > 0) {
@@ -140,20 +189,20 @@ public final class FakeFolders implements LocalFolders {
     }
     calls.add(call);
     if (inFlight >= LocalFolder.MAX_CONCURRENT_CALLS) {
-      FolderResult busy = new FolderResult.Failed(call.path(), FolderResult.Reason.BUSY, LocalFolder.MAX_CONCURRENT_CALLS + " calls are in progress");
-      ctx.deliverAlways(target, () -> toMessage.apply(busy));
+      R refused = busy.apply(LocalFolder.MAX_CONCURRENT_CALLS + " calls are in progress");
+      ctx.deliverAlways(target, () -> toMessage.apply(refused));
       return;
     }
     inFlight++;
     boolean[] done = new boolean[1];
-    Consumer<FolderResult> finish = result -> {
+    Consumer<R> finish = result -> {
       if (!done[0]) {
         done[0] = true;
         inFlight--;
         ctx.deliverAlways(target, () -> toMessage.apply(result));
       }
     };
-    ctx.after(timeout, () -> finish.accept(new FolderResult.Failed(call.path(), FolderResult.Reason.TIMEOUT, "no result within " + timeout)));
+    ctx.after(timeout, () -> finish.accept(timedOut.apply("no result within " + timeout)));
     Runnable run = () -> finish.accept(work.get());
     if (holding) {
       held.add(run);
@@ -238,6 +287,31 @@ public final class FakeFolders implements LocalFolders {
           return new FolderResult.Failed(relativeDir, FolderResult.Reason.IO, "cannot list " + relativeDir);
         }
         return new FolderResult.Listing(relativeDir, entries);
+      }
+    }
+  }
+
+  private GeoTiffResult doGeoTiff(String id, String relativePath, @Nullable GeoTiffRegion region) {
+    switch (resolve(id, relativePath)) {
+      case Refused r -> {
+        FolderResult.Failed f = r.failure();
+        return new GeoTiffResult.Failed(f.path(), GeoTiffResult.Reason.valueOf(f.reason().name()), f.message());
+      }
+      case Inside in -> {
+        if (Files.isDirectory(in.path())) {
+          return new GeoTiffResult.Failed(relativePath, GeoTiffResult.Reason.WRONG_KIND, relativePath + " is a directory, not a file");
+        }
+        byte[] bytes;
+        try {
+          bytes = Files.readAllBytes(in.path());
+        } catch (IOException e) {
+          return new GeoTiffResult.Failed(relativePath, GeoTiffResult.Reason.IO, "cannot read " + relativePath);
+        }
+        try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+          return region == null ? GeoTiffReader.info(stream, relativePath) : GeoTiffReader.read(stream, relativePath, region);
+        } catch (IOException e) {
+          return new GeoTiffResult.Failed(relativePath, GeoTiffResult.Reason.IO, "cannot read " + relativePath);
+        }
       }
     }
   }

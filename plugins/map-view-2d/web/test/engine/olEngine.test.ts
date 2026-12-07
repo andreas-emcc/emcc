@@ -57,8 +57,8 @@ import { DashPatterns, dashPattern, MAX_DASH_PATTERNS } from '../../src/engine/g
 
 const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
 registerWithOpenLayers(projections);
-const mercator = projections[0] as Projection;
-const polar = projections[1] as Projection;
+const mercator = projections.find((p) => p.def.code === 'EPSG:3857') as Projection;
+const polar = projections.find((p) => p.def.code === 'EPSG:3413') as Projection;
 
 /** Display options with no label placed and the arrow on, as the shell's defaults leave a symbol with nothing to show. */
 const options = (over: Partial<DisplayOptions> = {}): DisplayOptions => ({ ...NO_PLACED_LABELS, speedVectorSeconds: 0, ...over });
@@ -3352,3 +3352,63 @@ describe('OpenLayers engine: the cost of the WebGL layers (T-195; the ITA slow m
   });
 });
 
+describe('OpenLayers engine: EPSG:4326, the plate carrée (M10, brief function 47; criteria 110 and 112)', () => {
+  const plate = projections.find((p) => p.def.code === 'EPSG:4326') as Projection;
+  const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const plateEngine = () => new OpenLayersEngine({ projection: plate, center: [15, 60], resolution: 0.05, symbolSize: 30, textThreshold: 2000, log, styleSwapIntervalMs: 0 });
+
+  it('shows the map in degrees as map units: the view is centred on (15, 60), longitude first, and the projection repeats sideways', () => {
+    const e = plateEngine();
+    const map = (e as unknown as { map: OlMap }).map;
+    const view = map.getView();
+    expect(view.getProjection().getCode()).toBe('EPSG:4326');
+    expect(view.getCenter()).toEqual([15, 60]); // latitude ≠ longitude: x is the longitude
+    expect(view.getResolution()).toBeCloseTo(0.05, 12);
+    expect(view.getProjection().isGlobal()).toBe(true);
+    expect(view.getProjection().getExtent()).toEqual([-180, -90, 180, 90]);
+  });
+
+  it('draws the graticule on a neutral background: meridians run north to south at their longitudes, parallels east to west at their latitudes', () => {
+    const e = plateEngine();
+    const layer = (e as unknown as { backgroundLayer: Graticule }).backgroundLayer;
+    expect(layer).toBeInstanceOf(Graticule);
+    // The area round (15, 60), 40 degrees wide and high: a swapped axis would put the lines on the wrong sides.
+    layer.getSource()?.loadFeatures([-5, 40, 35, 80], 0.05, getOlProjection('EPSG:4326') as NonNullable<ReturnType<typeof getOlProjection>>);
+    const meridians = layer.getMeridians().map((line) => line.getCoordinates());
+    const parallels = layer.getParallels().map((line) => line.getCoordinates());
+    expect(meridians.length).toBeGreaterThan(2);
+    expect(parallels.length).toBeGreaterThan(2);
+    for (const line of meridians) {
+      expect(new Set(line.map((c) => c[0])).size).toBe(1); // one longitude
+      const lats = line.map((c) => c[1] as number);
+      expect(Math.min(...lats)).toBeCloseTo(40, 6);
+      expect(Math.max(...lats)).toBeCloseTo(80, 6);
+    }
+    for (const line of parallels) {
+      expect(new Set(line.map((c) => c[1])).size).toBe(1); // one latitude
+      const lons = line.map((c) => c[0] as number);
+      expect(Math.min(...lons)).toBeCloseTo(-5, 6);
+      expect(Math.max(...lons)).toBeCloseTo(35, 6);
+    }
+    const longitudes = meridians.map((line) => line[0]?.[0] as number);
+    const latitudes = parallels.map((line) => line[0]?.[1] as number);
+    expect(longitudes.every((lon) => lon >= -5 && lon <= 35)).toBe(true);
+    expect(latitudes.every((lat) => lat >= 40 && lat <= 80)).toBe(true);
+    expect(longitudes.some((lon) => lon === 15)).toBe(true); // a line through (15, 60) both ways
+    expect(latitudes.some((lat) => lat === 60)).toBe(true);
+  });
+
+  it('switches to it and back: the graticule is drawn in it, and the view takes the centre in the units of each projection', () => {
+    const { e } = engine();
+    e.setProjection(plate, [15, 60], 0.05);
+    expect((e as unknown as { backgroundLayer: BaseLayer | null }).backgroundLayer).toBeInstanceOf(Graticule);
+    const map = (e as unknown as { map: OlMap }).map;
+    expect(map.getView().getProjection().getCode()).toBe('EPSG:4326');
+    expect(map.getView().getCenter()).toEqual([15, 60]);
+    e.setProjection(mercator, mercator.forward([15, 60]) ?? [0, 0], 1000); // the centre is given in the projection's own units
+    expect(map.getView().getProjection().getCode()).toBe('EPSG:3857');
+    const [x, y] = map.getView().getCenter() ?? [0, 0];
+    expect(x).toBeCloseTo((15 * Math.PI * 6378137) / 180, 3);
+    expect(y).toBeGreaterThan(8_000_000);
+  });
+});

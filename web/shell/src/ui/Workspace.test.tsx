@@ -355,3 +355,97 @@ describe('the panes across a workspace switch (ADR-0039; T-080)', () => {
     expect(seen.indexOf('unmount objects')).toBeLessThan(seen.indexOf('mount objects')); // the old one goes first
   });
 });
+
+/**
+ * Below 760 px (the UXA's `docs/ux/narrow-view.md`). jsdom lays nothing out: that the map keeps the window's width
+ * with a pane open, and that the page does not scroll sideways, is checked in a browser; here the state and classes.
+ */
+describe('the workspace below 760 px', () => {
+  let narrow = true;
+  const listeners = new Set<() => void>();
+  const setWidth = (isNarrow: boolean) => {
+    narrow = isNarrow;
+    act(() => { listeners.forEach((l) => { l(); }); });
+  };
+
+  beforeEach(() => {
+    narrow = true;
+    listeners.clear();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return query === '(max-width: 760px)' ? narrow : false; },
+      media: query,
+      addEventListener: (_type: string, listener: () => void) => { if (query === '(max-width: 760px)') listeners.add(listener); },
+      removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener); },
+    }));
+    Element.prototype.scrollIntoView = () => undefined;
+  });
+
+  function withSidePanels() {
+    const store = new ShellStore();
+    store.addPanel('layers', { id: 'list', title: 'Layers', component: Counter }, 'left');
+    store.addPanel('draw', { id: 'symbols', title: 'Symbols', component: () => <p>symbols</p> }, 'right');
+    store.addPanel('objects', { id: 'table', title: 'Objects', component: () => <p>objects</p> }, 'bottom');
+    const { container } = show(store);
+    return { store, container };
+  }
+  const toggle = (pane: 'left' | 'right', action: 'Expand' | 'Collapse') => screen.getByRole('button', { name: `${action} the ${pane} pane` });
+
+  it('shows both side panes collapsed, opens one at a time over the map without a resize handle, and saves none of it', () => {
+    const { store, container } = withSidePanels();
+    const before = store.getView().layout;
+    const workspace = container.querySelector<HTMLElement>('.workspace');
+    expect(workspace?.className, 'a strip on each side').toBe('workspace narrow strip-left strip-right');
+    expect(workspace?.style.getPropertyValue('--shell-narrow-bottom'), "the strips stop above the bottom pane (jsdom's 0 px)").toBe('0px');
+    expect(pane('Left pane').className).toBe('pane pane-left pane-collapsed');
+    expect(pane('Control Pane').className).toBe('pane pane-right pane-collapsed');
+
+    fireEvent.click(toggle('left', 'Expand'));
+    expect(pane('Left pane').className).toBe('pane pane-left over');
+    expect(pane('Left pane').getAttribute('style'), 'its width is the CSS one').toBeNull();
+    expect(screen.queryByRole('separator', { name: 'Resize the left pane' })).toBeNull();
+
+    fireEvent.click(toggle('right', 'Expand'));
+    expect(pane('Control Pane').className, 'the other one opens…').toBe('pane pane-right over');
+    expect(pane('Left pane').className, '…and this one collapses').toBe('pane pane-left pane-collapsed');
+    expect(screen.getByRole('separator', { name: 'Resize the bottom pane' }), 'the bottom pane still resizes').toBeTruthy();
+    expect(store.getView().layout, 'the narrow state is not in the layout').toBe(before);
+
+    fireEvent.click(toggle('right', 'Collapse'));
+    expect(pane('Control Pane').className).toBe('pane pane-right pane-collapsed');
+    expect(store.getView().layout).toBe(before);
+  });
+
+  it('closes the open pane with Escape, the focus back on its button, but not for Escape in a popover inside it', () => {
+    withSidePanels();
+    fireEvent.click(toggle('left', 'Expand'));
+    const inner = document.createElement('div');
+    inner.setAttribute('popover', 'manual');
+    inner.tabIndex = -1;
+    pane('Left pane').querySelector('.pane-body')?.appendChild(inner);
+    fireEvent.keyDown(inner, { key: 'Escape' });
+    expect(pane('Left pane').className, 'the popover hears it').toBe('pane pane-left over');
+    inner.remove();
+
+    fireEvent.keyDown(within(pane('Left pane')).getByRole('button', { name: 'Layers' }), { key: 'Escape' });
+    expect(pane('Left pane').className).toBe('pane pane-left pane-collapsed');
+    expect(document.activeElement).toBe(toggle('left', 'Expand'));
+  });
+
+  it('gives the wide layout back above 760 px, starts collapsed again below it, and opens the pane of a panel shown', () => {
+    const { store } = withSidePanels();
+    fireEvent.click(toggle('left', 'Expand'));
+    setWidth(false);
+    expect(document.querySelector<HTMLElement>('.workspace')?.style.getPropertyValue('--shell-narrow-bottom')).toBe('');
+    expect(screen.getByRole('complementary', { name: 'Left pane' }).className).toBe('pane pane-left');
+    expect(screen.getByRole('separator', { name: 'Resize the left pane' }).getAttribute('aria-valuenow')).toBe(String(DEFAULT_SIZES.left));
+    expect(screen.getByRole('complementary', { name: 'Control Pane' }).className).toBe('pane pane-right');
+
+    setWidth(true);
+    expect(pane('Left pane').className).toBe('pane pane-left pane-collapsed');
+    expect(pane('Control Pane').className).toBe('pane pane-right pane-collapsed');
+
+    act(() => { store.showPanel('draw/symbols'); });
+    expect(pane('Control Pane').className).toBe('pane pane-right over');
+    expect(pane('Left pane').className).toBe('pane pane-left pane-collapsed');
+  });
+});

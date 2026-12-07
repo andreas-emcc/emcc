@@ -23,7 +23,8 @@ import org.jspecify.annotations.Nullable;
  * @param minimumSpeed {@code J24}, dm/s
  * @param probability {@code J25}, percent
  * @param reportRangeError {@code D32.12}, m in whole centimetres, or {@code null}
- * @param reportCrossRangeError {@code D32.13}, m in whole decimetres, or {@code null}
+ * @param reportCrossRangeError {@code D32.13}, m in whole decimetres, or {@code null}; the two are both
+ *     there or both {@code null}, because a report's four uncertainties go together (AEDP 3.4.32.12)
  * @param dwellMinimumSpeed {@code D31}, m/s in whole decimetres per second, or {@code null}
  * @param track {@code D15}, degrees, or {@code null}; with {@code speed} and a vertical speed of 0
  * @param speed {@code D16}, m/s in whole millimetres per second, or {@code null}
@@ -94,6 +95,7 @@ record SensorFields(
         notHeld.add("D32.12");
       }
     }
+    int afterRange = notHeld.size();
 
     double crossRangeAngle = JobDefinition.NO_CROSS_RANGE_ERROR;
     Double reportCrossRangeError = null;
@@ -109,6 +111,16 @@ record SensorFields(
       } else {
         notHeld.add("D32.13");
       }
+    }
+    if ((reportRangeError == null) != (reportCrossRangeError == null)) {
+      // "shall be sent with fields D32.13, D32.14, and D32.15" (AEDP 3.4.32.12): one of the two alone does not go
+      if (reportRangeError != null) {
+        notHeld.add(afterRange, "D32.12");
+      } else {
+        notHeld.add("D32.13");
+      }
+      reportRangeError = null;
+      reportCrossRangeError = null;
     }
 
     int minimumSpeed = JobDefinition.NONE_8;
@@ -144,9 +156,9 @@ record SensorFields(
         dwellMinimumSpeed, track, speed, notHeld);
   }
 
-  /** Whether the reports carry {@code D32.12} or {@code D32.13}: then the dwell needs {@code D12}–{@code D14} (AEDP 3.4.32.12). */
+  /** Whether the reports carry {@code D32.12} to {@code D32.15}: then the dwell needs {@code D12}–{@code D14} (AEDP 3.4.32.12). */
   boolean reportErrors() {
-    return reportRangeError != null || reportCrossRangeError != null;
+    return reportRangeError != null && reportCrossRangeError != null;
   }
 
   private static long deciseconds(Duration d) {

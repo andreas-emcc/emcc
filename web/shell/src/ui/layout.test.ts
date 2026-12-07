@@ -97,6 +97,12 @@ describe('the layout of the panes', () => {
     expect(fittedSizes(setPaneCollapsed(layout, 'left', true), room(800)).right).toBe(800 - MIN_MAP_WIDTH - STRIP);
     expect(fittedSizes(layout, room(700, 800, { left: false })).right).toBe(700 - MIN_MAP_WIDTH);
     expect(fittedSizes(layout, room(1000, 200)).bottom).toBe(MIN_SIZE);
+    // Narrow (narrow-view.md): the side panes over the map at min(320, width - 56); the bottom pane at most 40 % high.
+    const narrowRoom = (width: number, height: number) => ({ ...room(width, height), narrow: true });
+    expect(fittedSizes(layout, narrowRoom(375, 812))).toEqual({ left: 319, right: 319, bottom: 170 });
+    expect(fittedSizes(layout, narrowRoom(700, 812))).toEqual({ left: 320, right: 320, bottom: 170 });
+    expect(fittedSizes(setPaneSize(layout, 'bottom', 400, room(1000, 812)), narrowRoom(375, 812)).bottom).toBe(Math.floor(812 * 0.4));
+    expect(maxSize(layout, 'bottom', narrowRoom(375, 812))).toBe(Math.floor(812 * 0.4));
   });
 
   it('show() expands the pane and the panel, and in the bottom pane chooses its tab', () => {

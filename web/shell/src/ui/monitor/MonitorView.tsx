@@ -10,7 +10,7 @@ import { serverChip, stateWord, webChip, type StateChip } from '../plugin-status
 import type { ViewServices } from '../services.ts';
 import type { PluginRow } from '../store.ts';
 import type {
-  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate,
+  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate, MonitorTelemetry,
   MonitorWorker,
 } from './api.ts';
 import {
@@ -156,6 +156,7 @@ function CoreSection({ snapshot, allocation }: { readonly snapshot: MonitorSnaps
         <Tile label="Compute threads" value={`${String(core.compute.held)} of ${String(core.compute.cap)}`}
           note="plugins' compute tasks against the server's cap (emc2.compute.max-threads)" />
         <HttpsTile certificate={snapshot.https} />
+        <TelemetryTile telemetry={core.telemetry} />
       </div>
       <p className="muted">
         Allocation is not shown per plugin: plugins' workers share threads, so the JVM cannot tell their bytes apart. ECore's share is
@@ -234,6 +235,31 @@ function HttpsTile({ certificate: c }: { readonly certificate: MonitorCertificat
   return (
     <Tile label="HTTPS" value={`until ${day}`} note={`${c.subject}, issued by ${c.issuer}`}>
       {chip}
+    </Tile>
+  );
+}
+
+/**
+ * M10 C6 (server/docs/otlp-export.md): the OTLP export in a tile: off, or where it sends, when a send last worked
+ * and why the last one failed.
+ */
+function TelemetryTile({ telemetry: t }: { readonly telemetry: MonitorTelemetry | undefined }) {
+  if (t === undefined || t.state === 'off' || t.endpoint === null) {
+    return <Tile label="OpenTelemetry" value="Off" note="no collector is set (emc2.telemetry.otlp.endpoint)" />;
+  }
+  const counts = `${String(t.sent)} sent, ${String(t.failed)} failed${t.skipped > 0 ? `, ${String(t.skipped)} skipped` : ''}`;
+  const to = `to ${t.endpoint} every ${String(t.intervalSeconds)} s`;
+  const last = t.lastSentMillis === null ? 'nothing sent yet' : `last sent ${clock(t.lastSentMillis)}`;
+  if (t.state === 'failing') {
+    return (
+      <Tile label="OpenTelemetry" value="Failing" note={`${t.lastError ?? 'the last send failed'} · ${last} · ${to} · ${counts}`}>
+        <Chip tone="error" label="not sending" />
+      </Tile>
+    );
+  }
+  return (
+    <Tile label="OpenTelemetry" value={t.state === 'ok' ? 'Sending' : 'Waiting'} note={`${last} · ${to} · ${counts}`}>
+      {t.state === 'ok' && <Chip tone="ok" label="sent" />}
     </Tile>
   );
 }

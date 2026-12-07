@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FieldSet, JsonValue } from '@emc2/plugin-sdk';
 import { activated, feedPicture, panel, SIM_LAYER, symbol, TRACK_1, TRACK_2, VIEW } from './harness.tsx';
 import type { Rig } from './harness.tsx';
+import { nameError } from '../src/sensors.ts';
 
 afterEach(() => {
   cleanup();
@@ -14,7 +15,7 @@ const SETS: readonly FieldSet[] = [{ id: 'gmti.report', plugin: 'gmti', name: 'r
 
 const DEFAULTS = {
   revisitSeconds: 10, minRange: 20_000, maxRange: 150_000, startBearing: 45, endBearing: 135, detectionProbability: 0.9,
-  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 2, maxDetections: 200, mission: null, detectAll: false, outputs: [],
+  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 2, maxDetections: 200, mission: null, name: null, detectAll: false, outputs: [],
   type: 'GROUND_RADAR', preset: 'custom', searchWidth: 90, dwellDepth: 130_000, dwellInterval: 1, mode: 'random', targetRevisitSeconds: 2, range: 50_000, positionError: 50, jobArea: null,
 };
 const VISTA = { id: 'gmti/vista-out', plugin: 'gmti', name: 'VISTA (out)', outputType: 'gmti', canDelete: false, fields: [], fieldSet: 'gmti.report', maxAreaDepth: 511_980, chosen: false };
@@ -162,5 +163,51 @@ describe('the channels\' field sets (criterion 45)', () => {
     expect(screen.getByText('Field set: ais.ship')).toBeDefined();
     expect(screen.getByRole('region', { name: 'Ground truth outputs' })).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Ground truth outputs' })).toBeNull(); // the shell's head shows it (SDK 1.8.0 part C)
+  });
+});
+
+describe("a ground radar's Name (function 51, M10; criterion 78)", () => {
+  it("is empty by default with the track's name as its placeholder, and saves it trimmed", async () => {
+    const rig = await showing([hawk()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Hawk 1' }));
+    const form = screen.getByRole('region', { name: 'Sensor Hawk 1' });
+    const field = within(form).getByLabelText<HTMLInputElement>('Name');
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe("The track's name");
+    fireEvent.change(field, { target: { value: '  Hawk radar ' } });
+    rig.server.on('POST', 'sensors', { status: 200, body: sensorsBody([hawk({ name: 'Hawk radar', settings: { ...DEFAULTS, name: 'Hawk radar' } })]) });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+      await Promise.resolve();
+    });
+    expect(rig.server.posts('sensors').at(-1)?.body).toEqual({ platform: TRACK_1, name: 'Hawk radar' });
+  });
+
+  it('names the sensor in the list, and clearing it sends an empty Name', async () => {
+    const rig = await showing([hawk({ name: 'Hawk radar', settings: { ...DEFAULTS, name: 'Hawk radar' } })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Hawk radar' }));
+    const form = screen.getByRole('region', { name: 'Sensor Hawk radar' });
+    expect(within(form).getByLabelText<HTMLInputElement>('Name').value).toBe('Hawk radar');
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: '' } });
+    rig.server.on('POST', 'sensors', { status: 200, body: sensorsBody([hawk()]) });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+      await Promise.resolve();
+    });
+    expect(rig.server.posts('sensors').at(-1)?.body).toEqual({ platform: TRACK_1, name: '' });
+  });
+
+  it('refuses 65 characters or a control character at the field', async () => {
+    await showing([hawk()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Hawk 1' }));
+    const form = screen.getByRole('region', { name: 'Sensor Hawk 1' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'x'.repeat(65) } });
+    expect(within(form).getByText('At most 64 characters')).toBeDefined();
+    expect(within(form).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'x'.repeat(64) } });
+    expect(within(form).queryByText('At most 64 characters')).toBeNull();
+    expect(nameError('Hawk\tradar')).toBe('No control characters');
+    expect(nameError('Hawk\u0085')).toBe('No control characters');
+    expect(nameError('  Hawk  ')).toBeNull();
   });
 });

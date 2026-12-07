@@ -12,7 +12,7 @@
  */
 import type {
   AreaChange, ChangeOutcome, ClusterUpdate, ControlPanel, DataType, DataTypeDefaults, ObjectCounts, LivePictureListener, LivePictureOptions, MapPaneOverlay, MapViewMount, Notification, PluginContext, PluginState,
-  PluginStatus, Settings, SettingsPanel, SettingsPanelProps, SettingsSaveResult, Snapshot, Ui, User,
+  PluginStatus, Settings, SettingsField, SettingsFieldProps, SettingsPanel, SettingsPanelProps, SettingsSaveResult, Snapshot, Ui, User,
 } from '../context.ts';
 import { NATO_CLASSIFICATIONS, OutcomeUnknownError, type ClassificationOrders } from '../context.ts';
 import { uuidv7 } from '../ids.ts';
@@ -94,6 +94,17 @@ export interface FakeContext extends PluginContext {
   readonly settingsSaves: readonly Settings[];
   /** SDK 1.3.0: the last value the settings panel gave `markUnsaved`; false before the first. */
   readonly settingsPanelUnsaved: boolean;
+  /** SDK 1.10.0 (CR-0056 part 2): the drawn settings fields registered with `ui.addSettingsField`, by name (the last one of a name). */
+  readonly settingsFields: ReadonlyMap<string, SettingsField>;
+  /**
+   * SDK 1.10.0 (CR-0056 part 2 point 6): props for a drawn field's component, as the shell gives
+   * them for a field marked `x-emc2.field` `name`: `value` and `siblings` as given (default none),
+   * and `onChange`, which records into {@link settingsFieldChanges}. Render the component with them,
+   * and again with the new value after a change, as the form does.
+   */
+  settingsFieldProps(name: string, init?: { readonly value?: JsonValue; readonly siblings?: Readonly<Record<string, JsonValue>> }): SettingsFieldProps;
+  /** SDK 1.10.0: every `onChange` of props from {@link settingsFieldProps}, in order, with the field's name. */
+  readonly settingsFieldChanges: readonly { readonly name: string; readonly value: JsonValue }[];
   /** Changes the settings as a user with `settings.admin` would: `settings` returns them, and every `onSettingsChange` listener is called. */
   changeSettings(values: Settings): void;
   /** Changes a data type's effective behaviour, as a user with `settings.admin` would; every `onDataTypesChange` listener is called. */
@@ -322,6 +333,8 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   let settingsPanel: SettingsPanel | null = null;
   const settingsSaves: Settings[] = [];
   let settingsPanelUnsaved = false;
+  const settingsFields = new Map<string, SettingsField>();
+  const settingsFieldChanges: { name: string; value: JsonValue }[] = [];
   let sequenceNo = 0;
   const declaredFields: readonly DeclaredField[] = [...(options.declaredFields ?? [])];
   const workspaceList: readonly WorkspaceInfo[] = [
@@ -536,6 +549,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
         settingsPanel = panel;
         return () => {
           if (settingsPanel === panel) settingsPanel = null;
+        };
+      },
+      addSettingsField(field) {
+        settingsFields.set(field.name, field);
+        return () => {
+          if (settingsFields.get(field.name) === field) settingsFields.delete(field.name);
         };
       },
     },
@@ -846,6 +865,17 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     get settingsPanelUnsaved() {
       return settingsPanelUnsaved;
     },
+    settingsFields,
+    settingsFieldProps(name, init = {}) {
+      return {
+        value: init.value,
+        siblings: init.siblings ?? {},
+        onChange(value) {
+          settingsFieldChanges.push({ name, value });
+        },
+      };
+    },
+    settingsFieldChanges,
     changeDataTypeBehaviour(id, behaviour) {
       if (!dataTypes.some((t) => t.id === id)) throw new Error(`no data type ${id}`);
       dataTypes = dataTypes.map((t) => (t.id === id ? { ...t, behaviour } : t));

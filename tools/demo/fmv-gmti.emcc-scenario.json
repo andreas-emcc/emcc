@@ -1,0 +1,563 @@
+{
+  "format": "emcc-simulator-scenario",
+  "version": 1,
+  "name": "fmv-gmti",
+  "exportedAt": "2026-11-20T13:01:09.250Z",
+  "layers": [
+    {
+      "id": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "name": "Simulation",
+      "drawOrder": 0,
+      "visible": true,
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      },
+      "workspace": "simulator.simulation"
+    }
+  ],
+  "objects": [
+    {
+      "id": "01a1f44e-08c4-7aa7-837a-db1160655cfa",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -81.51551624376025,
+          28.38113010763307
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10031000001100000000"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    },
+    {
+      "id": "01a1f44d-d5d1-71d7-9205-5fffb54514f8",
+      "type": "core.shape",
+      "dataType": "simulator.route",
+      "dataSource": "manual",
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -81.54047297947675,
+            28.396271829881794
+          ],
+          [
+            -81.4737391375765,
+            28.39124777088153
+          ],
+          [
+            -81.47679027454498,
+            28.35008281815834
+          ],
+          [
+            -81.55103460744454,
+            28.355453065489797
+          ],
+          [
+            -81.54062944803923,
+            28.3959965451446
+          ]
+        ]
+      },
+      "style": {
+        "strokeColor": "#1f3a93",
+        "strokeWidth": 2,
+        "strokeDash": "dash",
+        "pointMarkers": "circle"
+      },
+      "properties": {
+        "name": "Route 1"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      },
+      "extensions": {
+        "simulator": {
+          "points": [
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant",
+              "altitude": 2000
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant",
+              "altitude": 2000
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant",
+              "altitude": 2000
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant",
+              "altitude": 2000
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant",
+              "altitude": 2000
+            }
+          ],
+          "end": "restart",
+          "groups": [
+            {
+              "kind": "single",
+              "objects": [
+                {
+                  "id": "01a1f44d-f5ba-7f01-91d1-a98b3642a72f"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a1f44d-f5ba-7f01-91d1-a98b3642a72f",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "time": {
+        "observed": "2026-11-20T13:01:08.286Z"
+      },
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -81.47827217806667,
+          28.350190407971976,
+          2000
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10030100001101000000",
+        "modifiers": {
+          "direction": 274.6913162074425,
+          "speed": 55.55555555555556
+        }
+      },
+      "properties": {
+        "name": "Route 1-1"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    },
+    {
+      "id": "01a1f907-67c9-76ad-91ce-83458bfaea6f",
+      "type": "core.shape",
+      "dataType": "simulator.route",
+      "dataSource": "manual",
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            17.300669983005264,
+            62.38950744089669
+          ],
+          [
+            17.31389383948833,
+            62.388035595365245
+          ],
+          [
+            17.311685728368268,
+            62.38541369144511
+          ],
+          [
+            17.299082127817805,
+            62.386816668564265
+          ],
+          [
+            17.300595552293355,
+            62.38949594238365
+          ]
+        ]
+      },
+      "style": {
+        "strokeColor": "#1f3a93",
+        "strokeWidth": 2,
+        "strokeDash": "dash",
+        "pointMarkers": "circle"
+      },
+      "properties": {
+        "name": "Route 2"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      },
+      "extensions": {
+        "simulator": {
+          "points": [
+            {
+              "speedKind": "instant",
+              "speed": 8.333333333333334,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 8.333333333333334,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 8.333333333333334,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 8.333333333333334,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 8.333333333333334,
+              "altitudeKind": "instant"
+            }
+          ],
+          "end": "restart",
+          "groups": [
+            {
+              "kind": "convoy",
+              "spacing": 10,
+              "objects": [
+                {
+                  "id": "01a1f908-3541-75aa-b202-118e798198db"
+                },
+                {
+                  "id": "01a1f908-3763-7a68-8840-30dfc6b30aa2"
+                },
+                {
+                  "id": "01a1f908-3bef-7117-acc7-6cd4a5be6889"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "01a1f908-3541-75aa-b202-118e798198db",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "time": {
+        "observed": "2026-11-20T13:01:08.286Z"
+      },
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          17.307315870665846,
+          62.38590026872771
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10031000001205000000",
+        "modifiers": {
+          "direction": 283.4871650353155,
+          "speed": 8.333333333333334
+        }
+      },
+      "properties": {
+        "name": "Route 2-1"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    },
+    {
+      "id": "01a1f908-3763-7a68-8840-30dfc6b30aa2",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "time": {
+        "observed": "2026-11-20T13:01:08.286Z"
+      },
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          17.307503835250998,
+          62.38587934229206
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10031000001205000000",
+        "modifiers": {
+          "direction": 283.4873315887526,
+          "speed": 8.333333333333334
+        }
+      },
+      "properties": {
+        "name": "Route 2-2"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    },
+    {
+      "id": "01a1f908-3bef-7117-acc7-6cd4a5be6889",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "time": {
+        "observed": "2026-11-20T13:01:08.286Z"
+      },
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          17.30769179957405,
+          62.3858584156027
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10031000001205000000",
+        "modifiers": {
+          "direction": 283.4874981419257,
+          "speed": 8.333333333333334
+        }
+      },
+      "properties": {
+        "name": "Route 2-3"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    },
+    {
+      "id": "01a1f908-d43f-7160-bddf-91cefd8e2100",
+      "type": "core.symbol",
+      "dataType": "core.general",
+      "dataSource": "manual",
+      "time": {
+        "observed": "2026-11-20T13:01:08.286Z"
+      },
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          17.28879796640821,
+          62.38714627204969
+        ]
+      },
+      "symbol": {
+        "standard": "APP-6D",
+        "sidc": "10030100001101000000",
+        "modifiers": {
+          "direction": 168.84284369507023,
+          "speed": 55.55555555555556
+        }
+      },
+      "properties": {
+        "name": "Route 3-1"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      },
+      "relations": [
+        {
+          "kind": "gmti.pairing",
+          "objectId": "01a1f908-3541-75aa-b202-118e798198db"
+        },
+        {
+          "kind": "gmti.pairing",
+          "objectId": "01a1f908-3bef-7117-acc7-6cd4a5be6889"
+        },
+        {
+          "kind": "gmti.pairing",
+          "objectId": "01a1f908-3763-7a68-8840-30dfc6b30aa2"
+        }
+      ]
+    },
+    {
+      "id": "01a1f909-1214-78bf-9f42-f9ce47d4c8d8",
+      "type": "core.shape",
+      "dataType": "simulator.route",
+      "dataSource": "manual",
+      "layerId": "854d8b14-05d5-40b6-8f00-79de7fa98fb5",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            17.31262630396975,
+            62.38195914843122
+          ],
+          [
+            17.322754200605004,
+            62.38437902518644
+          ],
+          [
+            17.319815860223173,
+            62.3907682996212
+          ],
+          [
+            17.30137308548613,
+            62.3929412117773
+          ],
+          [
+            17.287806705425325,
+            62.38947896392337
+          ],
+          [
+            17.29062001004623,
+            62.3828575685901
+          ],
+          [
+            17.312532527149052,
+            62.38188669401927
+          ]
+        ]
+      },
+      "style": {
+        "strokeColor": "#1f3a93",
+        "strokeWidth": 2,
+        "strokeDash": "dash",
+        "pointMarkers": "circle"
+      },
+      "properties": {
+        "name": "Route 3"
+      },
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      },
+      "extensions": {
+        "simulator": {
+          "points": [
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            },
+            {
+              "speedKind": "instant",
+              "speed": 55.55555555555556,
+              "altitudeKind": "instant"
+            }
+          ],
+          "end": "restart",
+          "groups": [
+            {
+              "kind": "convoy",
+              "spacing": 10,
+              "objects": [
+                {
+                  "id": "01a1f908-d43f-7160-bddf-91cefd8e2100"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "simulator": {
+    "outputs": [],
+    "sensors": [
+      {
+        "platform": "01a1f908-d43f-7160-bddf-91cefd8e2100",
+        "settings": {
+          "type": "GROUND_RADAR",
+          "revisitSeconds": 10,
+          "minRange": 0,
+          "maxRange": 5000,
+          "startBearing": 180,
+          "endBearing": 360,
+          "detectionProbability": 1,
+          "rangeError": 20,
+          "crossRangeError": 50,
+          "minimumDetectableSpeed": 0,
+          "maxDetections": 200,
+          "mission": null,
+          "detectAll": false,
+          "outputs": [],
+          "preset": "custom",
+          "searchWidth": 3,
+          "dwellDepth": 2000,
+          "dwellInterval": 0.2,
+          "mode": "systematic",
+          "targetRevisitSeconds": 2,
+          "range": 50000,
+          "positionError": 50,
+          "jobArea": null
+        }
+      }
+    ]
+  }
+}

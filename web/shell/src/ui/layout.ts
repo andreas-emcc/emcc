@@ -58,6 +58,12 @@ export const MAX_SHARE = 0.6;
 export const MIN_MAP_WIDTH = 320;
 /** The width of a collapsed side pane's strip. */
 export const STRIP = 32;
+/** Narrow (the UXA's `narrow-view.md`): an open side pane over the map is at most this wide… */
+export const NARROW_PANE = 320;
+/** …and leaves the map this much beside it, to show that the map is under it. */
+export const NARROW_GAP = 56;
+/** Narrow: the bottom pane takes at most this share of the height. */
+export const NARROW_BOTTOM_SHARE = 0.4;
 
 export const DEFAULT_LAYOUT: Layout = {
   panes: {
@@ -162,7 +168,12 @@ export interface Room {
   readonly shown: Readonly<Record<Pane, boolean>>;
   /** The default sizes of panes the user has not resized; the compact ones if not given. */
   readonly defaults?: Readonly<Record<Pane, number>>;
+  /** Below 760 px (`narrow.ts`): the side panes lie over the map, and the bottom pane is capped lower. */
+  readonly narrow?: boolean;
 }
+
+/** The bottom pane's largest height in this room. */
+const bottomMax = (room: Room) => Math.max(MIN_SIZE, Math.floor(room.height * (room.narrow === true ? NARROW_BOTTOM_SHARE : MAX_SHARE)));
 
 /** A pane's size before fitting: the user's, else the density's default. */
 const sizeOf = (layout: Layout, pane: Pane, room: Room): number => layout.panes[pane].size ?? (room.defaults ?? DEFAULT_SIZES)[pane];
@@ -177,7 +188,8 @@ const takes = (layout: Layout, pane: 'left' | 'right', room: Room, size: number)
  * most {@link MAX_SHARE} of the window's height.
  */
 export function maxSize(layout: Layout, pane: Pane, room: Room): number {
-  if (pane === 'bottom') return Math.max(MIN_SIZE, Math.floor(room.height * MAX_SHARE));
+  if (pane === 'bottom') return bottomMax(room);
+  if (room.narrow === true) return fittedSizes(layout, room)[pane];
   const other = pane === 'left' ? 'right' : 'left';
   const otherSize = fittedSizes(layout, room)[other];
   return Math.max(MIN_SIZE, Math.floor(Math.min(room.width * MAX_SHARE, room.width - MIN_MAP_WIDTH - takes(layout, other, room, otherSize))));
@@ -187,15 +199,22 @@ export function maxSize(layout: Layout, pane: Pane, room: Room): number {
  * The sizes the panes are shown at in this room. The layout keeps the user's sizes, so that they come
  * back when the window grows again (and a setup saved on a larger screen fits a smaller one); what is
  * shown is fitted: each side pane at most {@link MAX_SHARE} of the width, and together they leave the
- * map {@link MIN_MAP_WIDTH}, the right pane giving way first.
+ * map {@link MIN_MAP_WIDTH}, the right pane giving way first. Narrow, the side panes lie over the map at
+ * `min(`{@link NARROW_PANE}`, width - `{@link NARROW_GAP}`)`, and the bottom pane is at most {@link NARROW_BOTTOM_SHARE}
+ * of the height.
  */
 export function fittedSizes(layout: Layout, room: Room): Readonly<Record<Pane, number>> {
+  if (room.narrow === true) {
+    // The map keeps the whole width: an open side pane lies over it, as wide as it may be there, never resized.
+    const over = Math.max(0, Math.min(NARROW_PANE, room.width - NARROW_GAP));
+    return { left: over, right: over, bottom: clampSize(sizeOf(layout, 'bottom', room), bottomMax(room)) };
+  }
   const share = Math.floor(room.width * MAX_SHARE);
   let left = clampSize(sizeOf(layout, 'left', room), share);
   let right = clampSize(sizeOf(layout, 'right', room), share);
   right = clampSize(right, room.width - MIN_MAP_WIDTH - takes(layout, 'left', room, left));
   left = clampSize(left, room.width - MIN_MAP_WIDTH - takes(layout, 'right', room, right));
-  return { left, right, bottom: clampSize(sizeOf(layout, 'bottom', room), Math.floor(room.height * MAX_SHARE)) };
+  return { left, right, bottom: clampSize(sizeOf(layout, 'bottom', room), bottomMax(room)) };
 }
 
 /** Sets a pane's size, kept between {@link MIN_SIZE} and {@link maxSize} for this room. */

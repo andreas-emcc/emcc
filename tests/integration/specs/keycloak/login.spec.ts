@@ -2,6 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { createSymbol } from '../../lib/live.mjs';
 import { fillLoginForm, isLoginPage, useTestRealm, withLoginServer } from '../../lib/login';
+import { expectStatus } from '../../lib/m0';
 
 // Login with OpenID Connect against a real Keycloak (T-043, ADR-0022, server/README.md "Login with
 // OpenID Connect"). Runs only with run.mjs --keycloak; each test has a server of its own in the
@@ -25,7 +26,7 @@ test('without login, the API answers 401 and pages go to Keycloak; after login t
     expect(new URL(page.url()).searchParams.get('code_challenge_method'), 'PKCE').toBe('S256');
     await fillLoginForm(page, realm, 'admin');
     await page.waitForURL((url) => url.href.startsWith(server.baseUrl));
-    await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     await expect(page.getByRole('status', { name: 'Login' })).toHaveText('Logged in as ita-admin');
     await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
 
@@ -89,7 +90,7 @@ test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live p
 
     expect(await editorLive.closed, 'the editor\'s live picture closes with 4401').toBe(4401);
     for (const { page } of [editor, editorAgain]) {
-      await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: your login has ended');
+      await expectStatus(page, 'Live picture', 'Live picture: your login has ended');
       await expect(page.getByRole('button', { name: 'Log in again' })).toBeVisible();
     }
     expect((await api(editor.context, '/api/session')).status, 'the editor\'s session').toBe(401);
@@ -97,7 +98,7 @@ test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live p
 
     // The admin goes on.
     expect((await api(admin.context, '/api/session')).status, 'the admin\'s session').toBe(200);
-    await expect(admin.page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(admin.page, 'Live picture', 'Live picture: connected');
     expect(adminLive.closeCode, 'the admin\'s live picture stays open').toBeUndefined();
     await adminLive.close();
 
@@ -105,7 +106,7 @@ test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live p
     await editor.page.getByRole('button', { name: 'Log in again' }).click();
     await expect.poll(() => isLoginPage(editor.page, realm)).toBe(true);
     await fillLoginForm(editor.page, realm, 'editor');
-    await expect(editor.page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(editor.page, 'Live picture', 'Live picture: connected');
   });
 });
 

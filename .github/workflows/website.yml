@@ -1,12 +1,22 @@
-# Builds the emcc website (marketing/website, with its own build.mjs) and deploys it to GitHub Pages,
-# served as www.emcc.dev from the public repository; the built site never enters git.
-# The DMA's file (CLAUDE.md sections 3 and 4, "The website's workflow"; agents/dma.md rule 9).
+# Builds the emcc website (marketing/website, with its own build.mjs) and the two manuals (documents/manual,
+# with the UDA's own build), and deploys them to GitHub Pages, served as www.emcc.dev from the public
+# repository: the User Manual at /manual/, the Administrators Manual at /manual/admin/. Nothing built
+# enters git. The DMA's file (CLAUDE.md sections 3 and 4, "The website's workflow"; agents/dma.md rule 9;
+# the manuals, AMU A, 2026-12-06).
 #
 # - Deploys from main only: the trigger names main, the jobs check the ref, and the repository's
 #   github-pages environment accepts main only (the owner's setting).
 # - Only GitHub's own actions, each pinned to the commit of its release (version in the comment).
-# - An exact Node version; nothing installed but what marketing/website/package-lock.json names
-#   (today nothing); no secrets; each job has only the permissions it needs.
+# - An exact Node version; nothing installed but what the committed lock files of marketing/website
+#   (today nothing) and documents/manual/src name, without their install scripts; no secrets; each job
+#   has only the permissions it needs.
+# - The manuals' build (npm run build in documents/manual/src) needs Node and git only. Besides
+#   documents/manual/ it reads committed files elsewhere in the tree (generate.js: the SDK's permission
+#   list, the plugins' plugin.json and the release's emcc.properties), so the whole tree is checked out
+#   and those files are in the trigger's paths. A change to what that build needs reaches this file
+#   through the owner and the MCA (agents/uda.md rule 5).
+# - build.mjs copies documents/manual/html/ into dist/manual/ and checks the manuals' pages with the
+#   site's own checks (no scripts, nothing from another server, every local link and file present).
 name: Website
 
 on:
@@ -17,6 +27,10 @@ on:
       - "marketing/assets/screenshots/**"
       - "marketing/assets/logo/**"
       - "marketing/assets/maps/**"
+      - "documents/manual/**"
+      - "server/plugin-sdk/api/src/main/java/dev/emcc/sdk/Permissions.java"
+      - "plugins/*/plugin.json"
+      - "server/app/src/release/settings/emcc.properties"
       - ".github/workflows/website.yml"
   workflow_dispatch:
 
@@ -30,7 +44,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -41,10 +55,16 @@ jobs:
         with:
           node-version: 24.19.0
           package-manager-cache: false
-      - name: Install what the lock file names
+      - name: Install what the manuals' lock file names
+        working-directory: documents/manual/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and check the manuals
+        working-directory: documents/manual/src
+        run: npm run build
+      - name: Install what the site's lock file names
         working-directory: marketing/website
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build and check the site
+      - name: Build and check the site, with the manuals in manual/
         working-directory: marketing/website
         run: node build.mjs
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

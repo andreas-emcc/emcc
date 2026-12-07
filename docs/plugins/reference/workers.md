@@ -34,6 +34,8 @@ A server part does all its work in **workers**: a mailbox and a handler that ECo
 | `streams()` | Streams to the plugin's web part | [streams.md](streams.md) |
 | `conversions()` | ECore's conversion service, e.g. into a stream | [streams.md](streams.md) |
 | `compute()` | The plugin's compute tasks | this page |
+| `models()` | SDK 1.11.0: the model library, also a compute task's `models()` | [models.md](models.md) |
+| `pluginVersion()` | SDK 1.11.0: the `version` of the plugin's own manifest, as written there | [manifest.md](manifest.md) |
 
 ## Server part (Java)
 
@@ -178,7 +180,7 @@ final class Renderer implements ComputeTask<Pose> {
 }
 ```
 
-[`ComputeContext<I>`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/compute/ComputeContext.java) gives `take()`, `poll(timeout)` (1 ms to 1 hour), `stopping()`, `send(worker, message)` to the plugin's own workers, `count(name, delta)` and `detail(key, value)` (at most 32 keys) for the Monitor, `folders()`, `log()` and `self()`. A task posts to its plugin's connection tasks with `ConnectionRef.post`. After the task stops or ends, or the plugin stops, the context is fenced: what it sends is dropped (`CLOSED`). Large values such as pictures cross as `Bytes`.
+[`ComputeContext<I>`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/compute/ComputeContext.java) gives `take()`, `poll(timeout)` (1 ms to 1 hour), `stopping()`, `send(worker, message)` to the plugin's own workers, `count(name, delta)` and `detail(key, value)` (at most 32 keys) for the Monitor, `folders()`, `models()` (SDK 1.11.0, [models.md](models.md)), `log()` and `self()`. A task posts to its plugin's connection tasks with `ConnectionRef.post`. After the task stops or ends, or the plugin stops, the context is fenced: what it sends is dropped (`CLOSED`). Large values such as pictures cross as `Bytes`.
 
 **Events** ([`ComputeEvent`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/compute/ComputeEvent.java)), sent to the events target:
 

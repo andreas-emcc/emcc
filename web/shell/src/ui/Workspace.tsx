@@ -3,11 +3,12 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, PanelBottomOpen, PanelLeft, PanelLeftClose,
   PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, PanelTop, type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { bottomTabOf, DENSITY_SIZES, fittedSizes, isPanelCollapsed, KEY_STEP, maxSize, MIN_SIZE, PANE_NAMES, paneOf, panelsIn, PANES, type Pane, type Room } from './layout.ts';
 import { densityOf } from './theme.ts';
 import { MapPane } from './MapPane.tsx';
+import { useNarrow } from './narrow.ts';
 import { mountKey, panelElementId, revealPanel } from './panels.ts';
 import { LiveNotice } from './StatusPanel.tsx';
 import type { PanelItem, ShellStore, ShellView } from './store.ts';
@@ -30,10 +31,56 @@ import type { PanelItem, ShellStore, ShellView } from './store.ts';
  * also after the window shrinks; the user's sizes come back when it grows again.
  *
  * The right pane keeps its name "Control Pane", which it had before the panes.
+ *
+ * Below 760 px (the UXA's `docs/ux/narrow-view.md`; `.workspace.narrow`): the map keeps the whole width. The side
+ * panes lie over it from their edges: collapsed, their strips; expanded (`.pane.over`), `min(320px, 100% - 56px)`
+ * wide, full height, without a resize handle, one at a time. Which one is open is the narrow view's own state, kept
+ * here and never in the layout, so the wide sizes and panes come back above 760 px; entering the narrow width shows
+ * both collapsed. An open pane closes with its button or Escape (the focus back on its button), not with a press on
+ * the map, which a panel's tool may need. A panel shown (`PanelHandle.show()`) in a side pane opens that pane. The
+ * bottom pane is at most 40 % of the height and keeps the whole width: the strips stop above it (an open pane does
+ * not), and the map's overlays keep clear of a strip's side (`.strip-left`, `.strip-right`).
  */
 export function Workspace({ view, store }: { readonly view: ShellView; readonly store: ShellStore }) {
-  const room = useRoom(view);
+  const narrow = useNarrow();
+  const room = useRoom(view, narrow);
   const reveal = view.reveal;
+  // The side pane open over the map while narrow; none on entering the narrow width (set while rendering, as React
+  // advises for state that follows a value).
+  const [over, setOver] = useState<'left' | 'right' | null>(null);
+  const [wasNarrow, setWasNarrow] = useState(narrow);
+  const [seenReveal, setSeenReveal] = useState(reveal?.n ?? 0);
+  if (narrow !== wasNarrow) {
+    setWasNarrow(narrow);
+    setOver(null);
+  }
+  if (reveal !== null && reveal.n !== seenReveal) {
+    setSeenReveal(reveal.n);
+    const item = view.panels.find((p) => p.id === reveal.id);
+    const to = item === undefined ? null : paneOf(view.layout, item);
+    if (narrow && (to === 'left' || to === 'right')) setOver(to);
+  }
+  const narrowState = narrow ? { over, setOver } : null;
+  // Narrow, the collapsed strips stop above the bottom pane (the UXA, 2026-11-25): its height, as drawn, in
+  // --shell-narrow-bottom on the workspace.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (element === null) return undefined;
+    const bottom = narrow ? element.querySelector<HTMLElement>(':scope > .workspace-centre > .pane-bottom') : null;
+    if (bottom === null) {
+      element.style.removeProperty('--shell-narrow-bottom');
+      return undefined;
+    }
+    const measure = () => { element.style.setProperty('--shell-narrow-bottom', `${String(bottom.getBoundingClientRect().height)}px`); };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bottom);
+    return () => { observer.disconnect(); };
+  }, [narrow, room.shown.bottom]);
+  // The side where a strip is, so that the map's overlays keep clear of it.
+  const strips = narrow ? `${room.shown.left ? ' strip-left' : ''}${room.shown.right ? ' strip-right' : ''}` : '';
   const revealed = useRef(0);
   useEffect(() => {
     // Only a new show() scrolls, not every later change of the panels.
@@ -43,8 +90,8 @@ export function Workspace({ view, store }: { readonly view: ShellView; readonly 
     if (item !== undefined) revealPanel(item.pluginId, item.panel.id);
   }, [reveal, view.panels]);
   return (
-    <div className="workspace">
-      <SidePane pane="left" view={view} store={store} room={room} />
+    <div ref={root} className={narrow ? `workspace narrow${strips}` : 'workspace'}>
+      <SidePane pane="left" view={view} store={store} room={room} narrow={narrowState} />
       <div className="workspace-centre">
         {view.fatal !== null && <p role="alert" className="fatal">{view.fatal}</p>}
         <div className="workspace-map">
@@ -53,7 +100,7 @@ export function Workspace({ view, store }: { readonly view: ShellView; readonly 
         </div>
         <BottomPane view={view} store={store} room={room} />
       </div>
-      <SidePane pane="right" view={view} store={store} room={room} />
+      <SidePane pane="right" view={view} store={store} room={room} narrow={narrowState} />
     </div>
   );
 }
@@ -73,31 +120,46 @@ const windowWidth = () => window.innerWidth;
 const windowHeight = () => window.innerHeight;
 
 /** The window's size, followed as it changes, and which panes have panels. */
-function useRoom(view: ShellView): Room {
+function useRoom(view: ShellView, narrow: boolean): Room {
   const width = useSyncExternalStore(onResize, windowWidth);
   const height = useSyncExternalStore(onResize, windowHeight);
   const has = (pane: Pane) => view.panels.some((p) => paneOf(view.layout, p) === pane);
-  return { width, height, shown: { left: has('left'), right: has('right'), bottom: has('bottom') }, defaults: DENSITY_SIZES[densityOf(view.look, view.installationLook)] };
+  return { width, height, shown: { left: has('left'), right: has('right'), bottom: has('bottom') }, defaults: DENSITY_SIZES[densityOf(view.look, view.installationLook)], narrow };
 }
 
-function SidePane({ pane, view, store, room }: PaneProps & { readonly pane: 'left' | 'right'; readonly room: Room }) {
+/** The narrow view's own state: which side pane is open over the map. */
+type NarrowState = { readonly over: 'left' | 'right' | null; readonly setOver: (pane: 'left' | 'right' | null) => void };
+
+function SidePane({ pane, view, store, room, narrow }: PaneProps & {
+  readonly pane: 'left' | 'right'; readonly room: Room; readonly narrow: NarrowState | null;
+}) {
   const items = panelsIn(view.layout, view.panels, pane);
   if (items.length === 0) return null;
-  const state = view.layout.panes[pane];
+  const collapsed = narrow === null ? view.layout.panes[pane].collapsed : narrow.over !== pane;
   const size = fittedSizes(view.layout, room)[pane];
+  const toggle = narrow === null ? undefined : () => { narrow.setOver(collapsed ? pane : null); };
+  // Escape in the open pane closes it, unless a popover or dialog inside it hears it first.
+  const onKeyDown = narrow === null || collapsed ? undefined : (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const inner = (event.target as Element).closest('[popover], dialog, [role="dialog"]');
+    if (inner !== null && event.currentTarget.contains(inner)) return;
+    narrow.setOver(null);
+    event.currentTarget.querySelector<HTMLElement>(':scope > .pane-toggle button')?.focus();
+  };
   return (
     <aside
-      className={`pane pane-${pane}${state.collapsed ? ' pane-collapsed' : ''}`}
+      className={`pane pane-${pane}${collapsed ? ' pane-collapsed' : narrow === null ? '' : ' over'}`}
       aria-label={PANE_NAMES[pane]}
-      style={state.collapsed ? undefined : { width: size }}
+      style={collapsed || narrow !== null ? undefined : { width: size }}
+      onKeyDown={onKeyDown}
     >
-      <PaneToggle pane={pane} collapsed={state.collapsed} store={store} />
-      <div className="pane-body" hidden={state.collapsed}>
+      <PaneToggle pane={pane} collapsed={collapsed} store={store} onToggle={toggle} />
+      <div className="pane-body" hidden={collapsed}>
         {items.map((item, i) => (
           <SidePanel key={mountKey(view.workspace, item)} item={item} first={i === 0} last={i === items.length - 1} pane={pane} view={view} store={store} />
         ))}
       </div>
-      {!state.collapsed && <ResizeHandle pane={pane} size={size} room={room} store={store} />}
+      {!collapsed && narrow === null && <ResizeHandle pane={pane} size={size} room={room} store={store} />}
     </aside>
   );
 }
@@ -224,13 +286,15 @@ function MoveButtons({ item, pane, store }: { readonly item: PanelItem; readonly
   );
 }
 
-function PaneToggle({ pane, collapsed, store }: { readonly pane: Pane; readonly collapsed: boolean; readonly store: ShellStore }) {
+function PaneToggle({ pane, collapsed, store, onToggle }: {
+  readonly pane: Pane; readonly collapsed: boolean; readonly store: ShellStore; readonly onToggle?: (() => void) | undefined;
+}) {
   return (
     <div className="pane-toggle">
       <IconButton
         icon={collapsed ? EXPAND_ICONS[pane] : COLLAPSE_ICONS[pane]}
         label={`${collapsed ? 'Expand' : 'Collapse'} ${PANE_WORDS[pane]}`}
-        onClick={() => { store.setPaneCollapsed(pane, !collapsed); }}
+        onClick={onToggle ?? (() => { store.setPaneCollapsed(pane, !collapsed); })}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 /**
  * The entries of the Settings list (ADR-0031 point 2): General (the default look, T-052), Display
- * (the users' display defaults, ADR-0052 point 5), Data types, Layers, Labeling (the premade security labels, T-170), and one per
+ * (the users' display defaults, ADR-0052 point 5), Data types, Layers, Labeling (the premade security labels, T-170), Export and import (ADR-0065), and one per
  * running plugin whose settings can change at runtime.
  *
  * SDK 1.6.0 (T-174; CR-0041 part F): grouped by category in `PLUGIN_CATEGORIES`' order, the plugins
@@ -10,11 +10,11 @@
  *
  * An entry's id is also its address after `#settings/` and the key of its unsaved edits: `general`
  * (none), `display` (none), `data-types`
- * (the drafts `data-type/<id>`), `layers` (none: a change applies at once), `labeling` (the draft `labeling`), `plugin/<id>` (the draft
+ * (the drafts `data-type/<id>`), `layers` (none: a change applies at once), `labeling` (the draft `labeling`), `transfer` (none), `plugin/<id>` (the draft
  * `plugin/<id>`, and its list items' drafts `plugin/<id>#/<list>/<row>`, T-203 part D).
  */
 import { pluginIcon, type IconComponent } from '@emc2/plugin-sdk';
-import { Layers, PanelTop, Settings, Shapes, SlidersHorizontal, Tag } from 'lucide-react';
+import { ArrowLeftRight, Layers, PanelTop, Settings, Shapes, SlidersHorizontal, Tag } from 'lucide-react';
 import { DEFAULT_PLUGIN_CATEGORY, PLUGIN_CATEGORIES, type PluginCategory } from '@emc2/plugin-sdk';
 import type { PluginRow } from '../store.ts';
 
@@ -23,6 +23,8 @@ export const DISPLAY = 'display';
 export const DATA_TYPES = 'data-types';
 export const LAYERS = 'layers';
 export const LABELING = 'labeling';
+/** ADR-0065 (M10 C2): Export and import, after Labeling (owner, in the CDA's session). */
+export const TRANSFER = 'transfer';
 
 export interface SettingsEntry {
   readonly id: string;
@@ -50,7 +52,7 @@ export function settingsEntries(plugins: readonly PluginRow[], withFields: Reado
     .sort((a, b) => a.label.localeCompare(b.label) || (a.pluginId ?? '').localeCompare(b.pluginId ?? ''));
   const shells: readonly SettingsEntry[] = ([
     [GENERAL, 'General', Settings], [DISPLAY, 'Display', SlidersHorizontal], [DATA_TYPES, 'Data types', Shapes], [LAYERS, 'Layers', Layers],
-    [LABELING, 'Labeling', Tag],
+    [LABELING, 'Labeling', Tag], [TRANSFER, 'Export and import', ArrowLeftRight],
   ] as const).map(([id, label, icon]) => ({ id, label, pluginId: null, category: DEFAULT_PLUGIN_CATEGORY, icon }));
   return PLUGIN_CATEGORIES.flatMap(({ id }) => [
     ...(id === DEFAULT_PLUGIN_CATEGORY ? shells : []), ...own.filter((e) => e.category === id),

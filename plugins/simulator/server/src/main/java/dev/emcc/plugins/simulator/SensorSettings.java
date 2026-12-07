@@ -1,6 +1,7 @@
 package dev.emcc.plugins.simulator;
 
 import dev.emcc.sdk.channel.ChannelId;
+import dev.emcc.sdk.channel.ChannelItem;
 import dev.emcc.sdk.channel.SensorType;
 import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonBoolean;
@@ -37,6 +38,7 @@ import org.jspecify.annotations.Nullable;
  * @param minimumDetectableSpeed m/s, 0 to 100
  * @param maxDetections the most detections per dwell (per report for a generic sensor), 1 to 1 024
  * @param mission CR-0034: 1 to 64 characters, or null for none
+ * @param name function 51 (M10): the sensor's own name, 1 to 64 characters without control characters, or null for none (its platform's name is sent)
  * @param detectAll "Detect all in range" (owner, Q9); a ground radar's only (A7)
  * @param outputs the chosen sensor outputs (function 29), kept by id, missing ones too
  * @param preset function 37's preset (A4)
@@ -62,6 +64,7 @@ record SensorSettings(
     double minimumDetectableSpeed,
     int maxDetections,
     @Nullable String mission,
+    @Nullable String name,
     boolean detectAll,
     List<ChannelId> outputs,
     Preset preset,
@@ -175,17 +178,17 @@ record SensorSettings(
    * A new ground radar (functions 27, 37 and, from M7, 42): looking all round (0° to 360°, T-178), the
    * Medium wedge, nothing dropped (A5: a probability of 1, no minimum speed).
    */
-  static final SensorSettings GROUND_RADAR = new SensorSettings(SensorType.GROUND_RADAR, 10, 20_000, 150_000, 0, 360, 1, 20, 50, 0, 200, null, false,
+  static final SensorSettings GROUND_RADAR = new SensorSettings(SensorType.GROUND_RADAR, 10, 20_000, 150_000, 0, 360, 1, 20, 50, 0, 200, null, null, false,
       List.of(), Preset.MEDIUM, 40, 50_000, 1, Mode.RANDOM, TARGET_REVISIT, 50_000, 50, null);
   /** A new generic sensor (function 38). */
-  static final SensorSettings GENERIC = new SensorSettings(SensorType.GENERIC, 10, 20_000, 150_000, 45, 135, 1, 20, 50, 0, 200, null, false,
+  static final SensorSettings GENERIC = new SensorSettings(SensorType.GENERIC, 10, 20_000, 150_000, 45, 135, 1, 20, 50, 0, 200, null, null, false,
       List.of(), Preset.MEDIUM, 40, 50_000, 1, Mode.RANDOM, TARGET_REVISIT, 50_000, 50, null);
   /**
    * An M5 sensor, saved or in a scenario file without a type (A7 of the brief; the owner's A4 here):
    * function 27's M5 defaults for what it lacks, and dwell values that keep M5's look, filled in by
    * {@link #stored}.
    */
-  private static final SensorSettings M5 = new SensorSettings(SensorType.GROUND_RADAR, 10, 20_000, 150_000, 45, 135, 0.9, 20, 50, 2, 200, null, false,
+  private static final SensorSettings M5 = new SensorSettings(SensorType.GROUND_RADAR, 10, 20_000, 150_000, 45, 135, 0.9, 20, 50, 2, 200, null, null, false,
       List.of(), Preset.CUSTOM, 90, 130_000, 1, Mode.RANDOM, TARGET_REVISIT, 50_000, 50, null);
 
   SensorSettings {
@@ -193,6 +196,7 @@ record SensorSettings(
     if (mission != null && mission.isBlank()) {
       mission = null;
     }
+    name = name == null || name.isBlank() ? null : name.strip();
   }
 
   static SensorSettings defaults(SensorType type) {
@@ -249,7 +253,7 @@ record SensorSettings(
     double width = stored.get("searchWidth") == null ? Detector.span(s) : s.searchWidth;
     double depth = stored.get("dwellDepth") == null ? clampDepth(s.maxRange - s.minRange) : s.dwellDepth;
     return new SensorSettings(s.type, s.revisitSeconds, s.minRange, s.maxRange, s.startBearing, s.endBearing, s.detectionProbability, s.rangeError,
-        s.crossRangeError, s.minimumDetectableSpeed, s.maxDetections, s.mission, s.detectAll, s.outputs, Preset.CUSTOM, width, depth, s.dwellInterval,
+        s.crossRangeError, s.minimumDetectableSpeed, s.maxDetections, s.mission, s.name, s.detectAll, s.outputs, Preset.CUSTOM, width, depth, s.dwellInterval,
         s.mode, s.targetRevisitSeconds, s.range, s.positionError, s.jobArea);
   }
 
@@ -289,6 +293,7 @@ record SensorSettings(
     if (mission != null && mission.length() > MAX_MISSION) {
       throw new Invalid("mission", "at most " + MAX_MISSION + " characters");
     }
+    String name = name(body.get("name"), base.name);
     boolean detectAll = base.detectAll;
     JsonValue all = body.get("detectAll");
     if (all instanceof JsonBoolean b) {
@@ -339,7 +344,7 @@ record SensorSettings(
     if (body.get("jobArea") != null) {
       jobArea = jobArea(body.get("jobArea"));
     }
-    return new SensorSettings(base.type, revisit, min, max, start, end, pd, rangeError, crossError, speed, (int) most, mission, detectAll, outputs,
+    return new SensorSettings(base.type, revisit, min, max, start, end, pd, rangeError, crossError, speed, (int) most, mission, name, detectAll, outputs,
         preset, width, depth, interval, mode, targetRevisit, range, positionError, jobArea);
   }
 
@@ -424,6 +429,7 @@ record SensorSettings(
         .put("minimumDetectableSpeed", JsonNumber.of(minimumDetectableSpeed))
         .put("maxDetections", JsonNumber.of(maxDetections))
         .put("mission", mission == null ? JsonNull.INSTANCE : JsonString.of(mission))
+        .put("name", name == null ? JsonNull.INSTANCE : JsonString.of(name))
         .put("detectAll", JsonBoolean.of(detectAll))
         .put("outputs", new JsonArray(ids))
         .put("preset", JsonString.of(preset.json))
@@ -448,16 +454,40 @@ record SensorSettings(
 
   SensorSettings withOutputs(List<ChannelId> ids) {
     return new SensorSettings(type, revisitSeconds, minRange, maxRange, startBearing, endBearing, detectionProbability, rangeError, crossRangeError,
-        minimumDetectableSpeed, maxDetections, mission, detectAll, ids, preset, searchWidth, dwellDepth, dwellInterval, mode, targetRevisitSeconds, range,
+        minimumDetectableSpeed, maxDetections, mission, name, detectAll, ids, preset, searchWidth, dwellDepth, dwellInterval, mode, targetRevisitSeconds, range,
         positionError,
         jobArea);
   }
 
   SensorSettings withPreset(Preset p) {
     return new SensorSettings(type, revisitSeconds, minRange, maxRange, startBearing, endBearing, detectionProbability, rangeError, crossRangeError,
-        minimumDetectableSpeed, maxDetections, mission, detectAll, outputs, p, searchWidth, dwellDepth, dwellInterval, mode, targetRevisitSeconds, range,
+        minimumDetectableSpeed, maxDetections, mission, name, detectAll, outputs, p, searchWidth, dwellDepth, dwellInterval, mode, targetRevisitSeconds, range,
         positionError,
         jobArea);
+  }
+
+  /**
+   * Function 51: the Name, its spaces at both ends dropped; empty or null is none. Absent keeps
+   * {@code base}; more than {@link ChannelItem.Sensor#MAX_NAME} characters or a control character is refused.
+   */
+  private static @Nullable String name(@Nullable JsonValue v, @Nullable String base) throws Invalid {
+    if (v == null) {
+      return base;
+    }
+    if (v instanceof JsonNull) {
+      return null;
+    }
+    if (!(v instanceof JsonString s)) {
+      throw new Invalid("name", "a text");
+    }
+    String name = s.value().strip();
+    if (name.length() > ChannelItem.Sensor.MAX_NAME) {
+      throw new Invalid("name", "at most " + ChannelItem.Sensor.MAX_NAME + " characters");
+    }
+    if (name.chars().anyMatch(Character::isISOControl)) {
+      throw new Invalid("name", "no control characters");
+    }
+    return name.isEmpty() ? null : name;
   }
 
   /** The fallback name of a sensor whose platform has none (function 36). */

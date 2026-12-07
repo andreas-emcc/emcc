@@ -157,14 +157,14 @@ class PluginHostTest {
     folders()
         .install("for-100", PluginFolders.manifest("for-100", "^1.0.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true)
         .install("for-010", PluginFolders.manifest("for-010", "^0.1.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true)
-        .install("for-1100", PluginFolders.manifest("for-1100", "^1.10.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true);
+        .install("for-1120", PluginFolders.manifest("for-1120", "^1.12.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true);
 
     start();
 
     assertThat(states()).containsEntry("for-100", "active OK").containsEntry("for-010", "disabled FAILED")
-        .containsEntry("for-1100", "disabled FAILED");
-    assertThat(reason("for-010")).as("built for SDK v0 (CR-0005)").isEqualTo("needs SDK ^0.1.0, but ECore implements 1.9.0");
-    assertThat(reason("for-1100")).isEqualTo("needs SDK ^1.10.0, but ECore implements 1.9.0");
+        .containsEntry("for-1120", "disabled FAILED");
+    assertThat(reason("for-010")).as("built for SDK v0 (CR-0005)").isEqualTo("needs SDK ^0.1.0, but ECore implements 1.11.0");
+    assertThat(reason("for-1120")).isEqualTo("needs SDK ^1.12.0, but ECore implements 1.11.0");
   }
 
   @Test
@@ -173,7 +173,7 @@ class PluginHostTest {
         .plugin("alpha")
         .install("wrong-folder", PluginFolders.manifest("other-id", "^1.0.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true)
         .install("bad-json", "{\"id\": ", false)
-        .install("newer-sdk", PluginFolders.manifest("newer-sdk", "^1.10.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true)
+        .install("newer-sdk", PluginFolders.manifest("newer-sdk", "^1.12.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), true)
         .install("no-jar", PluginFolders.manifest("no-jar", "^1.0.0", PluginFolders.ENTRY_CLASS, "ok", List.of(), false), false)
         .install("not-a-plugin", PluginFolders.manifest("not-a-plugin", "^1.0.0",
             "dev.emcc.ecore.plugin.testplugin.NotAPlugin", "ok", List.of(), false), true)
@@ -188,7 +188,7 @@ class PluginHostTest {
     assertThat(others).hasSize(7).allSatisfy((id, state) -> assertThat(state).isEqualTo("disabled FAILED"));
     assertThat(reason("wrong-folder")).isEqualTo("the folder name differs from the plugin id other-id");
     assertThat(reason("bad-json")).startsWith("invalid plugin.json");
-    assertThat(reason("newer-sdk")).isEqualTo("needs SDK ^1.10.0, but ECore implements 1.9.0");
+    assertThat(reason("newer-sdk")).isEqualTo("needs SDK ^1.12.0, but ECore implements 1.11.0");
     assertThat(reason("no-jar")).startsWith("no jar in");
     assertThat(reason("not-a-plugin")).contains("does not implement dev.emcc.sdk.Plugin");
     assertThat(reason("core-thing")).contains("reserved");

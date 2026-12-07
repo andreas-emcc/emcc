@@ -10,11 +10,12 @@ Whether the box is open or closed is remembered in your browser.
 
 ## Projection
 
-The projection decides how the round earth is drawn on the flat map. emcc has three:
+The projection decides how the round earth is drawn on the flat map. emcc has four:
 
 | Projection | Use it for |
 |---|---|
 | EPSG:3857 | The ordinary world map (Web Mercator). This is the default |
+| EPSG:4326 | The plain rectangle of degrees (plate carrée): the longitude goes across and the latitude up, and the world is twice as wide as it is high. Use it when you want to read the map in degrees, or to see the whole earth at once without the stretching of the ordinary map towards the poles. Natural Earth and the grid work in it, OpenStreetMap does not |
 | EPSG:3413 | The Arctic, with the North Pole in the middle |
 | EPSG:3031 | The Antarctic, with the South Pole in the middle |
 

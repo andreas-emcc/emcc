@@ -6,7 +6,7 @@ These settings belong to the map itself. The server checks them when you save, a
 
 ## Projections
 
-The map projections that users can switch to in [Map controls](03-03-map-controls.md). emcc comes with three: EPSG:3857, EPSG:3413 and EPSG:3031. Each entry has:
+The map projections that users can switch to in [Map controls](03-03-map-controls.md). emcc comes with four: EPSG:3857, EPSG:4326, EPSG:3413 and EPSG:3031. Each entry has:
 
 | Field | What it is |
 |---|---|
@@ -15,7 +15,7 @@ The map projections that users can switch to in [Map controls](03-03-map-control
 | Projected extent | Four numbers: the area of the projected map |
 | World extent | Four numbers: the longitudes and latitudes the projection covers. Polar projections need both extents |
 
-The projections are a table with a form beside it, as the links of the plugins are (see [Lists of links](05-00-settings.md)): **Add projection** adds one, a click on a row opens its form, with **Save projection** and **Delete**, and the arrows at the head of the form move the projection up or down. A background map is only offered in the projections it supports. Do not change the three that come with emcc unless you know the projections well. Each projection has its own foot, so **Save** at the foot of the settings above does not save it.
+The projections are a table with a form beside it, as the links of the plugins are (see [Lists of links](05-00-settings.md)): **Add projection** adds one, a click on a row opens its form, with **Save projection** and **Delete**, and the arrows at the head of the form move the projection up or down. A background map is only offered in the projections it supports. Do not change the four that come with emcc unless you know the projections well. **EPSG:4326 came with M10.** An installation that saved its list of projections before keeps the list as it is, and EPSG:4326 is not added to it. To add it, click **Add projection** and write the code `EPSG:4326`, the proj4 text `+proj=longlat +datum=WGS84 +no_defs`, and the four numbers `-180`, `-90`, `180` and `90` in **Projected extent** and again in **World extent**, and click **Save projection**. Move it up to where you want it in the list. Each projection has its own foot, so **Save** at the foot of the settings above does not save it.
 
 ## The start view
 

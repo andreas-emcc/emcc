@@ -77,7 +77,7 @@ const ships = [await track(FRIEND_SHIP, [17.3, 57.0], 0), await track(FRIEND_SHI
 
 const raven = await route("RAVEN", [[21.0, 58.05], [20.0, 57.95], [19.3, 57.75], [18.9, 57.35], [20.2, 57.2], [21.0, 58.05]], 240, "restart", "#d4382c");
 const eagle = await route("EAGLE", [[18.2, 58.4], [19.1, 58.25], [19.4, 57.9], [18.6, 57.95], [18.2, 58.4]], 200, "restart", "#1f78b4");
-const gull = await route("GULL", [[17.3, 57.0], [17.9, 57.15], [18.15, 57.45], [18.05, 57.9], [18.6, 58.5]], 9, "stop", "#2c784c");
+const gull = await route("GULL", [[17.3, 57.0], [17.9, 57.15], [18.0, 57.45], [18.05, 57.9], [18.6, 58.5]], 9, "stop", "#2c784c");
 
 await post("/put-on-route", { route: raven, kind: "convoy", spacing: 6000, objects: raid });
 await post("/put-on-route", { route: eagle, kind: "convoy", spacing: 8000, objects: cap });

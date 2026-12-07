@@ -555,6 +555,30 @@ class LinksTest {
         && o.content().dataType().equals("gmti.platform")).hasSize(3);
   }
 
+  /**
+   * M10's N3 (owner ADW A), the race: a report already in gmti's queue when a user's move is applied is handled before the
+   * store's event of the move reaches gmti, so its update is built in the old layer, and the store applies it last (last write
+   * wins). Fails without CR-0058's rule in the store (a plugin's update based on an older version keeps the stored layer and
+   * style); the owner chose that fix (2026-11-24), the CDA's in ECore and the PDA's in the test kit, built on
+   * integration/sdk-v1.10 at 1f335337.
+   */
+  @Test
+  void n3_aReportWaitingWhenAUserMovesThePlatformDoesNotPutItBack() {
+    useLinks(offLink("vista", ""));
+    receive("vista", packet(header(5, 129), 1_000, 19.91, 55.01));
+    Layer mine = ctx.store().seedLayer("My platforms");
+    MapObject before = byRef("vista/PLATFORM01");
+    // Under load: the next report is already in gmti's queue when the user's move is applied, so it is handled before the
+    // store's event of the move reaches gmti.
+    plugin.links().send(new TransportMsg.Received("vista", UUID.randomUUID(), packet(header(5, 129), 2_000, 19.92, 55.02)));
+    assertThat(ctx.store().applyAs(Actor.plugin("draw-symbols"), Change.updateObject(before, inLayer(before.content(), mine.id()))))
+        .isInstanceOf(ChangeOutcome.Applied.class);
+    ctx.runUntilIdle();
+    MapObject after = byRef("vista/PLATFORM01");
+    assertThat(after.version()).as("updated by the waiting report").isGreaterThan(before.version() + 1);
+    assertThat(after.content().layerId()).as("where the user put it").isEqualTo(mine.id());
+  }
+
   @Test
   void criterion7_theClassificationMapsAndLinkLabelReplacesIt() {
     useLinks(offLink("afsers", ""));
@@ -756,7 +780,9 @@ class LinksTest {
       ctx.runUntilIdle();
       var types = new ArrayList<Integer>();
       for (int i = 0; i < 4; i++) {
-        Packet p = Decoder.decode(datagram(peer)).packet();
+        byte[] datagram = datagram(peer);
+        assertThat(datagram.length).as("M10: a datagram fits one Ethernet frame, so it is never cut into IP fragments").isLessThanOrEqualTo(1_472);
+        Packet p = Decoder.decode(datagram).packet();
         assertThat(p.segments()).hasSize(1);
         types.add(p.segments().getFirst().type());
       }
@@ -765,8 +791,13 @@ class LinksTest {
       useLinks(on.replace("}", ",\"oneSegmentPerPacket\":false}"));
       ctx.channels().deliver(channel, new ChannelItem.SensorReport(sensor, Position.of(18.3, 57.4, 8_000.0), time.plusSeconds(10), area, detections));
       ctx.runUntilIdle();
-      Packet one = Decoder.decode(datagram(peer)).packet();
-      assertThat(one.segments()).extracting(Segment::type).as("off: one datagram from the next report").containsExactly(1, 2, 2);
+      // Off: the segments together, as far as one Ethernet frame holds them (M10): the mission, the job definition (a report
+      // without a sequence is its own revisit) and the first dwell segment, then the mission and the second
+      byte[] first = datagram(peer);
+      byte[] second = datagram(peer);
+      assertThat(Decoder.decode(first).packet().segments()).extracting(Segment::type).as("off, from the next report").containsExactly(1, 5, 2);
+      assertThat(Decoder.decode(second).packet().segments()).extracting(Segment::type).containsExactly(1, 2);
+      assertThat(Math.max(first.length, second.length)).isLessThanOrEqualTo(1_472);
       assertThat(ctx.connectionTask("sim-out").restarts()).as("no reconnect").isZero();
     }
   }
@@ -899,7 +930,7 @@ class LinksTest {
       assertThat(received).as("in order, each dwell at most once").isSorted().doesNotHaveDuplicates();
       assertThat(received.size()).as("the socket's buffers took a few").isLessThan(dwells);
       assertThat(dropped).as("the dwells replaced while they waited").isEqualTo(dwells - received.size()).isPositive();
-      waitUntil(() -> ctx.effectiveStatus().detail().contains("dwells sent a minute, " + dropped + " dropped"));
+      waitUntil(() -> ctx.effectiveStatus().detail().matches("(?s).*dwells sent (a minute|in \\d+ s), " + dropped + " dropped.*"));
     }
   }
 

@@ -27,8 +27,8 @@ import type Icon from 'ol/style/Icon.js';
 import { INFANTRY, object, symbolObject, textbook, uuid } from '../fixtures.ts';
 
 const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
-const mercator = projections[0] as Projection;
-const polar = projections[1] as Projection;
+const mercator = projections.find((p) => p.def.code === 'EPSG:3857') as Projection;
+const polar = projections.find((p) => p.def.code === 'EPSG:3413') as Projection;
 const L = uuid(1);
 
 function context(projection: Projection, entry: AtlasEntry | null = { x: 10, y: 20, w: 30, h: 32, ax: 15, ay: 16 }): FeatureContext & { asked: MilSymbol[] } {

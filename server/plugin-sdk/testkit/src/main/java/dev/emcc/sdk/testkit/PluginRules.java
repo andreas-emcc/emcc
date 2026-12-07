@@ -151,7 +151,8 @@ public final class PluginRules {
           "dev.emcc.sdk.store.Store",
           "dev.emcc.sdk.document.Documents",
           "dev.emcc.sdk.folder.LocalFolders",
-          "dev.emcc.sdk.folder.LocalFolder");
+          "dev.emcc.sdk.folder.LocalFolder",
+          "dev.emcc.sdk.model3d.ModelLibrary");
 
   private static final List<Class<?>> PROCESS = List.of(ProcessBuilder.class, Process.class, ProcessHandle.class);
 

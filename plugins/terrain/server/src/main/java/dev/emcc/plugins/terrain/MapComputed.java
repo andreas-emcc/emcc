@@ -16,10 +16,11 @@ import java.util.List;
  * @param simplified how many times the tolerance was doubled to fit the overlay's caps
  * @param leftOut how many of the smallest areas were left out to fit
  * @param partlyWithoutData whether some ground inside the circle had no height data
+ * @param partlyFromCoarser whether some ground inside the circle took its height from a source coarser than the raster's spacing (function 13)
  * @param positions the positions in all rings
  */
 record MapComputed(long requestId, Outcome outcome, List<JsonArray> bands, double lowest, double highest, JsonArray highestPosition, int simplified, int leftOut, boolean partlyWithoutData,
-    int positions) implements Message {
+    boolean partlyFromCoarser, int positions) implements Message {
 
   MapComputed {
     bands = List.copyOf(bands); // a message is immutable: the plugin test kit refuses a mutable list
@@ -35,6 +36,6 @@ record MapComputed(long requestId, Outcome outcome, List<JsonArray> bands, doubl
 
   /** An answer without a result. */
   static MapComputed of(long requestId, Outcome outcome) {
-    return new MapComputed(requestId, outcome, List.of(), 0, 0, new JsonArray(List.of()), 0, 0, false, 0);
+    return new MapComputed(requestId, outcome, List.of(), 0, 0, new JsonArray(List.of()), 0, 0, false, false, 0);
   }
 }

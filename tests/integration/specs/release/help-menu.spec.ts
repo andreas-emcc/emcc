@@ -19,6 +19,8 @@ import { freePort, unpack, withRelease } from '../../lib/release';
 //  3. started with -standalone, in a browser: the shell's "?" button (named "Help", web/shell/src/ui/HelpMenu.tsx)
 //     opens the Help popover with the version line "emcc <name> · <date> · <commit>" (" · uncommitted changes" for a
 //     dirty build; help.ts), and its "Manual" opens /manual/ in a new tab, the manual's contents page.
+// M10 (owner AMH A): the release ships manual/admin/, served at /manual/admin/ without login like the manual, GET
+// /api/health's "adminManual" is true, and the menu's "Administrators manual", after Manual, opens it in a new tab.
 // The developer run's side (version "dev", "Manual" disabled) is flows/m9-help-menu.spec.ts's.
 
 test.describe.configure({ timeout: 300_000 });
@@ -112,6 +114,9 @@ async function checkRelease(base: string, issuer: string, page: Page) {
   const manualIndex = join(folder, 'manual', 'index.html');
   expect(existsSync(manualIndex), 'the release ships manual/index.html').toBe(true);
   const shippedIndex = readFileSync(manualIndex, 'utf8');
+  const adminIndex = join(folder, 'manual', 'admin', 'index.html');
+  expect(existsSync(adminIndex), 'the release ships manual/admin/index.html (M10, owner AMH A)').toBe(true);
+  const shippedAdminIndex = readFileSync(adminIndex, 'utf8');
 
   // 2. With a login: the settings decide (no -standalone); nobody logs in.
   const settings = join(folder, 'settings', 'emcc.properties');
@@ -140,6 +145,13 @@ async function checkRelease(base: string, issuer: string, page: Page) {
     expect(await manual.text(), "the manual's index, as shipped").toBe(shippedIndex);
     const chapter = readdirSync(join(folder, 'manual')).find((f) => /^\d.*\.html$/.test(f));
     if (chapter) expect((await fetch(`${url}/manual/${chapter}`, { redirect: 'manual' })).status, `a chapter, ${chapter}, without login`).toBe(200);
+    // M10 (owner AMH A): the Administrators Manual, served the same way at /manual/admin/.
+    const adminSlashless = await fetch(`${url}/manual/admin`, { redirect: 'manual' });
+    expect(adminSlashless.status, '/manual/admin redirects').toBeGreaterThanOrEqual(301);
+    expect(new URL(adminSlashless.headers.get('location') ?? '', url).pathname, 'to /manual/admin/').toBe('/manual/admin/');
+    const admin = await fetch(`${url}/manual/admin/`, { redirect: 'manual' });
+    expect(admin.status, 'GET /manual/admin/ without login').toBe(200);
+    expect(await admin.text(), "the Administrators Manual's index, as shipped").toBe(shippedAdminIndex);
 
     const health = await (await fetch(`${url}/api/health`)).json();
     test.info().annotations.push({ type: 'GET /api/health (login)', description: JSON.stringify(health) });
@@ -152,6 +164,7 @@ async function checkRelease(base: string, issuer: string, page: Page) {
       sdk: version['emcc.sdk.version'],
     });
     expect(health.manual, 'the release has its manual').toBe(true);
+    expect(health.adminManual, 'and its Administrators Manual').toBe(true);
   });
   writeFileSync(settings, shipped);
   rmSync(join(credentials, 'login.properties'));
@@ -172,5 +185,19 @@ async function checkRelease(base: string, issuer: string, page: Page) {
     await expect(tab, "the manual's contents page").toHaveTitle(/emcc User Manual/);
     expect(page.url(), 'the shell stays in its own tab').toMatch(new RegExp(`^${url}/`));
     await tab.close();
+
+    // M10 (owner AMH A): "Administrators manual" after Manual, opening /manual/admin/ in a new tab. Choosing Manual
+    // closes the menu, so it is opened again.
+    await page.bringToFront();
+    await expect(popover, 'choosing Manual closed the menu').toBeHidden();
+    await openHelp(page);
+    await expect(popover.getByRole('menuitem'), 'the items').toHaveText(['Status', 'Manual', 'Administrators manual', 'Licences']);
+    const adminItem = popover.getByRole('menuitem', { name: 'Administrators manual', exact: true });
+    await expect(adminItem).toBeEnabled();
+    const [adminTab] = await Promise.all([page.context().waitForEvent('page'), adminItem.click()]);
+    await adminTab.waitForLoadState();
+    expect(new URL(adminTab.url()).pathname, 'the new tab opens /manual/admin/').toMatch(/^\/manual\/admin\/(index\.html)?$/);
+    await expect(adminTab, "the Administrators Manual's contents page").toHaveTitle(/emcc Administrators Manual/);
+    await adminTab.close();
   }, ['-standalone']);
 }

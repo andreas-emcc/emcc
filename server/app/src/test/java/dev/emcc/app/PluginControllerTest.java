@@ -188,6 +188,37 @@ class PluginControllerTest {
   }
 
   @Test
+  void anUpgradedWebPartIsServedToABrowserThatHoldsTheOldOneEvenWhenTheNewFileIsOlder() throws Exception {
+    // Owner AKH A (2026-11-29): a module the entry imports, upgraded to a file dated before the copy the browser holds.
+    Path module = folder.resolve("plugins/coordinates/web/assets/part.js");
+    Files.writeString(module, "export const version = 1;");
+    HttpResponse<String> old = get("/plugins/coordinates/web/assets/part.js");
+    String oldTag = old.headers().firstValue("ETag").orElseThrow();
+    assertThat(oldTag).startsWith("W/\"");
+    assertThat(old.headers().firstValue("Last-Modified")).as("validated by content, not by date").isEmpty();
+    String held = "Sun, 29 Nov 2026 12:00:00 GMT";
+    assertThat(revalidate("/plugins/coordinates/web/assets/part.js", oldTag, held).statusCode()).as("unchanged").isEqualTo(304);
+
+    Files.writeString(module, "export const version = 2;");
+    Files.setLastModifiedTime(module, java.nio.file.attribute.FileTime.fromMillis(0));
+    HttpResponse<String> upgraded = revalidate("/plugins/coordinates/web/assets/part.js", oldTag, held);
+    assertThat(upgraded.statusCode()).isEqualTo(200);
+    assertThat(upgraded.body()).isEqualTo("export const version = 2;");
+    assertThat(upgraded.headers().firstValue("ETag")).hasValueSatisfying(t -> assertThat(t).isNotEqualTo(oldTag));
+    assertThat(revalidate("/plugins/coordinates/web/assets/part.js", null, held).statusCode())
+        .as("a copy held from before the tags, validated by date only").isEqualTo(200);
+  }
+
+  /** A browser's revalidation of its copy: by its tag and the date it holds. */
+  private HttpResponse<String> revalidate(String path, @Nullable String tag, String date) throws IOException, InterruptedException {
+    HttpRequest.Builder request = request(path).header("If-Modified-Since", date);
+    if (tag != null) {
+      request.header("If-None-Match", tag);
+    }
+    return HTTP.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  @Test
   void servesNothingElseFromThePluginsFolder() throws Exception {
     assertThat(get("/plugins/coordinates/plugin.json").statusCode()).as("manifest").isEqualTo(404);
     assertThat(get("/plugins/echo/server/echo.jar").statusCode()).as("server part").isEqualTo(404);

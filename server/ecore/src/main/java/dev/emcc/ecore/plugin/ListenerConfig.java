@@ -14,14 +14,16 @@ import java.util.Map;
  * @param credentials the TLS credentials by name ({@link TlsCredentials})
  * @param maxTasksPerPlugin the most connection tasks one plugin may have at a time, children included
  * @param httpTokens SDK 1.6.0: the bearer tokens by name, from local configuration only; never shown
+ * @param ownPorts owner AMK A: the server's own ports, which no link may listen on ({@link OwnPorts})
  */
-public record ListenerConfig(int maxPerPlugin, Map<String, TlsCredentials> credentials, int maxTasksPerPlugin, Map<String, String> httpTokens) {
+public record ListenerConfig(int maxPerPlugin, Map<String, TlsCredentials> credentials, int maxTasksPerPlugin, Map<String, String> httpTokens,
+    OwnPorts ownPorts) {
 
   /** The connection tasks a plugin may have by default (SDK 1.2.0). */
   public static final int DEFAULT_MAX_TASKS = Connections.MAX_TASKS;
 
   /** 100 listeners and 100 connection tasks per plugin, no TLS credentials. */
-  public static final ListenerConfig DEFAULT = new ListenerConfig(Listeners.MAX_LISTENERS, Map.of(), DEFAULT_MAX_TASKS, Map.of());
+  public static final ListenerConfig DEFAULT = new ListenerConfig(Listeners.MAX_LISTENERS, Map.of(), DEFAULT_MAX_TASKS, Map.of(), OwnPorts.none());
 
   public ListenerConfig {
     if (maxPerPlugin < 1) {
@@ -32,26 +34,32 @@ public record ListenerConfig(int maxPerPlugin, Map<String, TlsCredentials> crede
     }
     credentials = Map.copyOf(credentials);
     httpTokens = Map.copyOf(httpTokens);
+    java.util.Objects.requireNonNull(ownPorts, "ownPorts");
   }
 
   /** With the default cap of connection tasks, no bearer tokens. */
   public ListenerConfig(int maxPerPlugin, Map<String, TlsCredentials> credentials) {
-    this(maxPerPlugin, credentials, DEFAULT_MAX_TASKS, Map.of());
+    this(maxPerPlugin, credentials, DEFAULT_MAX_TASKS, Map.of(), OwnPorts.none());
   }
 
   public ListenerConfig withMaxTasksPerPlugin(int max) {
-    return new ListenerConfig(maxPerPlugin, credentials, max, httpTokens);
+    return new ListenerConfig(maxPerPlugin, credentials, max, httpTokens, ownPorts);
   }
 
   /** SDK 1.6.0: with these bearer tokens by name. */
   public ListenerConfig withHttpTokens(Map<String, String> tokens) {
-    return new ListenerConfig(maxPerPlugin, credentials, maxTasksPerPlugin, tokens);
+    return new ListenerConfig(maxPerPlugin, credentials, maxTasksPerPlugin, tokens, ownPorts);
+  }
+
+  /** Owner AMK A: with the server's own ports. */
+  public ListenerConfig withOwnPorts(OwnPorts ports) {
+    return new ListenerConfig(maxPerPlugin, credentials, maxTasksPerPlugin, httpTokens, ports);
   }
 
   /** Never shows the tokens, only their names. */
   @Override
   public String toString() {
     return "ListenerConfig[maxPerPlugin=" + maxPerPlugin + ", credentials=" + credentials.keySet() + ", maxTasksPerPlugin="
-        + maxTasksPerPlugin + ", httpTokens=" + new java.util.TreeSet<>(httpTokens.keySet()) + "]";
+        + maxTasksPerPlugin + ", httpTokens=" + new java.util.TreeSet<>(httpTokens.keySet()) + ", ownPorts=" + ownPorts.ports() + "]";
   }
 }

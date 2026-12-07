@@ -20,14 +20,21 @@ export interface RangeResult {
 export interface ViewshedResult {
   /** Each area is its rings, the exterior first, each ring closed, in longitude, latitude. */
   readonly areas: readonly (readonly (readonly Position[])[])[];
-  readonly level: number;
-  /** The DTED cells read. */
+  /** The DTED level the raster was planned at; `null` when it was planned at a GeoTIFF file (M10, function 13). */
+  readonly level: number | null;
+  /** The data the raster was planned at, in words: `DTED level 2`, `GeoTIFF 2 m`. */
+  readonly source: string;
+  /** The ground spacing of the raster, metres; 0 when the server does not say. */
+  readonly spacing: number;
+  /** The files and DTED cells read. */
   readonly cells: number;
   readonly heightCells: number;
   /** How many times the tolerance was doubled to fit the map's limits. */
   readonly simplified: number;
   readonly leftOut: number;
   readonly partlyWithoutData: boolean;
+  /** Some ground within the range took its height from a source coarser than the raster's spacing (function 13). */
+  readonly partlyFromCoarser: boolean;
   readonly millis: number;
   readonly notes: readonly string[];
 }
@@ -35,7 +42,10 @@ export interface ViewshedResult {
 /** What `GET /status` says about the height data. */
 export interface HeightStatus {
   readonly state: 'building' | 'ready' | 'notSet' | 'notReadable' | 'noFolders';
+  /** The DTED cells in the index. */
   readonly cells: number;
+  /** The GeoTIFF files in the index (M10, function 13). */
+  readonly geoTiffFiles: number;
   /** ECore's words for why the folder cannot be read (for example "outside the emcc folder"); empty when there is none. */
   readonly reason: string;
 }
@@ -152,15 +162,24 @@ export async function postViewshed(serverBase: string, request: ViewshedRequest,
   const notes = Array.isArray(body['notes']) ? body['notes'].filter((n: unknown): n is string => typeof n === 'string') : [];
   return {
     areas,
-    level: num(body['level'], 'level'),
+    ...sourceOf(body),
     cells: num(body['cells'], 'cells'),
     heightCells: num(body['heightCells'], 'heightCells'),
     simplified: num(body['simplified'], 'simplified'),
     leftOut: num(body['leftOut'], 'leftOut'),
     partlyWithoutData: body['partlyWithoutData'] === true,
+    partlyFromCoarser: body['partlyFromCoarser'] === true,
     millis: num(body['millis'], 'millis'),
     notes,
   };
+}
+
+/** The data an answer was planned at: the DTED level (`null` for a GeoTIFF file), its words and the raster's spacing; an older server says only the level. */
+function sourceOf(body: Record<string, unknown>): { readonly level: number | null; readonly source: string; readonly spacing: number } {
+  const level = typeof body['level'] === 'number' && Number.isFinite(body['level']) ? body['level'] : null;
+  const source = typeof body['source'] === 'string' && body['source'] !== '' ? body['source'] : level === null ? 'GeoTIFF' : `DTED level ${String(level)}`;
+  const spacing = typeof body['spacing'] === 'number' && Number.isFinite(body['spacing']) ? body['spacing'] : 0;
+  return { level, source, spacing };
 }
 
 /** What the server's index of height data says. */
@@ -180,7 +199,8 @@ export async function getHeightStatus(serverBase: string, signal?: AbortSignal):
     throw new TerrainError("The server's answer has an unknown state.", 502);
   }
   const reason = body['reason'];
-  return { state, cells: num(body['cells'], 'cells'), reason: typeof reason === 'string' ? reason : '' };
+  const files = body['geoTiffFiles'];
+  return { state, cells: num(body['cells'], 'cells'), geoTiffFiles: typeof files === 'number' && Number.isFinite(files) ? files : 0, reason: typeof reason === 'string' ? reason : '' };
 }
 
 /** One band of a height map: the ground from `lowest` up to `highest` metres, as areas with holes. */
@@ -202,12 +222,16 @@ export interface HeightMapResult {
   readonly highestHeight: number;
   /** The lowest ground inside the circle, metres above mean sea level. */
   readonly lowest: number;
-  readonly level: number;
+  /** As a viewshed's: the DTED level, or `null` for a GeoTIFF file. */
+  readonly level: number | null;
+  readonly source: string;
+  readonly spacing: number;
   readonly cells: number;
   readonly heightCells: number;
   readonly simplified: number;
   readonly leftOut: number;
   readonly partlyWithoutData: boolean;
+  readonly partlyFromCoarser: boolean;
   readonly millis: number;
   readonly notes: readonly string[];
 }
@@ -245,12 +269,13 @@ export async function postHeightMap(serverBase: string, request: HeightMapReques
     highestPosition: position(highest['position'], 'highest position'),
     highestHeight: num(highest['height'], 'highest height'),
     lowest: num(body['lowest'], 'lowest'),
-    level: num(body['level'], 'level'),
+    ...sourceOf(body),
     cells: num(body['cells'], 'cells'),
     heightCells: num(body['heightCells'], 'heightCells'),
     simplified: num(body['simplified'], 'simplified'),
     leftOut: num(body['leftOut'], 'leftOut'),
     partlyWithoutData: body['partlyWithoutData'] === true,
+    partlyFromCoarser: body['partlyFromCoarser'] === true,
     millis: num(body['millis'], 'millis'),
     notes,
   };

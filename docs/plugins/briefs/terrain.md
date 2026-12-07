@@ -4,6 +4,7 @@
 - **Read first:** ADR-0049 (terrain analysis), ADR-0004 (workers), ADR-0019 (geodesy), ADR-0030 (offline, no paths from requests), ADR-0007 (coordinates), and the ESA's sheet `external/terrain/README.md` (the test data, and the DTED pitfalls it lists).
 - **Updated 2026-11-08 for the owner's LE (PCA-terrain's decision 1, `pca-terrain/m5` `aeacd608`): Settings.** `timeoutSeconds` is 5 to 55, not 5 to 300: the SDK caps an endpoint and a compute worker at 60 s, so more had no effect. **Approved by the owner (2026-11-08, LI).**
 - **Updated 2026-11-11 for M7 (T-166, T-167, T-157): functions 1 and 10 to 12, Settings, criteria 15 to 20, open questions Q53 and Q54, assumptions H1 to H3.** The height map in a circle, in 16 steps (no contract change), and the brief of the spike `terrain-live-drag`. The default `%emcc%/settings/terrain` (T-157; the M7 plan's Q2, the ACA's note on ADR-0049) waits for CR-0041 part H in ECore (lane H waits for lane C). **The height map and the spike can start first.** T-167 is the spike only in M7 (the plan's Q4). **Approved by the owner (2026-11-11, RJ A)**, with Q53 A (16 steps), Q54 A ("412 m") and H1 to H3. **Updated 2026-11-12 with the owner's RV C on H3:** the cross is a fixed size on screen, 16 px, not 1/20 of the radius (function 12, criterion 18). **Updated 2026-11-12 with the owner's SB A and SC A:** the release ships an empty `settings/terrain/` with a readme; a missing or unreadable folder stays **DEGRADED** with ECore's reason, an empty readable one is OK with "Height data: 0 cells" (functions 9 and 12, criterion 20; the owner's "error" meant a fault, not the ERROR level).
+- **Updated 2026-11-24 for M10 (D3; M10's plan N1, owner AFJ A; Q3 A, the SDK's GeoTIFF reader, CR-0056 part 3, AFS A, with its build notes, AGF A): function 13, criteria 21 to 26.** GeoTIFF height data beside DTED, through `LocalFolder.geoTiffInfo` and `readGeoTiff`; from then the plugin declares `sdkVersion` `^1.10.0`. Functions 6 to 9 change only where function 13 says so.
 - **Built against SDK 1.4.0** (`sdkVersion` `^1.4.0`): part 6's local folder and the overlay's `area` and `label` (`docs/plugins/sdk-v1.md`, "Part 6").
 
 ## Purpose
@@ -92,6 +93,19 @@ The heights come from **DTED** (levels 0, 1 and 2) in **one folder the admin set
     - **The plugin does nothing new:** `LocalFolder` and its reasons stay as they are, and the status (function 9) shows them. The Monitor shows the setting as typed and the folder it resolves to (CDA).
     - **The release** ships an empty **`settings/terrain/`** with a short readme saying where the height cells go (MCA; owner, SB A and SC A, 2026-11-12). With no demo data the folder exists and is readable, so the status is **OK** with "Height data: 0 cells" (function 9); a folder that is missing or cannot be read stays DEGRADED with ECore's reason.
 
+## Functions (M10)
+
+13. **GeoTIFF height data** beside DTED (M10's plan N1; Q3 A; SDK 1.10.0 part 3):
+    - **Which files:** every `.tif` and `.tiff` file in the height folder and its subfolders, to the same depth as the DTED cells (`LocalFolder.list`), in any case. The plugin asks `geoTiffInfo` once per file and keeps its `GeoReference`; **it never reads a file's bytes itself** (ADR-0049, model rule 19): ECore decodes on its folder threads with the SDK's reader.
+    - **What is taken:** one band of `INT16`, `UINT16`, `INT32`, `FLOAT32` or `FLOAT64`, in **EPSG:4326 or EPSG:3006**, as metres above mean sea level as stored (`verticalCrs` is shown, not converted: RH2000 and EGM96 differ by under a metre in Sweden). Its `GDAL_NODATA` value, a NaN, and DTED's −32767 count as no data (function 6's voids). Anything else is **skipped**: 8-bit or several bands with the plugin's own message, another CRS, a rotated or a damaged file with the reader's `Reason` and message, and a window the reader answers `TOO_LARGE` for (over `MAX_DECODE_BYTES` decoded, a file of large strips) with that reason; each in a log line and the status's count of skipped files, as a DTED cell that does not match its name is.
+    - **The sources by fineness:** each GeoTIFF file by its ground spacing (its pixel size, in metres at its centre for EPSG:4326), and DTED levels 2, 1 and 0 (about 30, 90 and 900 m). **A point's height comes from the finest source that covers it with data**; where two files of one spacing overlap, the one listed first by path.
+    - **Which spacing a viewshed or height map uses** (extends A3): the finest source's at the observer's point, or the circle's centre. Where that source has no data within the range, each point takes the finest other source that covers it, and the answer says "partly from coarser data"; ground no source covers stays "partly without data" (A4). When the range at that spacing needs more samples than the admin's `maxCells`, the next coarser spacing that fits is used, resampling the same sources, and the answer says so (function 7); none fits: refused with its reason.
+    - **Reading:** `readGeoTiff` for **windows**: the range's box through `GeoReference.window`, with a `step` that gives the spacing above, each answer at most `LocalFolder.MAX_RASTER_BYTES` (64 MiB) and a large window split into parts; the windows join the parsed cells under the memory cap (`cacheMegabytes`, least recently used first). A file larger than a read (`MAX_READ_BYTES`) is no longer a limit: only the window is decoded. The plugin's own queue keeps at most `MAX_CONCURRENT_CALLS` calls in progress (function 6, the ACA's R2), GeoTIFF calls counted with the DTED reads.
+    - **Positions:** a raster's own georeference converts its samples (each sampled pixel's centre, CR-0056's build note, AGF A); **longitude before latitude** everywhere (ADR-0007).
+    - **The index** is made at start and when the folder setting changes, as for DTED (A5).
+    - **Status:** "Height data: n cells (level 2: a, level 1: b, level 0: c), m GeoTIFF files (finest d m), k skipped", the rest as function 9.
+    - **Until ECore has the two calls** (the CDA's), they throw `UnsupportedOperationException`; the plugin then reports "GeoTIFF needs a newer emcc" once and uses DTED only. The test kit's `FakeFolders` with `GeoTiffTestFiles` serves tests now.
+
 ## Server part
 
 - **Workers** (ADR-0004; overview 4.2): one worker owns the index, the cache and who is computing; the line of sight runs on **compute workers** (`WorkerSpec.compute(true)`), never on threads of its own. Messages are immutable: a parsed cell travels as `Bytes` or an immutable form, never as a shared array (`PluginRules`).
@@ -108,7 +122,7 @@ The heights come from **DTED** (levels 0, 1 and 2) in **one folder the admin set
 
 ## Out of scope (M5)
 
-**GeoTIFF** (owner, Q19: M6), saving a viewshed (a MultiPolygon in the data model, a later CR; the M5 plan's Q5), height profiles, several observers at once, heights under the cursor, hill shading, shipping height data (a CR, as CR-0009), DTED in other layouts than one file per cell.
+**GeoTIFF** (owner, Q19: M6; **M10: function 13**), saving a viewshed (a MultiPolygon in the data model, a later CR; the M5 plan's Q5), height profiles, several observers at once, heights under the cursor, hill shading, shipping height data (a CR, as CR-0009), DTED in other layouts than one file per cell.
 
 ## Interfaces
 
@@ -167,6 +181,12 @@ Every position in a test has latitude ≠ longitude (ADR-0007). The unit tests u
 18. **(M7) In the browser** (the ESA's Sundsvall data): a 10 km circle near 62.39 N, 17.31 E shows 16 coloured bands, the white cross on the highest ground and its label; the cross is 16 px wide before and after a zoom in (RV C); Clear removes it.
 19. **(M7) The spike** (function 11): its README has the numbers and a pass or fail per tool, and no product code changed.
 20. **(M7) The default** (function 12): a fresh install's `heightDataFolder` is `%emcc%/settings/terrain`; with the fake folder resolved there and the demo cells in it the index finds them; with the setting `%emcc%/../elsewhere` the status is DEGRADED with ECore's reason "outside the emcc folder"; an absolute path works as before. With the folder empty and readable the status is OK with "Height data: 0 cells"; with it missing, or not readable, the status is DEGRADED with ECore's reason (SB A, SC A).
+21. **(M10) GeoTIFF read:** with `GeoTiffTestFiles.HEIGHTS_3006_INT16` and `HEIGHTS_4326_FLOAT32` in the fake folder, the index has both, and the heights at test points (latitude ≠ longitude) equal the files' formulas within the sampling; their no-data pixels count as no data; every byte came through `geoTiffInfo` and `readGeoTiff` (the fake's `calls()`; `PluginRules` passes).
+22. **(M10) Skipped files:** `ORTHO_4326_RGB` (3 bands, the plugin's message), `ROTATED` and `PLAIN` (the reader's reasons) are skipped, each with its reason in a log line, and counted in the status; a fake answer of `TOO_LARGE` skips its file.
+23. **(M10) The finest source:** a 2 m GeoTIFF over part of a level 2 DTED cell: a point inside it takes the GeoTIFF's height, one outside the DTED's; a viewshed from inside uses the 2 m spacing and says "partly from coarser data" when its range leaves the file.
+24. **(M10) The cap:** a viewshed whose range at the GeoTIFF's spacing needs more than `maxCells` uses a coarser spacing and says so.
+25. **(M10) Windows:** a viewshed reads only the windows its range needs (the fake's `calls()` name their regions), none larger than `MAX_RASTER_BYTES`.
+26. **(M10) Without ECore's calls:** a `LocalFolder` whose GeoTIFF calls throw gives the status note once and DTED results as before.
 
 ## Open questions for the owner
 

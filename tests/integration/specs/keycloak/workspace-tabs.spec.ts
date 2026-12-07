@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { newLayer } from '../../lib/layer-panel';
 import { createLayer, createSymbol, type LiveClient } from '../../lib/live.mjs';
 import { useTestRealm, viewTabs, withLoginServer, type LoginRun } from '../../lib/login';
-import { bottomPanel } from '../../lib/m0';
+import { bottomPanel, expectStatus } from '../../lib/m0';
 
 // The workspace tabs per user in the browser (T-086 part 5a; ADR-0039 point 2, A18; simulator
 // criterion 1; layer-panel's, draw-symbols' and draw-shapes' permission per workspace, with their
@@ -56,7 +56,7 @@ test('a user without Simulation\'s view permission has no Simulation tab, and it
     const { page: blind } = await run.logIn('simBlind');
     expect(await viewTabs(blind)).toEqual(['View']);
     await blind.goto(`/#workspace/${SIMULATION}`);
-    await expect(blind.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(blind, 'Live picture', 'Live picture: connected');
     await expect(views(blind).getByRole('tab', { name: 'View', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(blind.getByRole('tabpanel', { name: 'View' }).getByRole('tab', { name: 'Layers', exact: true })).toBeVisible();
     for (const name of ['Routes', 'Ground truth outputs', 'Sensors']) await expect(blind.getByRole('region', { name, exact: true })).toHaveCount(0);

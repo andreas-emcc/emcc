@@ -36,7 +36,7 @@ class SdkVersionsTest {
 
   @Test
   void ecoreImplementsTheSdkItIsBuiltAgainst() {
-    assertThat(SdkVersions.SDK_VERSION).isEqualTo(dev.emcc.sdk.Sdk.VERSION).isEqualTo("1.9.0");
+    assertThat(SdkVersions.SDK_VERSION).isEqualTo(dev.emcc.sdk.Sdk.VERSION).isEqualTo("1.11.0");
     assertThat(SdkVersions.compatible("^1.0.0", SdkVersions.SDK_VERSION)).isTrue();
     assertThat(SdkVersions.compatible("^0.1.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK v0 (CR-0005)").isFalse();
     assertThat(SdkVersions.compatible("^1.1.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.1.0").isTrue();
@@ -45,7 +45,9 @@ class SdkVersionsTest {
     assertThat(SdkVersions.compatible("^1.7.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.7.0").isTrue();
     assertThat(SdkVersions.compatible("^1.8.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.8.0").isTrue();
     assertThat(SdkVersions.compatible("^1.9.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.9.0").isTrue();
-    assertThat(SdkVersions.compatible("^1.10.0", SdkVersions.SDK_VERSION)).isFalse();
+    assertThat(SdkVersions.compatible("^1.10.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.10.0").isTrue();
+    assertThat(SdkVersions.compatible("^1.11.0", SdkVersions.SDK_VERSION)).as("a plugin for SDK 1.11.0").isTrue();
+    assertThat(SdkVersions.compatible("^1.12.0", SdkVersions.SDK_VERSION)).isFalse();
   }
 
   @Test

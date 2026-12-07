@@ -14,6 +14,7 @@ import { root } from '../lib/server.mjs';
 import { freeUdp, getJson, postJson, putSettings, sampleLoad, startInstance, TAK_CREDENTIAL, takCredentialsMissing, type Instance } from './instances';
 import { COT_LABEL, graphics, HIGHEST, symbols, type Item, type LonLat } from './known-set';
 import { newReport, stats, writeReport, type Mismatch, type Propagation, type Report, type Row } from './report';
+import { closeVideoBrowser, phase4, videoPrerequisite } from './video';
 
 const P = {
   instances: 2,
@@ -200,7 +201,7 @@ function copiesOf(link: Link, sender: Instance, receiver: Instance, cotSystem = 
 }
 
 test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
-  const minutes = 6 + P.instances * 2 + (P.phases.includes(2) ? (P.duration / 60) * 2 + 3 : 0) + (P.phases.includes(3) ? (P.duration / 60) * 2 + 4 : 0);
+  const minutes = 6 + P.instances * 2 + (P.phases.includes(2) ? (P.duration / 60) * 2 + 3 : 0) + (P.phases.includes(3) ? (P.duration / 60) * 2 + 4 : 0) + (P.phases.includes(4) ? P.duration / 60 + 5 : 0);
   test.setTimeout(minutes * 60_000);
   const started = Date.now();
   const report: Report = newReport({ parameters: P, started: new Date(started).toISOString() });
@@ -228,10 +229,13 @@ test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
   }
   report.run.cot = cotRoute === 'tak' ? 'through the ESA\'s TAK Server (TLS 8089)' : cotRoute === 'direct' ? 'directly over UDP' : 'not run';
   const useNvg = P.links.includes('nvg');
+  // Phase 4's encoder (mass/PLAN.md section 5): without it, phase 4 is skipped with the reason.
+  const video = P.phases.includes(4) ? videoPrerequisite(P.release) : null;
+  if (video?.missing) report.skippedParts.push(video.missing);
   const cotSenders = new Map<number, string>(); // instance -> its cot link sending to the others (for the channel)
 
   try {
-    for (let i = 0; i < P.instances; i++) instances.push(await startInstance(i, OUT, { release: P.release, tak: cotRoute === 'tak' }));
+    for (let i = 0; i < P.instances; i++) instances.push(await startInstance(i, OUT, { release: P.release, tak: cotRoute === 'tak', serverArgs: video?.serverArgs ?? [] }));
     report.run.instances = instances.map((x) => `${x.name} on port ${x.port}`).join(', ');
     loadTimer = setInterval(() => {
       for (const x of instances) void sampleLoad(x.name, x.port).then((l) => report.load.push(l));
@@ -243,7 +247,8 @@ test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
     const cotLayers = new Map<number, any>();
     const items = new Map<number, Item[]>();
     const ids = new Map<number, Map<string, Item>>(); // instance -> object id -> item
-    if (P.phases.includes(1) || P.phases.includes(2)) {
+    // Phase 3 needs the links too: its ground truth goes to cot's and nvg's channels.
+    if (P.phases.includes(1) || P.phases.includes(2) || P.phases.includes(3)) {
       for (const x of instances) {
         const [set] = await applyAll(x, [createLayer(`Mass set ${x.name}`, { drawOrder: 2 })]);
         setLayers.set(x.index, set);
@@ -602,7 +607,7 @@ test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
               senderPositionsAfterPause: after.length,
               copyIsSendersPosition: k < 0 ? 'none of them' : `${k + 1} of ${path.length}${k < before.length ? ' (before the pause)' : ' (after the pause)'}`,
               copyIsLastBeforePause: before.length > 0 && near(before[before.length - 1].p, copyAt, 1e-6),
-              metresFromSendersLast: last ? offMetres(last, copy.geometry) : null,
+              metresFromSendersLast: last ? offMetres(last, copy.geometry) : null, // N8 (M10): 0
               metresFromLastBeforePause: before.length > 0 ? offMetres({ type: 'Point', coordinates: before[before.length - 1].p }, copy.geometry) : null,
               medianStepMetres: stats(steps).median,
               lastSenderTickBeforePauseMs: before.length > 0 ? pausedAt - before[before.length - 1].at : null,
@@ -612,7 +617,7 @@ test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
             const what = `phase 3, ${link} ${s.name} → ${r.name}`;
             if (prop.seen === 0) report.problems.push(`${what}: no position of ${s.name}-Runner arrived`);
             if (prop.unexplained.length > 0) report.problems.push(`${what}: ${prop.unexplained.length} positions of ${s.name}-Runner that it never had`);
-            if (prop.lastPositionWrong.length > 0) report.problems.push(`${what}: ${s.name}-Runner's copy is not at its last position`);
+            if (prop.lastPositionWrong.length > 0) report.problems.push(`${what}: ${s.name}-Runner's copy is not at its last position after the pause, which N8 makes 0 m (${prop.lastPositionWrong.join('; ')})`);
             for (const name of [`${s.name}-Still`, `${s.name}-Hawk`]) {
               const n = [...r.picture.objects.values()].filter((o) => o.meta?.externalRef?.system === system && o.properties?.name === name).length;
               if (n !== 1) report.problems.push(`${what}: ${n} copies of ${name}, not 1`);
@@ -649,11 +654,15 @@ test('the multi-instance mass test (mass/PLAN.md)', async ({}, testInfo) => {
       }
       report.phase3.durationS = Math.round((Date.now() - simStart) / 1000);
     }
+
+    // ---- Phase 4: video, a camera's stream to the next instance (mass/video.ts). ----
+    if (video !== null && video.missing === null) await phase4(instances, report, { both: P.both, duration: P.duration, out: OUT });
   } catch (error: any) {
     report.problems.push(`the run stopped: ${String(error?.stack ?? error).split(/\r?\n/).slice(0, 6).join(' | ')}`);
     throw error;
   } finally {
     if (loadTimer) clearInterval(loadTimer);
+    await closeVideoBrowser().catch(() => undefined);
     for (const close of closers.splice(0)) close();
     for (const x of instances) {
       await x.live.close().catch(() => undefined);

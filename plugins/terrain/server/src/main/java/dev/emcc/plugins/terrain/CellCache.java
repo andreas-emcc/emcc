@@ -1,18 +1,25 @@
 package dev.emcc.plugins.terrain;
 
+import dev.emcc.sdk.folder.GeoTiffRegion;
+import dev.emcc.sdk.folder.GeoTiffResult;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The parsed cells, least recently used first out, never holding more bytes than its limit
- * ({@code cacheMegabytes}, criterion 10). One worker owns it. A cell larger than the limit is not
- * kept at all.
+ * The parsed DTED cells and the GeoTIFF windows (function 13) read so far, least recently used first
+ * out, never holding more bytes than their limit together ({@code cacheMegabytes}, criterion 10).
+ * One worker owns it. A cell or a window larger than the limit is not kept at all.
  */
 final class CellCache {
 
-  private final Map<Long, DtedCell> cells = new LinkedHashMap<>(16, 0.75f, true);
+  /** A window of a GeoTIFF file: its path and the region of the file it holds, with the step. */
+  record WindowKey(String path, GeoTiffRegion region) {}
+
+  private record Held(Object value, long bytes) {}
+
+  private final Map<Object, Held> entries = new LinkedHashMap<>(16, 0.75f, true);
   private long limit;
   private long bytes;
 
@@ -20,21 +27,59 @@ final class CellCache {
     this.limit = limit;
   }
 
-  /** The cell, which becomes the most recently used; {@code null} when it is not held. */
+  /** The DTED cell, which becomes the most recently used; {@code null} when it is not held. */
   @Nullable DtedCell get(long key) {
-    return cells.get(key);
+    Held held = entries.get(key);
+    return held == null ? null : (DtedCell) held.value();
   }
 
   void put(DtedCell cell) {
-    DtedCell old = cells.remove(cell.id().key());
-    if (old != null) {
-      bytes -= old.data().size();
+    store(cell.id().key(), cell, cell.data().size());
+  }
+
+  /**
+   * A held window of the file that has every sample the region asks for: the same step, the samples on
+   * the same grid (the window starts a whole number of steps from the region's start) and the region
+   * inside it. {@code null} when none is held.
+   */
+  GeoTiffResult.@Nullable Raster window(String path, GeoTiffRegion region) {
+    WindowKey found = null;
+    for (Object key : entries.keySet()) {
+      if (key instanceof WindowKey k && k.path().equals(path) && holds(k.region(), region)) {
+        found = k;
+        break;
+      }
     }
-    if (cell.data().size() > limit) {
+    if (found == null) {
+      return null;
+    }
+    return (GeoTiffResult.Raster) entries.get(found).value(); // the access makes it the most recently used
+  }
+
+  void put(WindowKey key, GeoTiffResult.Raster window) {
+    store(key, window, window.samples().size());
+  }
+
+  /** Whether {@code held} has every sample {@code wanted} asks for. */
+  static boolean holds(GeoTiffRegion held, GeoTiffRegion wanted) {
+    int step = held.step();
+    if (step != wanted.step() || (wanted.x() - held.x()) % step != 0 || (wanted.y() - held.y()) % step != 0) {
+      return false;
+    }
+    return wanted.x() >= held.x() && wanted.y() >= held.y()
+        && wanted.x() + wanted.width() <= held.x() + held.width() && wanted.y() + wanted.height() <= held.y() + held.height();
+  }
+
+  private void store(Object key, Object value, long size) {
+    Held old = entries.remove(key);
+    if (old != null) {
+      bytes -= old.bytes();
+    }
+    if (size > limit) {
       return;
     }
-    cells.put(cell.id().key(), cell);
-    bytes += cell.data().size();
+    entries.put(key, new Held(value, size));
+    bytes += size;
     evict();
   }
 
@@ -44,7 +89,7 @@ final class CellCache {
   }
 
   void clear() {
-    cells.clear();
+    entries.clear();
     bytes = 0;
   }
 
@@ -52,14 +97,15 @@ final class CellCache {
     return bytes;
   }
 
+  /** The entries held: cells and windows. */
   int size() {
-    return cells.size();
+    return entries.size();
   }
 
   private void evict() {
-    Iterator<DtedCell> oldest = cells.values().iterator();
+    Iterator<Held> oldest = entries.values().iterator();
     while (bytes > limit && oldest.hasNext()) {
-      bytes -= oldest.next().data().size();
+      bytes -= oldest.next().bytes();
       oldest.remove();
     }
   }

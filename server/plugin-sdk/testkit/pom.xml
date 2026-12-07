@@ -11,12 +11,12 @@
   <parent>
     <groupId>dev.emcc</groupId>
     <artifactId>emc2-plugin-sdk-parent</artifactId>
-    <version>1.9.0</version>
+    <version>1.11.0</version>
   </parent>
 
   <artifactId>emc2-plugin-sdk-testkit</artifactId>
-  <!-- The test kit has the SDK's version (1.9.0); it may get patch fixes without a change of the frozen API. -->
-  <version>1.9.0</version>
+  <!-- The test kit has the SDK's version (1.11.0); it may get patch fixes without a change of the frozen API. -->
+  <version>1.11.0</version>
   <name>emc2 Plugin SDK test kit</name>
 
   <dependencies>

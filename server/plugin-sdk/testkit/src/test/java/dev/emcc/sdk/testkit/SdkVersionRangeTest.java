@@ -26,7 +26,7 @@ class SdkVersionRangeTest {
 
   @Test
   void acceptsTheCurrentSdkInTheV1RangeAndRefusesV0Plugins() {
-    assertThat(SdkVersionRange.accepts("^1.0.0", Sdk.VERSION)).as("a plugin built for SDK 1.0.0 still runs on 1.9.0 (CR-0015, CR-0025, CR-0028, CR-0030, CR-0038, CR-0041, CR-0042, CR-0043, CR-0048)").isTrue();
+    assertThat(SdkVersionRange.accepts("^1.0.0", Sdk.VERSION)).as("a plugin built for SDK 1.0.0 still runs on 1.11.0 (CR-0015, CR-0025, CR-0028, CR-0030, CR-0038, CR-0041, CR-0042, CR-0043, CR-0048, CR-0056, CR-0059)").isTrue();
     assertThat(SdkVersionRange.accepts("^1.1.0", Sdk.VERSION)).isTrue();
     assertThat(SdkVersionRange.accepts("^1.2.0", Sdk.VERSION)).isTrue();
     assertThat(SdkVersionRange.accepts("^1.3.0", Sdk.VERSION)).isTrue();
@@ -36,6 +36,8 @@ class SdkVersionRangeTest {
     assertThat(SdkVersionRange.accepts("^1.7.0", Sdk.VERSION)).isTrue();
     assertThat(SdkVersionRange.accepts("^1.8.0", Sdk.VERSION)).isTrue();
     assertThat(SdkVersionRange.accepts("^1.9.0", Sdk.VERSION)).isTrue();
+    assertThat(SdkVersionRange.accepts("^1.10.0", Sdk.VERSION)).isTrue();
+    assertThat(SdkVersionRange.accepts("^1.11.0", Sdk.VERSION)).isTrue();
     assertThat(SdkVersionRange.accepts("^0.1.0", Sdk.VERSION)).as("a plugin built for SDK v0 is refused by every 1.x (CR-0010)").isFalse();
   }
 

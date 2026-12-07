@@ -57,5 +57,5 @@ emcc is licensed under the Apache License 2.0. The third-party software and data
 - To start emcc for the first time: [Running emcc](01-02-running.md).
 - To learn the screen: [The user interface](02-00-ui-overview.md), then [A first session](02-01-first-session.md).
 - To set emcc up: [Settings](05-00-settings.md).
-- To read this manual while emcc runs: choose Manual in the help menu, the `?` button at the right end of the top bar. To read it without the server: it is in the release, in the folder `manual`. Open `manual/index.html`.
+- To read this manual while emcc runs: choose Manual in the help menu, the `?` button at the right end of the top bar. To read it without the server: it is in the release, in the folder `manual`. Open `manual/index.html`. The Administrators Manual, for those who run the server, is the next item in the help menu, and in the folder `manual/admin`.
 - To do one job from the beginning to the end, use a [task guide](07-00-task-guides.md). The task guides are also one document of their own, `manual/task-guides.html`.

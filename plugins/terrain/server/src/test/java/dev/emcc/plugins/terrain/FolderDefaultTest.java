@@ -54,7 +54,7 @@ class FolderDefaultTest {
 
   @Test
   void theManifestNeedsTheSdkThatResolvesTheMarkerAndGivesTheIcon() {
-    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.8.0");
+    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.10.0");
   }
 
   @Test

@@ -39,8 +39,28 @@ class ReleaseInfoTest {
   }
 
   @Test
+  void hasTheLicencesWhenTheNoticesAreThere() throws IOException { // M10 C3
+    assertThat(new ReleaseInfo(folder.toString()).hasLicences()).isFalse();
+    Files.writeString(folder.resolve("THIRD-PARTY-NOTICES.txt"), "notices");
+    ReleaseInfo release = new ReleaseInfo(folder.toString());
+    assertThat(release.hasLicences()).isTrue();
+    assertThat(release.noticesFile()).isEqualTo(folder.toAbsolutePath().normalize().resolve("THIRD-PARTY-NOTICES.txt"));
+  }
+
+  @Test
   void hasTheManualWhenItsIndexIsThere() throws IOException {
     Files.writeString(Files.createDirectories(folder.resolve("manual")).resolve("index.html"), "<!doctype html>");
     assertThat(new ReleaseInfo(folder.toString()).hasManual()).isTrue();
+    assertThat(new ReleaseInfo(folder.toString()).hasAdminManual()).as("owner AMH A: a book of its own").isFalse();
+  }
+
+  @Test
+  void hasTheAdministratorsManualWhenItsIndexIsThere() throws IOException { // owner AMH A
+    Files.createDirectories(folder.resolve("manual").resolve("admin"));
+    assertThat(new ReleaseInfo(folder.toString()).hasAdminManual()).as("the folder alone is not enough").isFalse();
+    Files.writeString(folder.resolve("manual").resolve("admin").resolve("index.html"), "<!doctype html>");
+    ReleaseInfo release = new ReleaseInfo(folder.toString());
+    assertThat(release.hasAdminManual()).isTrue();
+    assertThat(release.hasManual()).as("without the user manual's own index").isFalse();
   }
 }

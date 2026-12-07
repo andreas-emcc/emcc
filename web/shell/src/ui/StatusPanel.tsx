@@ -5,10 +5,10 @@ import { webText } from './plugin-status.ts';
 import type { PluginRow, ShellStore } from './store.ts';
 
 /**
- * The shell's Status panel (owner, 2026-10-16): whether the server and the live picture are there,
- * and every plugin's state. A panel like the plugins' ones, which the user may move; it starts at
- * the bottom of the right pane (`status.ts`). It also says when the user's setup is not remembered. While the live picture is not connected, the Map Pane
- * says so as well ({@link LiveNotice}), so that a collapsed panel hides nothing that matters.
+ * The shell's status (owner, 2026-10-16): whether the server and the live picture are there, and every plugin's
+ * state. It also says when the user's setup is not remembered. M10 C3: no longer a panel; the help menu's "Status"
+ * shows it in a pop-over (`HelpMenu.tsx`). While the live picture is not connected, the Map Pane says so as well
+ * ({@link LiveNotice}), so that a closed pop-over hides nothing that matters.
  */
 export function StatusPanel({ store }: { readonly store: ShellStore }) {
   const view = useSyncExternalStore(store.subscribe, store.getView);

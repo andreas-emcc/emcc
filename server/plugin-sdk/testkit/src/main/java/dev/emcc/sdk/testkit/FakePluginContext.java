@@ -80,6 +80,7 @@ import org.jspecify.annotations.Nullable;
  *       declares; CR-0013), no redirects, a concurrency limit;
  *   <li>endpoints: {@code 503} when the mailbox refuses or evicts the request, {@code 504} after
  *       the endpoint's timeout, {@code 404} for unknown paths; later answers are ignored and logged;
+ *       from SDK 1.11.0 the request's {@code deadline()} is that {@code 504}'s moment on {@link #clock()};
  *   <li>{@link #restart(WorkerRef)} gives the worker a fresh handler and fences the old context;
  *   <li>SDK v1: an in-memory object store ({@link FakeStore}), plugin documents ({@link
  *       FakeDocuments}), listeners on scripted connections ({@link FakeListeners}, {@link
@@ -144,6 +145,9 @@ public final class FakePluginContext implements PluginContext {
 
   static final String TOO_MANY_ASKS = "too many outstanding asks";
 
+  /** SDK 1.11.0: {@link #pluginVersion()} unless {@link Builder#pluginVersion} set another. */
+  public static final String DEFAULT_PLUGIN_VERSION = "0.0.0";
+
   /** The fake's clock starts here; {@link #clock()} is this plus {@link #now()}. */
   public static final Instant CLOCK_START = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -168,6 +172,8 @@ public final class FakePluginContext implements PluginContext {
   private final Map<String, dev.emcc.sdk.UserTime> userTimes = new java.util.HashMap<>();
   private final List<dev.emcc.sdk.RelationKind> relationKinds;
   private final FakeFolders folders;
+  private final String pluginVersion;
+  private final FakeModelLibrary models = new FakeModelLibrary();
   private final List<Consumer<JsonObject>> settingsSubscribers = new ArrayList<>();
   private final SecurityLabel defaultLabel;
   private final boolean rethrowHandlerErrors;
@@ -228,6 +234,7 @@ public final class FakePluginContext implements PluginContext {
     this.fieldSets = List.copyOf(b.fieldSets);
     this.relationKinds = List.copyOf(b.relationKinds);
     this.folders = new FakeFolders(this, b.folders);
+    this.pluginVersion = b.pluginVersion;
   }
 
   public static Builder builder(String pluginId) {
@@ -366,6 +373,18 @@ public final class FakePluginContext implements PluginContext {
   @Override
   public List<dev.emcc.sdk.RelationKind> relationKinds() {
     return relationKinds;
+  }
+
+  /** SDK 1.11.0 (CR-0059 part 1): the model library ({@link FakeModelLibrary}), the same one as each fake compute task's {@code models()}. */
+  @Override
+  public FakeModelLibrary models() {
+    return models;
+  }
+
+  /** SDK 1.11.0 (CR-0059 part 6): the version {@link Builder#pluginVersion} gave, {@link #DEFAULT_PLUGIN_VERSION} unless a test set it. */
+  @Override
+  public String pluginVersion() {
+    return pluginVersion;
   }
 
   /** SDK 1.4.0 (CR-0030 part 6): the folders of {@link Builder#folder}, over real test directories ({@link FakeFolders}). */
@@ -1318,7 +1337,8 @@ public final class FakePluginContext implements PluginContext {
       Caller caller) {
     ResponseHandle handle = new FakeResponseHandle(new HandleId(newId("response")), exchange);
     var userTime = caller.kind() == Caller.Kind.SERVICE ? dev.emcc.sdk.UserTime.now() : userTimes.getOrDefault(user.id(), dev.emcc.sdk.UserTime.now());
-    var request = new EndpointRequest(path, params, query, headers, user, handle, method, body, userTime, rawBody, caller);
+    // SDK 1.11.0 (CR-0059 part 7): the deadline is the 504 below, on the fake clock.
+    var request = new EndpointRequest(path, params, query, headers, user, handle, method, body, userTime, rawBody, caller, clock().plus(reg.endpoint().timeout()));
     reg.worker().enqueue(new Delivery<>(() -> reg.toMessage().apply(request), null, false, NOTHING, () -> exchange.answer(HttpReply.status(503))));
     at(now.plus(reg.endpoint().timeout()), () -> exchange.answer(HttpReply.status(504)));
   }
@@ -1506,6 +1526,7 @@ public final class FakePluginContext implements PluginContext {
     private List<DataType> dataTypes = List.of();
     private List<String> networkEndpoints = List.of();
     private final java.util.Map<String, java.nio.file.@Nullable Path> folders = new java.util.LinkedHashMap<>();
+    private String pluginVersion = DEFAULT_PLUGIN_VERSION;
 
     private Builder(String pluginId) {
       this.pluginId = Objects.requireNonNull(pluginId, "pluginId");
@@ -1739,6 +1760,20 @@ public final class FakePluginContext implements PluginContext {
         throw new IllegalArgumentException("a workspace id is listed twice");
       }
       this.workspaces = List.of(value);
+      return this;
+    }
+
+    /**
+     * SDK 1.11.0 (CR-0059 part 6): the plugin's own version, as its manifest's {@code version}; {@link
+     * #DEFAULT_PLUGIN_VERSION} unless set. A test that needs the real value reads it from its own
+     * {@code plugin.json}.
+     */
+    public Builder pluginVersion(String value) {
+      Objects.requireNonNull(value, "pluginVersion");
+      if (value.isBlank()) {
+        throw new IllegalArgumentException("a plugin version is not blank");
+      }
+      this.pluginVersion = value;
       return this;
     }
 

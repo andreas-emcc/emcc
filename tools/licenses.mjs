@@ -17,7 +17,7 @@ import { root } from './lib.mjs';
 // ---------- the policy (ADR-0016; change only together with CLAUDE.md section 4) ----------
 export const SHIPPED = new Set(['MIT', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'EPL-2.0', 'ISC', 'Zlib', 'CC0-1.0',
   'EPL-1.0' /* unmodified binary dependencies only, CR-0003 */]);
-const DEV_ONLY = new Set([...SHIPPED, 'MPL-2.0', 'CC-BY-4.0', 'BlueOak-1.0.0', 'MIT-0' /* CR-0001 */]);
+const DEV_ONLY = new Set([...SHIPPED, 'MPL-2.0', 'CC-BY-4.0', 'BlueOak-1.0.0', 'MIT-0' /* CR-0001 */, 'PSF-2.0' /* CR-0036 */]);
 
 // ---------- license expressions ----------
 /** Evaluates an SPDX expression: OR needs one allowed alternative, AND needs all. */
@@ -161,9 +161,12 @@ export function checkMaven() {
  * Map and other data that plugins ship in a data/ folder, each approved by a change request
  * (CLAUDE.md section 4). Natural Earth: public domain, converted in format or simplified, not edited
  * in content (CR-0009). Any other plugin data folder is a violation until a CR approves it.
+ * An entry with plugin null is ECore's own data, shipped in the server jar (the 3D models, CR-0059).
  */
 export const DATA_SETS = [
   { plugin: 'basemap-naturalearth', name: 'Natural Earth vector 5.1.2', license: 'Public domain', approval: 'CR-0009', text: 'data-natural-earth.txt' },
+  // ECore's own data (no plugin): always shipped, in the server jar.
+  { plugin: null, name: 'ECore 3D models (tank, truck, helicopter, fighter)', license: 'CC0-1.0', approval: 'CR-0059, AJN A, AJP A, AJQ A', text: 'data-ecore-3d-models.txt' },
 ];
 
 /** Every plugins/<id>/data folder: { ecosystem: 'data', name, plugin, license, approved, source }. */

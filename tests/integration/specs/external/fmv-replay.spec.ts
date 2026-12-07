@@ -459,7 +459,7 @@ test('MPEG-2 through ECore\'s conversion (T-211; CR-0044 E2, CR-0045): day-mpeg2
     await expect.soft.poll(async () => { const r = await rowNow(); return r === undefined ? null : { width: r.width, height: r.height }; }, { timeout: 15_000, message: 'the converted stream\'s size' }).toEqual({ width: 1280, height: 720 });
     expect(row!.message, 'no message').toBeUndefined();
     testInfo.annotations.push({ type: 'GET /streams', description: JSON.stringify(row) });
-    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line' }).toContain(`${MPEG2_LINK} [udp 127.0.0.1:${MPEG2_PORT}]: Receiving MPEG-2 → H.264`);
+    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line: the state per link, the address in the link task details since 66b376b6 (2026-11-24)' }).toContain(`${MPEG2_LINK}: Receiving MPEG-2 → H.264`);
     const conversion = async () => (await fmvMonitor(server)).conversions.find((c) => c.stream === row!.stream);
     await expect.poll(async () => (await conversion())?.state, { timeout: 15_000, message: 'ECore\'s conversion in the Monitor' }).toBe('RUNNING');
     await expect.poll(async () => (await conversion())?.bytesOut ?? 0, { timeout: 15_000, message: 'it puts out H.264' }).toBeGreaterThan(100_000);
@@ -497,7 +497,7 @@ test('MPEG-2 without a converter (T-211: Failed(UNAVAILABLE)): the row is Not pl
     await expect.poll(async () => (row = (await streams(server)).find((r) => r.name === MPEG2_LINK))?.message, { timeout: 30_000, message: 'the row says why' }).toBe('No converter installed');
     expect(row).toMatchObject({ format: 'MPEG-2 → H.264', state: 'not-playable', playable: false });
     testInfo.annotations.push({ type: 'GET /streams', description: JSON.stringify(row) });
-    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line' }).toContain(`${MPEG2_LINK} [udp 127.0.0.1:${MPEG2_PORT}]: No converter installed`);
+    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line: the state per link, the address in the link task details since 66b376b6 (2026-11-24)' }).toContain(`${MPEG2_LINK}: No converter installed`);
     const monitor = await fmvMonitor(server);
     testInfo.annotations.push({ type: 'Monitor', description: JSON.stringify({ state: monitor.state, detail: monitor.detail, conversions: monitor.conversions }) });
     const failed = monitor.conversions.find((c) => c.state === 'FAILED');

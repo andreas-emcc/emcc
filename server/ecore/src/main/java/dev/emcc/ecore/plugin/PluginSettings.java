@@ -189,6 +189,83 @@ public final class PluginSettings {
     return new Change.Applied(accepted);
   }
 
+  /** ADR-0065 point 2: a unit of a plugin's settings the import skipped, and why. */
+  public record Skipped(String setting, SkipReason reason, String detail) {}
+
+  /** Why the settings import skipped a unit (ADR-0065 point 3). */
+  public enum SkipReason { NOT_INSTALLED, UNKNOWN, INVALID, REFUSED }
+
+  /** What the import decided for one plugin: its new settings, the units applied and the ones skipped. */
+  public record Imported(String pluginId, JsonObject values, List<String> applied, List<Skipped> skipped) {}
+
+  /**
+   * ADR-0065 point 2: decides the file's units for a plugin, without storing anything. ECore starts
+   * from its current values and applies each top-level setting of {@code file} in name order. Each
+   * is checked as a save is (item ids filled in, no repeated id, the schema) with the units kept so
+   * far, and is skipped if it fails. Call it in {@link Configuration#change}'s turn, so that no
+   * save comes between this and the store.
+   *
+   * @return null for a plugin that is not loaded here
+   */
+  public @Nullable Imported decideImport(String pluginId, JsonObject file) {
+    Registered r = plugins.get(pluginId);
+    if (r == null) {
+      return null;
+    }
+    SettingsSchema schema = r.schema;
+    JsonNode properties = schema == null ? null : schema.tree().get("properties");
+    Map<String, dev.emcc.sdk.json.JsonValue> kept = new java.util.LinkedHashMap<>(r.current.members());
+    List<String> applied = new java.util.ArrayList<>();
+    List<Skipped> skipped = new java.util.ArrayList<>();
+    for (String name : new java.util.TreeSet<>(file.names())) {
+      if (schema == null || properties == null || !properties.has(name)) {
+        skipped.add(new Skipped(name, SkipReason.UNKNOWN, "the installed version has no such setting"));
+        continue;
+      }
+      Map<String, dev.emcc.sdk.json.JsonValue> candidate = new java.util.LinkedHashMap<>(kept);
+      candidate.put(name, Objects.requireNonNull(file.get(name)));
+      SettingsItemIds.Filled filled = SettingsItemIds.fill(schema.tree(), JsonObject.of(candidate), false);
+      List<Problem> problems = filled.duplicates().isEmpty()
+          ? problems(schema, filled.values())
+          : filled.duplicates().stream().map(at -> new Problem(at, "another item of this list has the same id")).toList();
+      if (problems.isEmpty()) {
+        kept = new java.util.LinkedHashMap<>(filled.values().members());
+        applied.add(name);
+      } else {
+        skipped.add(new Skipped(name, SkipReason.INVALID, Problem.summary(problems)));
+      }
+    }
+    return new Imported(pluginId, JsonObject.of(kept), List.copyOf(applied), List.copyOf(skipped));
+  }
+
+  /**
+   * ADR-0065 point 2: the stored import becomes current. Only in {@link Configuration#change}'s
+   * {@code whenStored}: it sets the volatile values and calls nothing out.
+   */
+  public void importStored(List<Imported> imported) {
+    for (Imported i : imported) {
+      Registered r = plugins.get(i.pluginId());
+      if (r != null && !i.applied().isEmpty()) {
+        r.current = i.values();
+      }
+    }
+  }
+
+  /**
+   * ADR-0065 point 2: after the import's store, outside the configuration's lock: each plugin with
+   * an applied unit gets its complete new settings once, as after a save.
+   */
+  public void importDelivered(List<Imported> imported, String userId) {
+    for (Imported i : imported) {
+      Registered r = plugins.get(i.pluginId());
+      if (r != null && !i.applied().isEmpty()) {
+        LOG.info("User {} imported settings of plugin {}: {}", userId, i.pluginId(), i.applied());
+        r.subscriptions.forEach(Subscription::changed);
+        listeners.forEach(l -> l.accept(i.pluginId(), r.current));
+      }
+    }
+  }
+
   /** {@code subscribeSettings}: {@code toMessage} is plugin code and runs in the target's worker. */
   <M> Cancellable subscribe(String pluginId, WorkerHandle<M> target, Function<JsonObject, ? extends M> toMessage) {
     Registered r = Objects.requireNonNull(plugins.get(pluginId), "unknown plugin " + pluginId);

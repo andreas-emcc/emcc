@@ -146,6 +146,6 @@ final class HeightMap {
     }
     Areas.FittedBands fitted = Areas.fitBands(traced, i0, j0, lonStep, latStep, maxItems, maxPositions);
     JsonArray highestPosition = Areas.position((i0 + highestX) * lonStep, (j0 + highestY) * latStep);
-    return new MapComputed(requestId, MapComputed.Outcome.DONE, fitted.areas(), lowest, highest, highestPosition, fitted.simplified(), fitted.leftOut(), noData, fitted.positions());
+    return new MapComputed(requestId, MapComputed.Outcome.DONE, fitted.areas(), lowest, highest, highestPosition, fitted.simplified(), fitted.leftOut(), noData, field.usedCoarser(), fitted.positions());
   }
 }

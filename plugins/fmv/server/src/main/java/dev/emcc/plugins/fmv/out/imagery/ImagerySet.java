@@ -26,9 +26,20 @@ import java.util.Objects;
  * refused (ADR-0058 point 4), and so is one whose tiles' files are not JPEG or PNG paths inside the
  * set's folder.
  *
+ * <p><b>A GeoTIFF</b> (M10 F8, brief section 11 function 35): an entry whose file is a {@code .tif}
+ * or {@code .tiff} has no {@code min}, {@code max}, {@code width} or {@code height}; the file's own
+ * georeference places it ({@code { "file": "ortho.tif" }}). It is kept in {@link #geoTiffs}, and the
+ * worker reads windows of it through the SDK's GeoTIFF calls.
+ *
  * @param folder the set's directory in the imagery folder, e.g. {@code sundsvall-2001}
+ * @param geoTiffs the set's GeoTIFF files, relative to its folder
  */
-public record ImagerySet(String folder, String name, String source, String licence, Crs crs, List<TileSpec> tiles) {
+public record ImagerySet(String folder, String name, String source, String licence, Crs crs, List<TileSpec> tiles, List<String> geoTiffs) {
+
+  /** A set of tiles only. */
+  public ImagerySet(String folder, String name, String source, String licence, Crs crs, List<TileSpec> tiles) {
+    this(folder, name, source, licence, crs, tiles, List.of());
+  }
 
   /** The most tiles a set may list. */
   public static final int MAX_TILES = 10_000;
@@ -74,11 +85,23 @@ public record ImagerySet(String folder, String name, String source, String licen
   public ImagerySet {
     Objects.requireNonNull(folder, "folder");
     tiles = List.copyOf(tiles);
+    geoTiffs = List.copyOf(geoTiffs);
   }
 
   /** The folder-relative path of a tile's file, e.g. {@code sundsvall-2001/t-0-0.jpg}. */
   public String path(TileSpec tile) {
     return folder + "/" + tile.file();
+  }
+
+  /** The folder-relative path of a file of the set, e.g. {@code sundsvall-2001/ortho.tif}. */
+  public String path(String file) {
+    return folder + "/" + file;
+  }
+
+  /** Whether a file is a GeoTIFF, by its name. */
+  public static boolean isGeoTiff(String file) {
+    String lower = file.toLowerCase(Locale.ROOT);
+    return lower.endsWith(".tif") || lower.endsWith(".tiff");
   }
 
   /** Reads a set from its {@code imagery.json}. */
@@ -109,10 +132,34 @@ public record ImagerySet(String folder, String name, String source, String licen
       throw new SetException("tiles is an array of 1 to " + MAX_TILES + " tiles");
     }
     List<TileSpec> specs = new ArrayList<>();
+    List<String> geoTiffs = new ArrayList<>();
     for (int i = 0; i < tiles.size(); i++) {
-      specs.add(tile(tiles.get(i), i, crs));
+      if (tiles.get(i) instanceof JsonObject t && t.members().get("file") instanceof JsonString f && isGeoTiff(f.value().strip())) {
+        geoTiffs.add(geoTiff(t, i));
+      } else {
+        specs.add(tile(tiles.get(i), i, crs));
+      }
     }
-    return new ImagerySet(folder, name, source, licence, crs, specs);
+    return new ImagerySet(folder, name, source, licence, crs, specs, geoTiffs);
+  }
+
+  /** A GeoTIFF entry: its file only; its place comes from the file (M10 F8). */
+  private static String geoTiff(JsonObject t, int i) throws SetException {
+    String where = "tile " + (i + 1);
+    String file = text(t, "file", 256);
+    checkPath(file, where);
+    for (String key : List.of("min", "max", "width", "height")) {
+      if (t.members().containsKey(key)) {
+        throw new SetException(where + ": a GeoTIFF's place and size come from the file, so it has no " + key + ": " + file);
+      }
+    }
+    return file;
+  }
+
+  private static void checkPath(String file, String where) throws SetException {
+    if (!LocalFolder.isWellFormed(file) || file.isEmpty() || ("/" + file + "/").contains("/../") || ("/" + file + "/").contains("/./")) {
+      throw new SetException(where + ": file is a path inside the set's folder: " + file);
+    }
   }
 
   private static TileSpec tile(JsonValue v, int i, Crs crs) throws SetException {
@@ -124,7 +171,7 @@ public record ImagerySet(String folder, String name, String source, String licen
     String lower = file.toLowerCase(Locale.ROOT);
     if (!LocalFolder.isWellFormed(file) || file.isEmpty() || ("/" + file + "/").contains("/../") || ("/" + file + "/").contains("/./")
         || !(lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png"))) {
-      throw new SetException(where + ": file is a .jpg, .jpeg or .png path inside the set's folder: " + file);
+      throw new SetException(where + ": file is a .jpg, .jpeg, .png, .tif or .tiff path inside the set's folder: " + file);
     }
     double[] min = pair(t, "min", where);
     double[] max = pair(t, "max", where);

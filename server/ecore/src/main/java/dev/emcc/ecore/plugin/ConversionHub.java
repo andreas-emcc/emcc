@@ -81,8 +81,13 @@ public final class ConversionHub {
 
   /** How often the timers are checked. */
   static final Duration CHECK = Duration.ofSeconds(1);
-  /** How many ended conversions a plugin's monitor keeps. */
+  /** How many ended conversions a plugin's monitor keeps… */
   static final int RECENT = 10;
+  /** …and for how long after their end (C7, PCA-fmv's repro: they never left). */
+  static final Duration RECENT_KEEP = Duration.ofMinutes(10);
+  /** When a working folder that would not go is tried again, after its process's end (the ITA's T4). */
+  static final List<Duration> REMOVE_RETRIES = List.of(Duration.ofMillis(500), Duration.ofSeconds(2), Duration.ofSeconds(10),
+      Duration.ofMinutes(1));
   private static final int DETAIL = 200;
   private static final long WINDOW_NANOS = TimeUnit.SECONDS.toNanos(1);
 
@@ -96,6 +101,8 @@ public final class ConversionHub {
   /** The converter's largest single memory block and most input streams (SRA's M9-S3; owner, fixed, 2026-11-17). */
   static final long MAX_ALLOC = 64L * 1024 * 1024;
   static final int MAX_STREAMS = 16;
+  /** A conversion's GOP: beyond any stream's length, so that only the forced keyframes (by time) make IDRs. */
+  static final int NO_GOP = 100_000;
 
   /**
    * A conversion as the monitor shows it. {@code cpuMillis} is -1 where the platform does not say.
@@ -103,7 +110,7 @@ public final class ConversionHub {
    * @param stream the target stream's name, or the encoder's (SDK 1.9.0)
    * @param kind {@code conversion} (MPEG-2 into a stream) or {@code encoder} (raw pictures into a compute task)
    * @param dropped input refused: chunks, or pictures
-   * @param lostOutputs SDK 1.9.0: encoded pictures the compute task's inbox did not take; 0 for a conversion
+   * @param lostOutputs SDK 1.9.0: encoded pictures a running compute task's inbox did not take (not those posted after it ended); 0 for a conversion
    */
   public record ConversionStatus(String plugin, String stream, String kind, String state, long bytesIn, long bytesOut, long dropped,
       long lostOutputs, long cpuMillis, String detail) {}
@@ -125,6 +132,8 @@ public final class ConversionHub {
   private final @Nullable String unavailable;
   /** SDK 1.9.0: what it found wrong for encoders, or {@code null} (the MCA's B4). */
   private final @Nullable String encoderUnavailable;
+  /** Removes a working folder: {@code null} when it is gone, else why not (tests: one that refuses at first). */
+  private volatile Function<Path, @Nullable String> remover = ConverterCheck::remove;
 
   public ConversionHub(WorkerRuntime runtime, ConversionLimits limits) {
     this(runtime, limits, ConversionHub::launch, ConverterCheck::run, Clock.systemUTC(), System::nanoTime, true);
@@ -223,7 +232,9 @@ public final class ConversionHub {
         "-f", "mpegts", "-i", "pipe:0",
         "-map", "0:v:0", "-map", "0:d?",
         "-c:v", "h264_mf", "-b:v", Long.toString(spec.bitrate()),
-        "-force_key_frames", "expr:gte(t,n_forced*" + spec.keyframeSeconds() + ")", "-bf", "0", "-threads", "1",
+        // the keyframes by the input's time only: h264_mf's own GOP (25 pictures at 1280x720, the ITA's T4) put out of reach
+        "-g", Integer.toString(NO_GOP), "-force_key_frames", "expr:gte(t,n_forced*" + spec.keyframeSeconds() + ")",
+        "-bf", "0", "-threads", "1",
         "-c:d", "copy", "-an", "-muxdelay", "0", "-max_interleave_delta", "500000", "-flush_packets", "1",
         "-f", "mpegts", "pipe:1"));
     return List.copyOf(command);
@@ -232,11 +243,12 @@ public final class ConversionHub {
   /**
    * SDK 1.9.0 (CR-0050 point 1; M9 C10): an encoder's command: raw I420 pictures of the spec's size and rate in, one
    * H.264 Annex B elementary stream out, pipes only. {@code h264_mf} as for conversions, without B-frames, its GOP from
-   * the keyframe interval. Tagged <b>BT.709, limited range</b> (the MCA's order, PCA-fmv's finding) twice: the encoder's
+   * the keyframe interval ({@link #gopOf}), with a keyframe forced on each GOP's first picture. Tagged <b>BT.709, limited range</b> (the MCA's order, PCA-fmv's finding) twice: the encoder's
    * colour options, and the {@code h264_metadata} filter writing the same into the SPS's VUI whatever the encoder writes,
    * which also puts an access unit delimiter before every picture ({@link AccessUnits} splits on them; owner, C10).
    */
   List<String> encoderCommand(EncoderSpec spec) {
+    int gop = gopOf(spec);
     List<String> command = new ArrayList<>();
     if (!ConversionLimits.windows()) {
       command.addAll(List.of("/usr/bin/nice", "-n", "10"));
@@ -250,13 +262,23 @@ public final class ConversionHub {
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "pipe:0",
         // one output picture per input picture, never duplicated or dropped: each unit takes its picture's time in order
         "-an", "-fps_mode", "passthrough", "-c:v", "h264_mf", "-b:v", Long.toString(spec.bitrate()),
-        "-force_key_frames", "expr:gte(t,n_forced*" + spec.keyframeSeconds() + ")", "-bf", "0", "-threads", "1",
+        // an IDR exactly every gop pictures, none between: the GOP and the forced keyframes on the same count (the ITA's T4:
+        // without -g h264_mf kept its own 25 at 1280x720)
+        "-g", Integer.toString(gop), "-force_key_frames", "expr:eq(mod(n," + gop + "),0)", "-bf", "0", "-threads", "1",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         // h264_mf ignores the colour options in its SPS: only this writes the VUI; it writes one AUD per picture itself
         // (aud=insert gave two, every second unit empty; the MCA's B4)
         "-bsf:v", "h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
         "-flush_packets", "1", "-f", "h264", "pipe:1"));
     return List.copyOf(command);
+  }
+
+  /**
+   * An encoder's keyframe interval in pictures: its {@code keyframeSeconds} at its frame rate, rounded, at least one
+   * picture. Exact where rate × interval is whole (e.g. 25/s and 2 s: 50); else the nearest whole count.
+   */
+  static int gopOf(EncoderSpec spec) {
+    return (int) Math.max(1, Math.round(spec.keyframeSeconds() * spec.frameRate()));
   }
 
   /** What a conversion does with its process: MPEG-2 into a stream (1.8.0), or raw pictures into H.264 (1.9.0). */
@@ -403,11 +425,14 @@ public final class ConversionHub {
             spec.name(), printable(String.valueOf(e)));
         return;
       }
-      if (result != SendResult.ACCEPTED) {
+      // Refused by a running task is a loss; CLOSED is not: the task has ended (often stopped by the plugin with its
+      // encoder, the encoder's flush following), so the conversion stops, and nothing was there to lose it to (C7).
+      if (result == SendResult.CLOSED) {
+        if (owner != null) {
+          owner.stop("output task ended", false);
+        }
+      } else if (result != SendResult.ACCEPTED) {
         lost.incrementAndGet();
-      }
-      if (result == SendResult.CLOSED && owner != null) {
-        owner.stop("output task ended", false);
       }
     }
   }
@@ -446,6 +471,11 @@ public final class ConversionHub {
     }
   }
 
+  /** Tests: how working folders are removed. */
+  void remover(Function<Path, @Nullable String> remover) {
+    this.remover = Objects.requireNonNull(remover, "remover");
+  }
+
   /** Every plugin's conversions, running and recently ended, for the monitor. Waits for nothing. */
   public List<ConversionStatus> stats(String pluginId) {
     Member m = members.get(pluginId);
@@ -453,7 +483,9 @@ public final class ConversionHub {
       return List.of();
     }
     List<Conversion<?>> listed = new ArrayList<>();
+    long now = nanos.getAsLong();
     synchronized (m) { // copied under the member's lock; each one asked outside it (no lock under another)
+      m.recent.removeIf(c -> now - c.endedNanos > RECENT_KEEP.toNanos());
       listed.addAll(m.active.values());
       listed.addAll(m.recent);
     }
@@ -652,6 +684,7 @@ public final class ConversionHub {
     void ended(Conversion<?> c, boolean failed) {
       synchronized (this) {
         active.remove(c.job.key(), c);
+        c.endedNanos = nanos.getAsLong();
         recent.addFirst(c);
         while (recent.size() > RECENT) {
           recent.removeLast();
@@ -699,6 +732,8 @@ public final class ConversionHub {
     private volatile long lastInput;
     private volatile long lastOutput;
     private volatile long cpuMillis = -1;
+    /** When it ended, by the hub's nanos; set when it joins the recent ones (under the member's lock). */
+    volatile long endedNanos;
     private final StringBuilder errorTail = new StringBuilder(); // guarded by itself
     private long windowStart; // guarded by input queue's writes: one connection task writes
     private long windowBytes;
@@ -874,7 +909,8 @@ public final class ConversionHub {
         p = launcher.start(job instanceof EncoderJob<?> e ? encoderCommand(e.spec) : command(((StreamJob) job).spec), own);
       } catch (IOException | RuntimeException e) {
         removeFolder(own);
-        fail(Failure.UNAVAILABLE, "the converter did not start: " + printable(String.valueOf(e.getMessage())));
+        String blocked = ConverterCheck.blocked(limits.ffmpeg().toAbsolutePath().toString(), e);
+        fail(Failure.UNAVAILABLE, blocked != null ? blocked : "the converter did not start: " + printable(String.valueOf(e.getMessage())));
         return;
       }
       boolean endedMeanwhile;
@@ -935,9 +971,27 @@ public final class ConversionHub {
     }
 
     private void removeFolder(Path own) {
-      if (!ConverterCheck.delete(own)) {
-        LOG.warn("Conversion {}/{}: its working folder {} could not be removed", member.pluginId, job.name(), own);
+      removeFolder(own, 0);
+    }
+
+    /**
+     * Removes its working folder; one that will not go yet (Windows: a handle still open on it a moment after the
+     * process's end, the ITA's T4) is tried again on the runtime's timer ({@link #REMOVE_RETRIES}), then logged with why.
+     */
+    private void removeFolder(Path own, int tried) {
+      @Nullable String why = remover.apply(own);
+      if (why == null) {
+        return;
       }
+      if (tried < REMOVE_RETRIES.size()) {
+        try {
+          runtime.schedule(REMOVE_RETRIES.get(tried), () -> removeFolder(own, tried + 1));
+          return;
+        } catch (RuntimeException e) {
+          // the runtime has stopped: logged below
+        }
+      }
+      LOG.warn("Conversion {}/{}: its working folder {} could not be removed: {}", member.pluginId, job.name(), own, printable(why));
     }
 
     private void start(String name, Runnable body) {

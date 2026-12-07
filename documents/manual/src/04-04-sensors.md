@@ -16,12 +16,13 @@ A new ground radar **looks all round** its platform: its bearings are 0° to 360
 
 At the top of the panel are the check boxes **Show coverage** and **Show dwells**. See "Coverage on the map" below.
 
-The panel lists the sensors by the name of their platform. Click a name to open its settings. **Remove** deletes the sensor and not the track. If the track is deleted, its sensor stays in the list, marked as missing, and does nothing.
+The panel lists the sensors by their own name, or by the name of their platform when they have none. Click a name to open its settings. **Remove** deletes the sensor and not the track. If the track is deleted, its sensor stays in the list, marked as missing, and does nothing.
 
 ## The settings of a sensor
 
 | Setting | What it means | Default |
 |---|---|---|
+| Name | The radar's own name, up to 64 characters, at the top of the form. It goes with every report, so a receiver that shows the sensor's name shows this one, and the panel's list and the heading of the form use it too. Without a name the panel says the name of the track, and so do the reports. A name with a control character is refused | Empty, the track's name |
 | Revisit interval (s) | How long a revisit takes at least, from 1 to 600 seconds. A revisit is the radar's round through its search area, one dwell after another. In the Random mode the revisit is filled with dwells, one for each dwell interval: 10 dwells at 10 seconds and a dwell interval of 1 second. A revisit with many dwells with tracks takes longer. The next one starts when it ends. In the Systematic mode the interval is not used: the field is greyed, with the note "Not used in Systematic: each pass follows the one before." | 10 |
 | Min range (km), Max range (km) | The area it looks at: from the minimum to the maximum distance from the platform, from 0 to 1 000 km | 20 and 150 |
 | Start bearing (°), End bearing (°) | The directions it looks in, clockwise from the platform's heading, from 0° to 360°. An end below the start wraps across north: 300° to 60° looks 120° round north. **Equal bearings, for example 45° and 45°, look all the way round**, between the minimum and the maximum range, and so do 0° and 360°, or any two bearings that are a whole number of turns apart. A sensor that was saved with other bearings keeps them. Together with the range they make the **search area** | 0 and 360 (all round) |

@@ -424,11 +424,49 @@ describe('loadPlugins', () => {
     const panelUndo = ctx?.ui.setSettingsPanel({ component: Panel }); // SDK 1.3.0: ignored too
     expect(s.store.getView().settingsPanels).toEqual([]);
     expect(() => { panelUndo?.(); }).not.toThrow();
+    const fieldUndo = ctx?.ui.addSettingsField({ name: 'later', component: Panel }); // SDK 1.10.0: ignored too
+    expect(s.store.getView().settingsFields).toEqual([]);
+    expect(() => { fieldUndo?.(); }).not.toThrow();
     await expect(ctx?.userDocuments.list()).rejects.toThrow(/slow is disabled/);
     await expect(ctx?.objects.get(['x'])).rejects.toThrow(/^not sent: slow is disabled \(/);
     await expect(ctx?.objects.queryLayer('L')).rejects.toBeInstanceOf(ObjectQueryError);
     expect(s.queries.getObjects).not.toHaveBeenCalled();
     expect(s.queries.queryLayer).not.toHaveBeenCalled();
+  });
+
+  it('registers the settings fields a plugin draws, one per name, and refuses a bad name or component (SDK 1.10.0, CR-0056 part 2)', async () => {
+    const Other = () => null;
+    const refused: string[] = [];
+    let undo: (() => void) | undefined;
+    const s = setUp({
+      fmv: definePlugin({
+        activate(ctx) {
+          ctx.ui.addSettingsField({ name: 'wms-source', component: Panel });
+          undo = ctx.ui.addSettingsField({ name: 'wms-source', component: Other }); // replaces the first
+          ctx.ui.addSettingsField({ name: 'layers', component: Panel });
+          for (const bad of [{ name: 'Wms', component: Panel }, { name: `a${'-b'.repeat(16)}`, component: Panel }, { name: 'ok', component: 'Panel' }]) {
+            try {
+              ctx.ui.addSettingsField(bad as never);
+            } catch (e) {
+              refused.push(String(e));
+            }
+          }
+        },
+      }),
+    });
+    await loadPlugins([pluginEntry('fmv')], s.options);
+
+    const fields = () => s.store.getView().settingsFields.map((f) => [f.pluginId, f.field.name, f.field.component]);
+    expect(fields()).toEqual([['fmv', 'wms-source', Other], ['fmv', 'layers', Panel]]);
+    expect(refused).toEqual([
+      "TypeError: a settings field's name is 1 to 32 lower case words joined by -, not Wms",
+      `TypeError: a settings field's name is 1 to 32 lower case words joined by -, not a${'-b'.repeat(16)}`,
+      'TypeError: the settings field ok needs a React component',
+    ]);
+    undo?.();
+    expect(fields(), 'the undo brings the generated input back').toEqual([['fmv', 'layers', Panel]]);
+    s.store.removeUiOf('fmv');
+    expect(fields(), 'gone with the plugin').toEqual([]);
   });
 
   it('a settings listener that throws makes the plugin DEGRADED, not the shell fail', async () => {

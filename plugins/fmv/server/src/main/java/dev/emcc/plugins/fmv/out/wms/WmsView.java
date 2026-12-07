@@ -12,7 +12,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One output link's WMS tiles (brief section 10.5 point 17; the owner's 2026-11-17 answer): the
- * grid tiles within {@link #RADIUS_METRES} of where the camera looks, nearest first, that the
+ * grid tiles within {@link #RADIUS_METRES} of where the camera looks, nearest where it will look
+ * when they come first (owner, 2026-11-26), that the
  * link's imagery set does not cover, within a budget of pixels; planned again when that point has
  * moved {@link #MOVE_METRES}. Pure: the worker fetches what {@link #aim} adds and drops what it drops.
  */
@@ -24,8 +25,11 @@ public final class WmsView {
   /** How far the view's centre moves before the round is planned again (owner, 2026-11-17). */
   public static final double MOVE_METRES = 500;
 
-  /** What one plan adds and drops: the added tiles nearest first. */
-  public record Plan(List<WmsGrid.Tile> add, List<WmsGrid.Tile> drop) {}
+  /**
+   * What one plan adds and drops, and every tile it wants in the order to fetch them: nearest the
+   * point ahead first (owner, 2026-11-26: fetch ahead of the camera).
+   */
+  public record Plan(List<WmsGrid.Tile> add, List<WmsGrid.Tile> drop, List<WmsGrid.Tile> order) {}
 
   private final WmsGrid grid;
   private final Map<String, WmsGrid.Tile> wanted = new LinkedHashMap<>();
@@ -68,15 +72,26 @@ public final class WmsView {
    * @param budgetPixels the most luma pixels the WMS tiles may take
    */
   public Plan aim(double lonDeg, double latDeg, @Nullable ImagerySet folder, long budgetPixels) {
+    return aim(lonDeg, latDeg, lonDeg, latDeg, folder, budgetPixels);
+  }
+
+  /**
+   * Plans the round about a view's centre, nearest the point where the view will be first ({@code
+   * aheadLon}, {@code aheadLat}; owner, 2026-11-26: a server slower than the camera then delivers the
+   * tiles where the picture is when they come). The round, and so what is kept, is the same.
+   */
+  public Plan aim(double lonDeg, double latDeg, double aheadLon, double aheadLat, @Nullable ImagerySet folder, long budgetPixels) {
     aimLon = lonDeg;
     aimLat = latDeg;
     double[] xy = new double[2];
     grid.project(lonDeg, latDeg, xy);
+    double[] ahead = new double[2];
+    grid.project(aheadLon, aheadLat, ahead);
     boolean metres = grid.crs() == ImagerySet.Crs.EPSG_3006;
     double rx = metres ? RADIUS_METRES : RADIUS_METRES / (WmsGrid.METRES_PER_DEGREE * Math.max(0.01, Math.cos(Math.toRadians(latDeg))));
     double ry = metres ? RADIUS_METRES : RADIUS_METRES / WmsGrid.METRES_PER_DEGREE;
     Coverage coverage = new Coverage(folder, lonDeg, latDeg);
-    record Near(WmsGrid.Tile tile, double d) {}
+    record Near(WmsGrid.Tile tile, double d, double fromAhead) {}
     List<Near> near = new ArrayList<>();
     for (int r = Math.max(0, grid.row(xy[1] - ry)); r <= grid.row(xy[1] + ry); r++) {
       for (int c = Math.max(0, grid.column(xy[0] - rx)); c <= grid.column(xy[0] + rx); c++) {
@@ -86,13 +101,15 @@ public final class WmsView {
         double dy = Math.max(0, Math.max(s.minY() - xy[1], xy[1] - s.maxY())) / ry;
         double d = Math.hypot(dx, dy);
         if (d <= 1 && !coverage.coversTile(s)) {
-          near.add(new Near(t, d));
+          double ax = Math.max(0, Math.max(s.minX() - ahead[0], ahead[0] - s.maxX())) / rx;
+          double ay = Math.max(0, Math.max(s.minY() - ahead[1], ahead[1] - s.maxY())) / ry;
+          near.add(new Near(t, d, Math.hypot(ax, ay)));
         }
       }
     }
-    near.sort(Comparator.comparingDouble(Near::d).thenComparing(n -> n.tile().key()));
+    near.sort(Comparator.comparingDouble(Near::d).thenComparing(n -> n.tile().key())); // the cap keeps those nearest the view now
     long each = (long) grid.tilePixels() * grid.tilePixels();
-    Map<String, WmsGrid.Tile> now = new LinkedHashMap<>();
+    List<Near> kept = new ArrayList<>();
     long pixels = 0;
     overCap = 0;
     for (Near n : near) {
@@ -101,6 +118,11 @@ public final class WmsView {
         continue;
       }
       pixels += each;
+      kept.add(n);
+    }
+    kept.sort(Comparator.comparingDouble(Near::fromAhead).thenComparingDouble(Near::d).thenComparing(n -> n.tile().key())); // then fetched nearest ahead first
+    Map<String, WmsGrid.Tile> now = new LinkedHashMap<>();
+    for (Near n : kept) {
       now.put(n.tile().key(), n.tile());
     }
     List<WmsGrid.Tile> drop = new ArrayList<>();
@@ -117,7 +139,25 @@ public final class WmsView {
         add.add(t);
       }
     }
-    return new Plan(add, drop);
+    return new Plan(add, drop, List.copyOf(now.values()));
+  }
+
+  /**
+   * The wanted tiles nearest a point first: between plans, the order the camera's movement asks for
+   * (owner, 2026-11-26: fetch ahead of the camera).
+   */
+  public List<WmsGrid.Tile> order(double aheadLon, double aheadLat) {
+    double[] ahead = new double[2];
+    grid.project(aheadLon, aheadLat, ahead);
+    double rx = grid.crs() == ImagerySet.Crs.EPSG_3006 ? 1 : 1 / Math.max(0.01, Math.cos(Math.toRadians(aheadLat))); // degrees of longitude are shorter
+    List<WmsGrid.Tile> tiles = new ArrayList<>(wanted.values());
+    tiles.sort(Comparator.comparingDouble((WmsGrid.Tile t) -> {
+      ImagerySet.TileSpec s = t.spec();
+      double dx = Math.max(0, Math.max(s.minX() - ahead[0], ahead[0] - s.maxX())) / rx;
+      double dy = Math.max(0, Math.max(s.minY() - ahead[1], ahead[1] - s.maxY()));
+      return Math.hypot(dx, dy);
+    }).thenComparing(WmsGrid.Tile::key));
+    return tiles;
   }
 
   /** Drops every tile: the view ends or its grid changed. */

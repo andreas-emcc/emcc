@@ -19,7 +19,7 @@ Change.createLayer(newId, layerContent) / updateLayer(current, layerContent) / d
 context.store().submit(change, Duration.ofSeconds(10), ctx.self(), outcome -> new Updated(uid, outcome));
 ```
 
-- **Ids** are new UUID v7 for a create.
+- **Ids** are new UUID v7 for a create. The Java SDK has no public generator: make one in the plugin (a 48-bit millisecond time, the version 7, the variant bits and random bits; RFC 9562). The web SDK has `uuidv7()`.
 - **An update replaces the core content as a whole** (`type`, `dataType`, `dataSource`, `time`, `layerId`, `geometry`, `symbol`, `style`, `properties`, `label`, `relations`): a field left out is removed. Build it from the latest state you have. A layer's `workspace` and `locked`, and an object's `fieldSets`, are kept when absent.
 - `withExternalRef(ref)`: the object's identity in an external system, only on a create. The store keeps it for the object's life and refuses a second object with the same `system` and `id` (`EXTERNAL_REF_EXISTS`).
 - `bySystem(name)`: the external system the change comes from (`source.system`), 1 to 256 characters.
@@ -66,7 +66,7 @@ Change.updateObject(current, content)
 
 ### Queries and subscriptions
 
-An [`ObjectQuery`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/store/ObjectQuery.java) selects objects. All criteria set must hold; none set matches every object. It filters by **layer, data type, data source, external system, external identity, area and workspace only**: there is no query by object id or by extension namespace.
+An [`ObjectQuery`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/store/ObjectQuery.java) selects objects. All criteria set must hold; none set matches every object. It filters by **layer, data type, data source, external system, external identity, area, workspace and, from SDK 1.10.0, object ids**: there is no query by extension namespace.
 
 ```java
 ObjectQuery.byExternalRef(new ExternalRef("cot", uid))
@@ -74,7 +74,10 @@ ObjectQuery.byDataSource("tak-north").ofDataType("cot-in.cot")
 ObjectQuery.byExternalSystem("ais").inLayer(layerId)
 ObjectQuery.all().within(Area.of(ring, centre).withMargin(new Area.Margin.Metres(5_000))).limit(10_000)
 ObjectQuery.all().inWorkspaces(Workspace.VIEW)
+ObjectQuery.all().ids(Set.of(platformId, targetId))   // SDK 1.10.0: at most 500
 ```
+
+- **Ids** (SDK 1.10.0): `ids(...)` takes 1 to `MAX_IDS` (500) ids, never none, so a followed set that becomes empty does not subscribe to everything. A subscription's snapshot has those that exist; an object created later under one of them comes in a batch. To follow other ids, subscribe anew and cancel the old subscription.
 
 - **Workspaces:** a query without `inWorkspaces(...)` covers **every** workspace. A server part that passes objects on, to outputs or to browsers through its endpoints, filters by workspace itself.
 - **Area** ([`Area`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/store/Area.java)): a closed lon/lat ring (at least 4 positions, first equal to last) with geodesic edges, a position inside it, and a margin (`None`, `Metres`, `Share`). An object matches when its bound reaches into the grown ring.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/andreas-emcc/emcc/security/policy
+    about: Please do not report a vulnerability in a public issue. The security policy says how to send it by email.
+  - name: Read the manuals
+    url: https://github.com/andreas-emcc/emcc#readme
+    about: The User Manual and the Administrators Manual answer many questions about running and using emcc.

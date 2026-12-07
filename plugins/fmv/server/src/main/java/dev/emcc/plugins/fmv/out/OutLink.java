@@ -56,13 +56,30 @@ public record OutLink(
     List<String> classificationNames,
     String classifyingCountry) {
 
-  /** Where an output link sends: an address for {@code udp}, or a group, its interface and a TTL for {@code multicast}. */
-  public record Destination(boolean multicast, String host, int port, @Nullable String networkInterface, int ttl) {
+  /**
+   * Where an output link sends: an address for {@code udp}, or a group, its interface and a TTL for
+   * {@code multicast}.
+   *
+   * @param noAddressSet a {@code udp} link whose address is empty: it sends to {@link #LOOPBACK} (M10's F2)
+   */
+  public record Destination(boolean multicast, String host, int port, @Nullable String networkInterface, int ttl, boolean noAddressSet) {
     /** For the status: {@code udp 127.0.0.1:15200}, {@code multicast 239.1.2.3:15200 on eth0}. */
     public String where() {
-      return (multicast ? "multicast " : "udp ") + host + ":" + port + (networkInterface != null ? " on " + networkInterface : "");
+      return (multicast ? "multicast " : "udp ") + to();
+    }
+
+    /** For the rendering state: {@code 127.0.0.1:15200 (no address set)}, {@code 239.1.2.3:15200 on eth0}. */
+    public String to() {
+      return host + ":" + port + (networkInterface != null ? " on " + networkInterface : "") + (noAddressSet ? " (no address set)" : "");
     }
   }
+
+  /**
+   * Where a {@code udp} output link with a port and no address sends (M10's F2, the brief's
+   * function 30; ADR-0058 point 2 as amended): this machine. Loopback never leaves it, so no host
+   * beyond the link is declared (ADR-0036 point 7).
+   */
+  public static final String LOOPBACK = "127.0.0.1";
 
   public OutLink {
     classificationNames = List.copyOf(classificationNames);
@@ -179,9 +196,26 @@ public record OutLink(
         other.degraded, other.bitErrors, imagerySet, classificationNames, classifyingCountry);
   }
 
-  /** The destination, or {@code null} while one of its parts is not set (O1). */
+  /**
+   * This link with the other's bit rate and keyframe interval: what only the encoder uses. A change
+   * of them alone gives the running task a new encoder, and its imagery and stream go on (owner AJG A).
+   */
+  public OutLink withEncoderOf(OutLink other) {
+    return new OutLink(id, name, enabled, destination, highest, other.bitrateMbps, other.keyframeSeconds, metadataEvery, maxRateMbps, bilinear, haze,
+        degraded, bitErrors, imagerySet, classificationNames, classifyingCountry);
+  }
+
+  /**
+   * The destination, or {@code null} while one of its parts is not set (O1): the port, and for
+   * {@code multicast} the group and the interface. A {@code udp} link without an address sends to
+   * {@link #LOOPBACK} (M10's F2).
+   */
   private static @Nullable Destination destination(JsonObject entry, boolean multicast) {
     String host = text(entry, multicast ? "group" : "address");
+    boolean noAddressSet = !multicast && host == null;
+    if (noAddressSet) {
+      host = LOOPBACK;
+    }
     if (host == null || !(entry.get("port") instanceof JsonNumber)) {
       return null;
     }
@@ -198,7 +232,7 @@ public record OutLink(
       throw new IllegalArgumentException("address " + host + " is not a destination");
     }
     int ttl = (int) whole(entry, "ttl", 1, 1, 32);
-    return new Destination(multicast, host, port, multicast ? nic : null, ttl);
+    return new Destination(multicast, host, port, multicast ? nic : null, ttl, noAddressSet);
   }
 
   /**

@@ -85,6 +85,15 @@ import org.jspecify.annotations.Nullable;
  * ECore does (model/README.md, "Changes in 1.3.0"). A plugin's own submissions, and {@link
  * #applyAs(Actor, Change)}, are a server part's changes and pass.
  *
+ * <p><b>A late update keeps a move</b> (SDK 1.10.0, CR-0058): a server part's object update (a
+ * plugin's own submission, or {@link #applyAs(Actor, Change)}) whose {@code baseVersion} is set and
+ * lower than the stored version keeps the stored object's {@code layerId} and {@code style}; the
+ * rest applies. A user's update ({@link #applyAs(Actor, User, Change)}), a server part's update
+ * based on the current version, one without {@code baseVersion}, creates and deletes are unchanged;
+ * ECore's store gets the same rule (the CDA). The fake keeps the layer and style before its other
+ * checks, so they all see the kept layer: a late update that is not saved then counts as a move
+ * only. {@link #requests()} keeps the request as the plugin submitted it.
+ *
  * <p><b>Field sets and relations</b> (SDK 1.4.0, ADR-0050, ADR-0051): on update an empty {@code
  * fieldSets} keeps the stored sets and each listed one is added (rule 5's third exception);
  * {@code relations} are replaced as a whole. A set that a change adds must be in {@code
@@ -367,7 +376,8 @@ public final class FakeStore implements Store {
 
   // ---------------------------------------------------------------- the rules
 
-  private ChangeOutcome apply(ChangeRequest r, boolean save, boolean byUser) {
+  private ChangeOutcome apply(ChangeRequest original, boolean save, boolean byUser) {
+    ChangeRequest r = byUser ? original : keepMovedLayerAndStyle(original);
     @Nullable ChangeRejection rejected = r.entityType() == EntityType.OBJECT ? checkObject(r, byUser) : checkLayer(r, byUser);
     if (rejected != null) {
       return new ChangeOutcome.Rejected(rejected);
@@ -410,6 +420,30 @@ public final class FakeStore implements Store {
       }
     }
     return new ChangeOutcome.Applied(event);
+  }
+
+  /**
+   * SDK 1.10.0 (CR-0058, owner AHL A): a server part's object update based on an older version
+   * than the stored one keeps the stored object's layer and style, as ECore's store does, so a late
+   * update never undoes a user's move. A user's update, a plugin's update based on the current
+   * version, one without a base version, creates and deletes are unchanged.
+   */
+  private ChangeRequest keepMovedLayerAndStyle(ChangeRequest r) {
+    if (r.entityType() != EntityType.OBJECT || r.operation() != Operation.UPDATE || r.baseVersion() == null
+        || !(r.data() instanceof MapObjectContent c)) {
+      return r;
+    }
+    MapObject stored = objects.get(r.entityId());
+    if (stored == null || r.baseVersion() >= stored.version()) {
+      return r;
+    }
+    MapObjectContent s = stored.content();
+    if (s.layerId().equals(c.layerId()) && Objects.equals(s.style(), c.style())) {
+      return r;
+    }
+    var kept = new MapObjectContent(c.type(), c.dataType(), c.dataSource(), c.time(), s.layerId(), c.geometry(), c.symbol(), s.style(),
+        c.properties(), c.label(), c.extensions(), c.fieldSets(), c.relations(), c.text(), c.displayClass());
+    return new ChangeRequest(r.requestId(), r.entityType(), r.operation(), r.entityId(), r.baseVersion(), kept, r.externalRef(), r.source(), r.fields());
   }
 
   private @Nullable ChangeRejection checkObject(ChangeRequest r, boolean byUser) {

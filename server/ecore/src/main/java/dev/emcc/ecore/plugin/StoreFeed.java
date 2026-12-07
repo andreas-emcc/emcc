@@ -91,17 +91,19 @@ final class StoreFeed {
   /** {@code Store.subscribe} in every workspace. */
   <M> Cancellable subscribe(String pluginId, Predicate<MapObject> filter, WorkerHandle<M> target,
       Function<StoreUpdate, ? extends M> toMessage) {
-    return subscribe(pluginId, filter, null, target, toMessage);
+    return subscribe(pluginId, filter, null, null, target, toMessage);
   }
 
   /**
    * {@code Store.subscribe}: {@code toMessage} is plugin code and runs in the target's worker.
    *
    * @param workspaces the workspaces whose layers and objects it gets; {@code null} for every one
+   * @param ids SDK 1.10.0 (C5): the objects its snapshot looks up instead of testing every one; {@code null} for no
+   *     such list. {@code filter} holds them too, so the events are tested by it alone
    */
-  <M> Cancellable subscribe(String pluginId, Predicate<MapObject> filter, @Nullable Set<String> workspaces, WorkerHandle<M> target,
-      Function<StoreUpdate, ? extends M> toMessage) {
-    Subscription<M> subscription = new Subscription<>(pluginId, filter, workspaces, target, toMessage);
+  <M> Cancellable subscribe(String pluginId, Predicate<MapObject> filter, @Nullable Set<String> workspaces, @Nullable Set<UUID> ids,
+      WorkerHandle<M> target, Function<StoreUpdate, ? extends M> toMessage) {
+    Subscription<M> subscription = new Subscription<>(pluginId, filter, workspaces, ids, target, toMessage);
     if (!runtime.deliverAlways(worker, () -> new FeedMsg.Open(subscription))) {
       throw new IllegalStateException("the store feed has stopped");
     }
@@ -200,7 +202,7 @@ final class StoreFeed {
       s.awaiting = true;
       s.buffered.clear();
       int attempt = ++s.attempt;
-      ctx.<StoreMsg, PictureSnapshot>ask(objectStore, replyTo -> new StoreMsg.Find(null, s.filter, Integer.MAX_VALUE - 1, s.workspaces, replyTo),
+      ctx.<StoreMsg, PictureSnapshot>ask(objectStore, replyTo -> new StoreMsg.Find(null, s.filter, Integer.MAX_VALUE - 1, s.workspaces, s.ids, replyTo),
           SNAPSHOT_TIMEOUT,
           answer -> new FeedMsg.Snapshot(s, attempt, answer));
     }
@@ -236,6 +238,7 @@ final class StoreFeed {
     final String pluginId;
     final Predicate<MapObject> filter;
     final @Nullable Set<String> workspaces;
+    final @Nullable Set<UUID> ids;
     final WorkerHandle<M> target;
     final Function<StoreUpdate, ? extends M> toMessage;
     volatile boolean cancelled;
@@ -252,11 +255,12 @@ final class StoreFeed {
     private int queuedEvents;
     private boolean waiting;
 
-    Subscription(String pluginId, Predicate<MapObject> filter, @Nullable Set<String> workspaces, WorkerHandle<M> target,
-        Function<StoreUpdate, ? extends M> toMessage) {
+    Subscription(String pluginId, Predicate<MapObject> filter, @Nullable Set<String> workspaces, @Nullable Set<UUID> ids,
+        WorkerHandle<M> target, Function<StoreUpdate, ? extends M> toMessage) {
       this.pluginId = pluginId;
       this.filter = filter;
       this.workspaces = workspaces == null ? null : Set.copyOf(workspaces);
+      this.ids = ids == null ? null : Set.copyOf(ids);
       this.target = target;
       this.toMessage = toMessage;
     }

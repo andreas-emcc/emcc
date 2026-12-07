@@ -27,6 +27,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -147,6 +148,8 @@ public final class PluginEndpoints {
   private final ModelJson json;
   /** Where the POST lines go: ECore's log, or a test's list. */
   private final Consumer<String> postLog;
+  /** SDK 1.11.0 (CR-0059 part 7): the clock of each request's arrival, for its {@code deadline()}; the system clock but in tests. */
+  private final InstantSource clock;
   private volatile @Nullable UserTimes userTimes;
   private final Map<String, List<Registration<?>>> byPlugin = new ConcurrentHashMap<>();
   /** Per plugin; changed only through {@link ConcurrentHashMap#compute}, so no lock of ours. */
@@ -158,9 +161,15 @@ public final class PluginEndpoints {
 
   /** With the POST lines going to {@code postLog} (tests). */
   PluginEndpoints(WorkerRuntime runtime, ModelJson json, Consumer<String> postLog) {
+    this(runtime, json, postLog, InstantSource.system());
+  }
+
+  /** With the arrivals read from {@code clock} (tests); a plugin's server part shares ECore's system clock (CR-0059 part 7). */
+  PluginEndpoints(WorkerRuntime runtime, ModelJson json, Consumer<String> postLog, InstantSource clock) {
     this.runtime = runtime;
     this.json = json;
     this.postLog = postLog;
+    this.clock = Objects.requireNonNull(clock, "clock");
   }
 
   /** SDK 1.4.0: where a request's {@code userTime()} comes from (ADR-0045); without it, {@code now}. */
@@ -492,10 +501,12 @@ public final class PluginEndpoints {
     // A service call has no page, so no page time (ADR-0045): now.
     dev.emcc.sdk.UserTime time = times == null || request.isService() ? dev.emcc.sdk.UserTime.now()
         : times.timeFor(request.pluginId(), request.headers().first(UserTimes.SESSION_HEADER), request.user());
+    // CR-0059 part 7: the moment ECore answers 504 itself, the arrival plus the endpoint's timeout, both from here.
+    Duration timeout = registration.endpoint().timeout();
     EndpointRequest incoming = new EndpointRequest(request.path(), parameters, request.query(), request.headers(), request.user(),
-        response, method, body, time, rawBody, request.caller());
-    response.timeout.set(runtime.schedule(registration.endpoint().timeout(),
-        () -> response.answerByEcore(504, "no answer within " + registration.endpoint().timeout().toMillis() + " ms")));
+        response, method, body, time, rawBody, request.caller(), clock.instant().plus(timeout));
+    response.timeout.set(runtime.schedule(timeout,
+        () -> response.answerByEcore(504, "no answer within " + timeout.toMillis() + " ms")));
     SendOutcome outcome = runtime.deliver(registration.worker(), () -> {
       try {
         return registration.toMessage().apply(incoming); // plugin code, in the worker

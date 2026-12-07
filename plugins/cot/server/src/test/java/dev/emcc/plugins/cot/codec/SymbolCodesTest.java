@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The symbol code and the amplifiers in CoT events (brief functions 26 to 28, T-129; criteria 37 to 39, 41 and 42): ATAK's recorded
- * events (test fixtures, as recorded) and WinTAK's (reconstructed), read into symbols and sent again.
+ * events (test fixtures, as recorded) and WinTAK's (recorded, M10 L5), read into symbols and sent again.
  */
 class SymbolCodesTest {
 
@@ -49,7 +49,7 @@ class SymbolCodesTest {
   }
 
   private CotEvent wintak(String name) throws Exception {
-    return xml.parse(fixture("wintak-reconstructed/wintak-" + name + ".xml"));
+    return xml.parse(fixture("wintak-recorded/wintak-" + name + ".xml"));
   }
 
   /** An APP-6D body as the model holds it, without the version: context, identity, set, status, HQ/TF/dummy, amplifier, entity, sectors. */

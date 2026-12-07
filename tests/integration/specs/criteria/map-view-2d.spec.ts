@@ -1,6 +1,9 @@
 // Quick run: @plugin-map-view-2d @plugin-layer-panel
 import { expect, test, type Page } from '@playwright/test';
 import {
+  closeStatus,
+  openStatus,
+  pluginRow,
   closeCoordinates,
   colourAround,
   colourCentreInMap,
@@ -355,16 +358,20 @@ test('criterion 13: the map view reports how it draws; without a GPU the notice 
     const page = await open(async (p) => {
       // Load once before openApp, which dismisses the notice, to see it as the user does.
       await p.goto('/');
-      const row = p.getByRole('complementary', { name: 'Control Pane' }).getByRole('listitem', { includeHidden: true }).filter({ hasText: '2D map view' });
+      // The plugin list is in the help menu's Status pop-over (M10 C3).
+      const row = pluginRow(await openStatus(p), '2D map view');
       await expect(row).toContainText(/web (OK|DEGRADED)/, { timeout: 10_000 });
-      if (/without a GPU/.test((await row.textContent()) ?? '')) {
+      const software = /without a GPU/.test((await row.textContent()) ?? '');
+      await closeStatus(p);
+      if (software) {
         const shown = mapPane(p).getByRole('status').filter({ hasText: 'without a GPU' });
         await expect(shown).toBeVisible();
         notice = (await shown.textContent()) ?? '';
       }
     });
-    const row = page.getByRole('complementary', { name: 'Control Pane' }).getByRole('listitem', { includeHidden: true }).filter({ hasText: '2D map view' });
+    const row = pluginRow(await openStatus(page), '2D map view');
     const status = (await row.textContent()) ?? '';
+    await closeStatus(page);
     testInfo.annotations.push({ type: 'criterion 13', description: `status: ${status}; notice: ${notice || '(none)'}` });
     if (notice === '') {
       // Hardware: no notice, and the web part is OK (not tested here: this machine has no GPU).

@@ -57,17 +57,17 @@ describe('view tabs', () => {
 });
 
 describe('the Settings list', () => {
-  it('has General, Display, Data types, Layers, Labeling, then one entry per running plugin with settings, by name', () => {
+  it('has General, Display, Data types, Layers, Labeling, Export and import, then one entry per running plugin with settings, by name', () => {
     expect(settingsEntries(plugins).map((e) => [e.id, e.label])).toEqual([
-      ['general', 'General'], ['display', 'Display'], ['data-types', 'Data types'], ['layers', 'Layers'], ['labeling', 'Labeling'], ['plugin/coordinates', 'Coordinates'], ['plugin/symbology', 'Symbology'],
+      ['general', 'General'], ['display', 'Display'], ['data-types', 'Data types'], ['layers', 'Layers'], ['labeling', 'Labeling'], ['transfer', 'Export and import'], ['plugin/coordinates', 'Coordinates'], ['plugin/symbology', 'Symbology'],
     ]);
-    expect(settingsEntries([]).map((e) => e.id)).toEqual(['general', 'display', 'data-types', 'layers', 'labeling']);
+    expect(settingsEntries([]).map((e) => e.id)).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer']);
   });
 
   it('has an entry for a running plugin without settings that declares fields (SDK 1.2.0)', () => {
     const ids = (withFields: ReadonlySet<string>) => settingsEntries([...plugins, row('tracks', 'Tracks', false)], withFields).map((e) => e.id);
 
-    expect(ids(new Set(['tracks', 'cot']))).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'plugin/coordinates', 'plugin/symbology', 'plugin/tracks']);
+    expect(ids(new Set(['tracks', 'cot']))).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer', 'plugin/coordinates', 'plugin/symbology', 'plugin/tracks']);
     expect(ids(new Set())).not.toContain('plugin/tracks');
   });
 
@@ -86,12 +86,13 @@ describe('the Settings list', () => {
   });
 
   it('knows which entries have unsaved edits', () => {
-    const [, display, dataTypes, layers, labeling, coordinates] = settingsEntries(plugins);
-    if (display === undefined || dataTypes === undefined || layers === undefined || labeling === undefined || coordinates === undefined) {
+    const [, display, dataTypes, layers, labeling, transfer, coordinates] = settingsEntries(plugins);
+    if (display === undefined || dataTypes === undefined || layers === undefined || labeling === undefined || transfer === undefined || coordinates === undefined) {
       throw new Error('entries missing');
     }
     expect(hasUnsaved(labeling, ['labeling'])).toBe(true); // T-170: the one draft of the entry
     expect(hasUnsaved(labeling, ['plugin/coordinates'])).toBe(false);
+    expect(hasUnsaved(transfer, ['labeling', 'plugin/coordinates'])).toBe(false); // ADR-0065: it has no drafts of its own
     expect(hasUnsaved(display, ['data-type/core.general', 'plugin/coordinates'])).toBe(false); // its edits are the entry's own
     expect(hasUnsaved(layers, ['data-type/core.general', 'plugin/coordinates'])).toBe(false); // a change there applies at once
     expect(hasUnsaved(dataTypes, ['data-type/core.general'])).toBe(true);

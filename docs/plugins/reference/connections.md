@@ -81,6 +81,17 @@ Each connection is a **link**, one item of a `links` list in the plugin's settin
 - **Limits:** a read of at most `MAX_READ_BYTES` (64 MiB), a listing of at most `MAX_ENTRIES` (10 000), at most `MAX_CONCURRENT_CALLS` (8) calls of the plugin at a time over all its folders.
 - **Paths** are relative, with `/` on every OS; `""` is the folder itself. An absolute path, a drive letter, a backslash or a NUL is `INVALID_PATH` (`LocalFolder.isWellFormed`). A path that resolves outside the folder, links included, is `OUTSIDE`.
 - **The folder** is the value of the setting the manifest points to, which only an admin sets: an absolute path, or one that starts with `%emcc%/` (`LocalFolder.EMCC_PREFIX`), which ECore resolves below the folder the server was started in. A changed setting applies to the next call. The plugin never resolves it itself.
+- **GeoTIFF** (SDK 1.10.0): `geoTiffInfo(path, timeout, target, toMessage)` gives a `GeoTiffResult.Info` (size, bands, sample type, `GDAL_NODATA`, and the `GeoReference`) without the pixels; `readGeoTiff(path, GeoTiffRegion, timeout, target, toMessage)` a `Raster` of one window, every `step`-th pixel, with its own `GeoReference`. EPSG:4326 and EPSG:3006 only; classic TIFF, the first image; LZW or Deflate with a predictor only for 8-bit samples (GDAL's `PREDICTOR=2` on 16-bit heights is `UNSUPPORTED` from `geoTiffInfo` on: write such a file with `PREDICTOR=1`). At most `MAX_RASTER_BYTES` (64 MiB) in an answer and `MAX_DECODE_BYTES` (256 MiB) decoded for it, so a large file is read in windows. `Failed` reasons: the folder's, and `NOT_TIFF`, `NOT_GEOTIFF`, `UNSUPPORTED`, `UNSUPPORTED_CRS`, `ROTATED`; `OUTSIDE` also for a region outside the image.
+
+```java
+folder.geoTiffInfo("ortho/sundsvall.tif", Duration.ofSeconds(5), self, OrthoMsg.Info::new);
+// then, in the handler of Info i:
+GeoTiffRegion window = i.georeference().window(17.20, 62.35, 17.40, 62.45, 4);   // null outside the image
+if (window != null) folder.readGeoTiff("ortho/sundsvall.tif", window, Duration.ofSeconds(10), self, OrthoMsg.Raster::new);
+// a Raster r: r.sample(column, row, band); r.georeference().toWgs84(column + 0.5, row + 0.5) is a pixel's centre
+```
+
+A raster read with a step keeps each sampled pixel's centre where the file has it, so its own georeference's origin is not the window's corner for a step above 1 ([sdk-v1.md](../sdk-v1.md), SDK 1.10.0, part 3).
 
 ### Outbound HTTP (`dev.emcc.sdk.http`)
 
@@ -101,6 +112,7 @@ context.http().send(HttpCall.get(URI.create(baseUrl + "/5/17/9.png")).header("Us
 - `Endpoint.get(path)` and `Endpoint.post(path)` (a JSON body); `.requires(permission)`, `.timeout(d)` (100 ms to 60 s, default 10 s), `.maxBody(bytes)`, `.accepts(mediaTypes...)` for a raw `POST` body, `.checksUserItself()`. `Endpoint.service(method, path)` serves `/api/services/<plugin-id>/...` to other systems without a browser session.
 - A `POST` endpoint must name a permission (`register` refuses one without), unless it is a service endpoint or `checksUserItself()`. See [permissions-and-labels.md](permissions-and-labels.md).
 - ECore answers itself: `404`, `405` (with `Allow`), `403` without the permission, `415`, `413` and `400` for a bad `POST` body, `504` when the worker does not answer in time, `503` when its mailbox refuses the request. ECore never repeats a request.
+- **The deadline** (SDK 1.11.0): `request.deadline()` is when ECore answers `504` itself, the arrival plus the endpoint's timeout, on ECore's clock (the JVM's system clock). A worker that asks the store or another plugin before it answers gives that ask the time left, less a margin for its reply. Read the time through an `InstantSource` you are given (`InstantSource.system()`, `ctx::clock` in tests); `null` only in a request a test builds by hand.
 - `/stream` and `/stream/...` are ECore's, for the plugin's streams ([streams.md](streams.md)).
 - `HttpReply.of(status, headers, body)`, `HttpReply.status(code)`, `HttpReply.json(status, value)`.
 

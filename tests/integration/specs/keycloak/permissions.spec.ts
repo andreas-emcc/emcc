@@ -4,7 +4,7 @@ import { setLinks } from '../../lib/cot';
 import { newLayer } from '../../lib/layer-panel';
 import { createSymbol, type LiveClient } from '../../lib/live.mjs';
 import { useTestRealm, viewTabs, withLoginServer, type LoginRun, type UserKey } from '../../lib/login';
-import { layerRequest, mapCentre, nextEvent, placeSymbols, settle } from '../../lib/m0';
+import { layerRequest, mapCentre, nextEvent, placeSymbols, settle, expectStatus } from '../../lib/m0';
 import { startTakDouble } from '../../lib/tak-double.mjs';
 
 // Permissions with login against a real Keycloak (T-043, ADR-0022, ADR-0026): the groups of the
@@ -40,13 +40,13 @@ test('a user without permissions sees only View, cannot place symbols or change 
 
     expect(await viewTabs(page), 'only the View tab').toEqual(['View']);
     await page.goto('/#settings');
-    await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     expect(await viewTabs(page), 'still only View when the address names Settings').toEqual(['View']);
     await expect(page.getByRole('tab', { name: 'View' })).toHaveAttribute('aria-selected', 'true');
     // Nor a plugin's settings entry, at its address or at M1's old one (ADR-0031).
     for (const address of ['/#settings/plugin/coordinates', '/#plugin/coordinates']) {
       await page.goto(address);
-      await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+      await expectStatus(page, 'Live picture', 'Live picture: connected');
       expect(await viewTabs(page), `only View at ${address}`).toEqual(['View']);
       await expect(page.getByRole('tablist', { name: 'Settings' }), `no Settings list at ${address}`).toHaveCount(0);
     }

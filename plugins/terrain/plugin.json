@@ -2,7 +2,7 @@
   "id": "terrain",
   "name": "Terrain",
   "version": "0.1.0",
-  "sdkVersion": "^1.8.0",
+  "sdkVersion": "^1.10.0",
   "kind": "utility",
   "category": "geometoc",
   "icon": "Mountain",
@@ -15,7 +15,7 @@
     {
       "id": "heights",
       "setting": "/heightDataFolder",
-      "reason": "DTED height data (levels 0 to 2) for viewsheds"
+      "reason": "DTED height data (levels 0 to 2) and GeoTIFF height models for viewsheds and height maps"
     }
   ],
   "settings": {
@@ -29,10 +29,10 @@
     "properties": {
       "heightDataFolder": {
         "title": "Height data folder",
-        "description": "The folder with the DTED height data: one file per cell, e<lon>/n<lat>.dt0, .dt1 or .dt2 (a w or s for west and south). Either an absolute path (for example shared storage), or a path below the emcc folder that starts with %emcc%/ (ECore resolves it; one that leaves the emcc folder is refused). Empty: not set. The value reaches every logged-in browser.",
+        "description": "The folder with the height data: DTED cells, one file per cell, e<lon>/n<lat>.dt0, .dt1 or .dt2 (a w or s for west and south), and GeoTIFF files (.tif or .tiff) in it and in the first level of its subfolders, one band of heights in metres, in EPSG:4326 or EPSG:3006. Either an absolute path (for example shared storage), or a path below the emcc folder that starts with %emcc%/ (ECore resolves it; one that leaves the emcc folder is refused). Empty: not set. The value reaches every logged-in browser.",
         "type": "string",
         "default": "%emcc%/settings/terrain",
-        "x-emc2": { "hint": "DTED cells: an absolute path, or one under %emcc%/; empty: not set" }
+        "x-emc2": { "hint": "DTED cells and GeoTIFF files: an absolute path, or one under %emcc%/" }
       },
       "refractionCoefficient": {
         "title": "Refraction coefficient",

@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -51,7 +52,9 @@ import org.slf4j.LoggerFactory;
  * ADR-0018). For each change request it checks the model rules the schema cannot express (rules
  * 1-8 and 10-18 in {@code model/README.md}), applies extension ownership, assigns the version and
  * the gapless sequence number, and answers exactly once: the change event (published on {@link
- * #CHANGES}) or a change rejection. Last write wins; {@code baseVersion} is recorded only.
+ * #CHANGES}) or a change rejection. Last write wins; {@code baseVersion} is recorded, and used
+ * once: a server part's object update based on an older version keeps the stored layer and style
+ * (CR-0058), so a user's move is not undone by a plugin's late update.
  *
  * <p>Workspaces (ADR-0039, data model 1.2.0): a user's change needs the edit permission of the
  * workspace it is in ({@link Workspaces#editPermission}); a layer stays in its workspace and an
@@ -138,9 +141,13 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
         Set<UUID> layers = layersIn(find.workspaces());
         Predicate<MapObject> filter =
             layers == null ? find.filter() : o -> layers.contains(o.content().layerId()) && find.filter().test(o);
-        List<MapObject> found = area == null
-            ? state.find(filter, find.limit() + 1)
-            : state.find(area, filter, find.limit() + 1);
+        Set<UUID> ids = find.ids();
+        List<MapObject> found;
+        if (ids != null) { // SDK 1.10.0 (C5): at most 500 lookups instead of a scan
+          found = state.find(ids, area == null ? filter : o -> area.matches(o.content().geometry()) && filter.test(o), find.limit() + 1);
+        } else {
+          found = area == null ? state.find(filter, find.limit() + 1) : state.find(area, filter, find.limit() + 1);
+        }
         if (found.size() > find.limit()) {
           find.replyTo().fail("more than " + find.limit() + " objects match");
         } else {
@@ -456,7 +463,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       return reject(request, ChangeRejection.Code.ENTITY_NOT_FOUND,
           "no " + request.entityType().json() + " with id " + request.entityId(), List.of(), now);
     }
-    EntityContent requested = content(request);
+    EntityContent requested = lateKeepsLayerAndStyle(request, content(request), existing, requester);
     EntityContent after = after(request, requested, existing.content());
     ChangeOutcome problem = existing instanceof Layer layer ? layerLock(request, layer, (LayerContent) after, requester, now) : null;
     if (problem == null) {
@@ -477,6 +484,26 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
     Meta meta = new Meta(existing.meta().created(), new Meta.Audit(now, request.source()), existing.meta().externalRef());
     Entity entity = entity(request.entityType(), request.entityId(), version, content, meta);
     return applied(request, Operation.UPDATE, version, existing.version(), entity, content, now);
+  }
+
+  /**
+   * CR-0058 (owner AHL A): a server part's object update based on an older version than the stored
+   * one keeps the stored layer and style, so that a user's move or restyle made meanwhile is not
+   * undone by an update built before the plugin heard of it. The rest applies, last write wins. A
+   * user's update, one based on the stored version and one without {@code baseVersion} apply as sent.
+   */
+  private static EntityContent lateKeepsLayerAndStyle(
+      ChangeRequest request, EntityContent requested, Entity existing, Requester requester) {
+    Long base = request.baseVersion();
+    if (requester instanceof Requester.User || base == null || base >= existing.version()
+        || !(requested instanceof MapObjectContent o) || !(existing.content() instanceof MapObjectContent s)) {
+      return requested;
+    }
+    if (o.layerId().equals(s.layerId()) && Objects.equals(o.style(), s.style())) {
+      return requested;
+    }
+    return new MapObjectContent(o.type(), o.dataType(), o.dataSource(), o.time(), s.layerId(), o.geometry(), o.symbol(),
+        s.style(), o.properties(), o.label(), o.extensions(), o.fieldSets(), o.relations(), o.text(), o.displayClass());
   }
 
   private ChangeOutcome delete(ChangeRequest request, Requester requester, Instant now) {

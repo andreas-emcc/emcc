@@ -42,7 +42,7 @@ import org.jspecify.annotations.Nullable;
  * maxReportsPerSegment} reports, packed into packets that fit the link ({@code 65 535} bytes over
  * TCP, one datagram over UDP). With the link's {@code oneSegmentPerPacket} (T-159; on by default,
  * owner MY) each of these segments goes in a packet of its own instead, in the same order: the
- * mission once per report, the job when due, then each dwell segment. The link's {@code edition} (M9.1) sets
+ * mission and the job when due, then each dwell segment. The link's {@code edition} (M9.1) sets
  * {@code P1}, "30" or "41", and in Edition 4 a packet without a dwell has {@code P10} 0. Pure; it lives in the
  * link's worker.
  *
@@ -51,7 +51,7 @@ import org.jspecify.annotations.Nullable;
  * named in {@link Result#notHeld}. A dwell without a sensor (a sender built before CR-0033,
  * assumption B2) gets "SIM" and seven hex digits of the sensor's id as {@code P8} and "no
  * statement" for the rest. The job's bounding area is the sensor's job area ({@link JobArea}; T-168),
- * else the box round the dwell area, and a changed job area sends the job definition again.
+ * else what the sensor scanned ({@link ScannedArea}, M10), and a changed area sends the job definition again.
  *
  * <p>A revisit's dwells (CR-0040): with the report's {@code Sequence}, {@code D2} is its revisit
  * modulo 65 536, {@code D3} its dwell and {@code D4} its last of the revisit; without one, the
@@ -75,6 +75,23 @@ public final class Sender {
    * a receiver's lag no gap reaches AEDP 3.7's 30 s (M9.1, owner ADQ B; at 30 s they arrived 30.006 s to 43 s apart).
    */
   public static final Duration JOB_EVERY = Duration.ofSeconds(20);
+
+  /**
+   * With one segment per packet, the mission segment goes in a packet of its own this often (M10): well inside the two minutes
+   * the format asks (AEDP 3.3) and the 30 s the guide prefers (A.1.3), and no more often than other senders do.
+   * Before M10 it went before every dwell, which no recording does.
+   */
+  public static final Duration MISSION_EVERY = Duration.ofSeconds(5);
+
+  /** {@code D32.8} of a radar that does not alias: the field's largest value, 655.35 m/s (65 535 cm/s). */
+  public static final double NO_WRAP = 655.35;
+
+  /**
+   * The largest packet a UDP link sends (M10): with the IP and UDP headers it fills one Ethernet frame of 1 500 bytes, so no
+   * datagram is cut into IP fragments on the way, which many networks and receivers drop. A dwell with more reports goes as
+   * several segments ({@link #fitting}).
+   */
+  public static final int UDP_PACKET = 1_472;
 
   /**
    * How deep beyond its near edge a dwell's area goes out, in metres: twice {@code D26}'s 255.99 km
@@ -149,7 +166,14 @@ public final class Sender {
     final String platformId;
     final long jobId;
     int revisit = -1;
+    /** {@code D2} of the sensor's last dwell: another one starts a revisit, and its job definition goes first. */
+    @Nullable Integer lastRevisit;
     @Nullable Instant lastJob;
+    /** The mission segment last sent in a packet of its own, and when: it goes again when it changes, and every {@link #MISSION_EVERY}. */
+    @Nullable Mission mission;
+    @Nullable Instant lastMission;
+    /** What the sensor scanned, for the bounding area of a job without a job area. */
+    final ScannedArea scanned = new ScannedArea();
     /** The job area of the job definition last sent (T-168): a changed one sends the job definition again. */
     Geometry.@Nullable Polygon jobArea;
     boolean missionCut;
@@ -199,6 +223,8 @@ public final class Sender {
     int revisit = sequence == null ? s.revisit : (int) (sequence.revisit() % 65_536);
     int dwellNumber = sequence == null ? 0 : sequence.dwell();
     boolean lastOfRevisit = sequence == null || sequence.lastOfRevisit();
+    boolean newRevisit = s.lastRevisit == null || s.lastRevisit != revisit;
+    s.lastRevisit = revisit;
 
     Position sensor = item.platform();
     DwellArea.Fields area = DwellArea.of(item.area(), sensor);
@@ -248,29 +274,51 @@ public final class Sender {
     notHeld.addAll(values.notHeld());
     Dwell.Builder dwell = Dwell.of(revisit, dwellNumber, millis, sensor.latitude(), sensor.longitude(), sensor.altitude() == null ? 0 : sensor.altitude(),
         area.latitude(), area.longitude(), area.rangeHalfExtent(), area.angleHalfExtent()).lastDwell(lastOfRevisit);
-    if (values.reportErrors() && !kept.isEmpty()) {
-      dwell.sensorPositionError(0.0, 0.0, 0.0); // the reports' D32.12 and D32.13 need D12 to D14 (AEDP 3.4.32.12): none stated
+    if (values.reportErrors()) {
+      // The reports' D32.12 to D32.15 need D12 to D14 (AEDP 3.4.32.12): none stated. In every dwell, empty ones too, so that the
+      // sensor's dwells keep one existence mask but for the report bits, as other senders' do (FORMAT-RULES G20)
+      dwell.sensorPositionError(0.0, 0.0, 0.0);
     }
     if (values.track() != null) {
       dwell.sensorMotion(values.track(), values.speed(), 0.0);
     }
+    // D21 to D23 in every dwell (owner, 2026-11-26): the format sends them "only when the platform provides these parameters"
+    // (AEDP 3.4.21), but a receiver of the owner's drops every dwell without them. The platform heads the way it moves, north
+    // when the sensor gives no direction, and lies level: emcc holds no pitch and no roll (FORMAT-RULES G20)
+    dwell.platformAttitude(values.track() == null ? 0.0 : values.track(), 0.0, 0.0);
     dwell.minimumDetectableVelocity(values.dwellMinimumSpeed());
     Dwell body = dwell.build();
 
     var lead = new ArrayList<Segment>();
-    lead.add(Mission.on(day, 255, cut(plan, MISSION_PLAN), "emcc"));
-    // The job definition: before the sensor's first dwell, with the next dwell when its job area changes (AEDP 3.7: the actual
-    // area whenever it differs; T-168), and at least every 20 s (JOB_EVERY)
+    // The mission: in every packet that holds several segments (the guide's ideal, A.1.3). In packets of their own, with one
+    // segment per packet: before the sensor's first dwell, when it changes, and every 5 s (MISSION_EVERY), not before every dwell
+    Mission missionSegment = Mission.on(day, 255, cut(plan, MISSION_PLAN), "emcc");
+    if (!settings.oneSegmentPerPacket() || !missionSegment.equals(s.mission) || s.lastMission == null
+        || !item.time().isBefore(s.lastMission.plus(MISSION_EVERY))) {
+      s.mission = missionSegment;
+      s.lastMission = item.time();
+      lead.add(missionSegment);
+    }
+    // The job definition: before the first dwell of every revisit, with the next dwell when its area changes (AEDP 3.7: "the
+    // actual scanned area when the scanned area differs"; T-168), and at least every 20 s (JOB_EVERY). Its bounding area is the
+    // sensor's job area, else what the sensor scanned (ScannedArea)
     Geometry.Polygon jobArea = item.sensor() == null ? null : item.sensor().jobArea();
-    if (s.lastJob == null || !item.time().isBefore(s.lastJob.plus(JOB_EVERY)) || !Objects.equals(jobArea, s.jobArea)) {
+    boolean areaChanged = jobArea != null ? !jobArea.equals(s.jobArea) : s.scanned.add(item.area(), newRevisit) || s.jobArea != null;
+    if (s.lastJob == null || newRevisit || areaChanged || !item.time().isBefore(s.lastJob.plus(JOB_EVERY))) {
       s.lastJob = item.time();
       s.jobArea = jobArea;
-      JobArea.Corners corners = JobArea.of(jobArea, item.area());
-      if (corners.boxed() && !s.jobAreaBoxed) {
-        s.jobAreaBoxed = true;
-        notHeld.add("J6"); // J6-J13 hold a convex four-corner area only: its box goes (owner, 2026-11-10)
+      List<Position> corners;
+      if (jobArea == null) {
+        corners = s.scanned.send();
+      } else {
+        JobArea.Corners tasked = JobArea.of(jobArea, item.area());
+        if (tasked.boxed() && !s.jobAreaBoxed) {
+          s.jobAreaBoxed = true;
+          notHeld.add("J6"); // J6-J13 hold a convex four-corner area only: its box goes (owner, 2026-11-10)
+        }
+        corners = tasked.corners();
       }
-      lead.add(job(s.jobId, corners.corners(), values));
+      lead.add(job(s.jobId, corners, values));
     }
     List<Dwell> segments = segments(body, reports(sensor, kept, values, notHeld), header, lead);
     return new Result(packets(header, lead, segments), s.platformId, kept.size(), above, beyond, mapped, List.copyOf(notHeld), missionCut);
@@ -278,33 +326,51 @@ public final class Sender {
 
   /**
    * The reports of the kept detections: full precision, {@code D32.6} with an altitude, {@code D32.7} with a speed and direction,
-   * {@code D32.12} and {@code D32.13} from the sensor. A height or radial speed its {@code S16} cannot hold is left out and named in
+   * with {@code D32.8} ({@link #NO_WRAP}). A height or radial speed its {@code S16} cannot hold is left out and named in
    * {@code notHeld} (the ACA's R3), never clamped.
+   *
+   * <p><b>The four uncertainties go together</b> (owner, 2026-11-25; AEDP 3.4.32.12 to 3.4.32.15: each "shall be sent with" the
+   * other three, {@code D32.14} only with {@code D32.6} and {@code D32.15} only with {@code D32.7}; a validator and the accepted
+   * recordings read that as all four or none). When the sensor states its range and cross-range errors, a report with a radial
+   * speed carries {@code D32.12} and {@code D32.13} from the sensor, {@code D32.14} 0 m and {@code D32.15} 0 cm/s (the simulator
+   * states neither, and adds no error to them), and a height: its altitude, else 0. A report without a radial speed, or whose
+   * height is not held, carries none of the four.
    */
   private static List<TargetReport> reports(Position sensor, List<ChannelItem.Detection> detections, SensorFields values, Set<String> notHeld) {
     var reports = new ArrayList<TargetReport>(detections.size());
     for (int i = 0; i < detections.size(); i++) {
       MapObjectContent c = detections.get(i).content();
       Position at = at(detections.get(i));
-      var r = TargetReport.at(at.latitude(), at.longitude()).index(i).classification(SimulatedClass.of(c.symbol())).classificationProbability(100)
-          .slantRangeError(values.reportRangeError()).crossRangeError(values.reportCrossRangeError());
+      var r = TargetReport.at(at.latitude(), at.longitude()).index(i).classification(SimulatedClass.of(c.symbol())).classificationProbability(100);
+      boolean height = false;
       if (at.altitude() != null) {
         long metres = Math.round(at.altitude());
         if (metres >= Short.MIN_VALUE && metres <= Short.MAX_VALUE) {
           r.height((int) metres);
+          height = true;
         } else {
           notHeld.add("D32.6");
         }
       }
+      boolean radial = false;
       Modifiers m = c.symbol() == null ? null : c.symbol().modifiers();
       if (m != null && m.speed() != null && m.direction() != null) {
         double bearing = Geodesy.inverse(sensor, at).initialAzimuth();
         long cms = Math.round(m.speed() * Math.cos(Math.toRadians(m.direction() - bearing)) * 100); // away from the sensor positive
         if (cms >= Short.MIN_VALUE && cms <= Short.MAX_VALUE) {
-          r.radialVelocity(cms / 100.0);
+          // "If field D32.7 is sent, then field D32.8 shall also be sent" (AEDP 3.4.32.7): a simulated radar does not alias, so the
+          // largest D32.8 goes, as the simulators among the owner's recordings send it
+          r.radialVelocity(cms / 100.0).wrapVelocity(NO_WRAP);
+          radial = true;
         } else {
           notHeld.add("D32.7");
         }
+      }
+      if (values.reportErrors() && radial && (height || at.altitude() == null)) {
+        if (!height) {
+          r.height(0); // D32.14 goes only with D32.6: a detection without an altitude is sent on the ellipsoid
+        }
+        r.slantRangeError(values.reportRangeError()).crossRangeError(values.reportCrossRangeError()).heightError(0).radialVelocityError(0.0);
       }
       reports.add(r.build());
     }
@@ -323,7 +389,7 @@ public final class Sender {
     }
     var groups = new LinkedHashMap<String, List<TargetReport>>();
     for (TargetReport r : reports) {
-      groups.computeIfAbsent((r.height() != null) + "/" + (r.radialVelocity() != null), k -> new ArrayList<>()).add(r);
+      groups.computeIfAbsent((r.height() != null) + "/" + (r.radialVelocity() != null) + "/" + (r.slantRangeError() != null), k -> new ArrayList<>()).add(r);
     }
     var out = new ArrayList<Dwell>();
     for (List<TargetReport> group : groups.values()) {

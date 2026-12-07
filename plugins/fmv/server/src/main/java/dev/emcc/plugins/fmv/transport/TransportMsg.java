@@ -62,9 +62,14 @@ public sealed interface TransportMsg extends Message {
   /** Twice a second: the writes, the stale marks and the rates. */
   record Tick() implements TransportMsg {}
 
-  /** The output links' lines for the plugin's status, from their worker (brief section 10.7), and whether one cannot render. */
-  record OutputStatus(java.util.List<String> lines, boolean degraded) implements TransportMsg {
+/**
+   * The output links' parts of the plugin's status, from their worker (brief section 10.7): those with
+   * a fault first (a problem, a link that cannot render, a WMS that does not work), so that the
+   * status's "… and N more" never hides them (M10); and whether one cannot render.
+   */
+  record OutputStatus(java.util.List<String> faults, java.util.List<String> lines, boolean degraded) implements TransportMsg {
     public OutputStatus {
+      faults = java.util.List.copyOf(faults);
       lines = java.util.List.copyOf(lines);
     }
   }

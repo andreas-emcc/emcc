@@ -1,0 +1,272 @@
+{
+  "description": "The private demo build's set-up (tools/demo/demo-build.mjs; owner AGI–AGP, 2026-11-24). Ports are the ESA's replay manager's and TAK Server's defaults on this computer (external/replay, external/tak-server).",
+  "scenes": [
+    "scenario.json",
+    "exercise.json"
+  ],
+  "settings": {
+    "ais": {
+      "links": [
+        {
+          "name": "ais",
+          "mode": "tcp-client",
+          "host": "127.0.0.1",
+          "port": 8110,
+          "targetLayer": {
+            "name": "AIS"
+          },
+          "enabled": true
+        }
+      ]
+    },
+    "adsb": {
+      "links": [
+        {
+          "name": "adsb",
+          "host": "127.0.0.1",
+          "port": 30003,
+          "targetLayer": {
+            "name": "ADS-B"
+          },
+          "enabled": true
+        }
+      ]
+    },
+    "cot": {
+      "links": [
+        {
+          "name": "tak-plain",
+          "transport": "tcp",
+          "direction": "both",
+          "host": "127.0.0.1",
+          "port": 8087,
+          "targetLayer": {
+            "name": "TAK"
+          },
+          "sourceLayers": [
+            "$layer:Exercise – task force"
+          ],
+          "enabled": true
+        },
+        {
+          "name": "tak-tls",
+          "transport": "tls",
+          "direction": "both",
+          "host": "127.0.0.1",
+          "port": 8089,
+          "tlsCredential": "tak",
+          "targetLayer": {
+            "name": "TAK (TLS)"
+          },
+          "sourceLayers": [
+            "$layer:Exercise – opposing force"
+          ],
+          "enabled": true
+        }
+      ]
+    },
+    "basemap-wms": {
+      "servers": [
+        {
+          "id": "terrestris",
+          "name": "terrestris OSM",
+          "url": "https://ows.terrestris.de/osm/service",
+          "version": "1.3.0"
+        },
+        {
+          "id": "usgs",
+          "name": "USGS The National Map",
+          "url": "https://basemap.nationalmap.gov/arcgis/services/USGSImageryOnly/MapServer/WMSServer",
+          "version": "1.3.0"
+        }
+      ],
+      "backgrounds": [
+        {
+          "id": "terrestris-osm",
+          "name": "OpenStreetMap (terrestris)",
+          "server": "terrestris",
+          "layers": [
+            "OSM-WMS"
+          ],
+          "format": "image/png",
+          "attribution": {
+            "text": "© OpenStreetMap contributors, © terrestris",
+            "url": "https://www.openstreetmap.org/copyright"
+          }
+        },
+        {
+          "id": "usgs-imagery",
+          "name": "US orthophoto (USGS)",
+          "server": "usgs",
+          "layers": [
+            "0"
+          ],
+          "format": "image/jpeg",
+          "attribution": {
+            "text": "USGS The National Map: Orthoimagery",
+            "url": "https://www.usgs.gov/programs/national-geospatial-program/national-map"
+          }
+        }
+      ]
+    },
+    "fmv": {
+      "links": [
+        {
+          "name": "FMV replay",
+          "direction": "in",
+          "mode": "udp",
+          "port": 14611,
+          "targetLayer": {
+            "name": "FMV replay"
+          }
+        },
+        {
+          "name": "UAV video out",
+          "direction": "out",
+          "mode": "udp",
+          "address": "127.0.0.1",
+          "port": 14630,
+          "enabled": true
+        },
+        {
+          "name": "UAV video in",
+          "direction": "in",
+          "mode": "udp",
+          "port": 14630,
+          "targetLayer": {
+            "name": "UAV video"
+          },
+          "enabled": true
+        }
+      ],
+      "wms": {
+        "enabled": true,
+        "url": "https://basemap.nationalmap.gov/arcgis/services/USGSImageryOnly/MapServer/WMSServer",
+        "layer": "0",
+        "crs": "EPSG:4326",
+        "format": "image/jpeg",
+        "tilePixels": 256,
+        "metresPerPixel": 1,
+        "source": "USGS The National Map",
+        "licence": "Public domain (US Government work)"
+      }
+    },
+    "gmti": {
+      "links": [
+        {
+          "name": "gmti-sim-out",
+          "direction": "out",
+          "mode": "udp",
+          "host": "127.0.0.1",
+          "port": 14150,
+          "edition": "edition-3",
+          "enabled": true
+        },
+        {
+          "name": "gmti-sim-in",
+          "direction": "in",
+          "mode": "udp",
+          "listen": {
+            "address": "127.0.0.1",
+            "port": 14150
+          },
+          "targetLayer": {
+            "name": "GMTI"
+          },
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "documents": [
+    {
+      "namespace": "bookmarks",
+      "name": "tree",
+      "content": {
+        "version": 1,
+        "items": [
+          {
+            "type": "bookmark",
+            "id": "demo-sundsvall",
+            "name": "Sundsvall",
+            "mapType": {
+              "projection": "EPSG:3857",
+              "background": "basemap-wms.terrestris-osm"
+            },
+            "center": [
+              17.31,
+              62.39
+            ],
+            "resolution": 20
+          },
+          {
+            "type": "bookmark",
+            "id": "demo-exercise",
+            "name": "Exercise Gotland",
+            "mapType": {
+              "projection": "EPSG:3857",
+              "background": "basemap-wms.terrestris-osm"
+            },
+            "center": [
+              18.55,
+              57.6
+            ],
+            "resolution": 80
+          },
+          {
+            "type": "bookmark",
+            "id": "demo-florida",
+            "name": "UAV video, Florida",
+            "mapType": {
+              "projection": "EPSG:3857",
+              "background": "basemap-wms.usgs-imagery"
+            },
+            "center": [
+              -81.51,
+              28.385
+            ],
+            "resolution": 5
+          }
+        ]
+      }
+    }
+  ],
+  "readme": [
+    "emcc demo build: a release set up for demonstrations. Private: do not publish or pass on.",
+    "",
+    "Start: start_standalone.bat [port] (no login, this computer only).",
+    "",
+    "Set up:",
+    "- AIS in (link ais, 127.0.0.1:8110, layer AIS) and ADS-B in (link adsb, 127.0.0.1:30003, layer ADS-B):",
+    "  the ESA's replay manager on this computer: node external/replay/replay.mjs start ais and start adsb.",
+    "- CoT to TAK Server on this computer: tak-plain (8087) and tak-tls (8089), both in and out.",
+    "  tak-tls needs its client certificate: copy settings\\credentials\\tls-tak.properties and the files it names",
+    "  (the ESA's TAK Server demo certificate) into settings\\credentials\\ by hand. Nothing secret ships here.",
+    "- FMV in from the replay: link 'FMV replay', UDP 14611 (day-h264).",
+    "- Maps: OpenStreetMap through terrestris' WMS and the US orthophoto through USGS' WMS (layer 0), both online.",
+    "- fmv's camera imagery: the USGS orthophoto (public domain), fetched where a camera looks and kept for offline use.",
+    "- GMTI simulation over Sundsvall: the airborne radar Route 3-1 sends to link gmti-sim-out (UDP 127.0.0.1:14150),",
+    "  and gmti-sim-in shows its reports in View (layer GMTI).",
+    "- UAV video over Florida: the camera on Route 1-1 tracks the ground unit and sends to link UAV video out",
+    "  (UDP 127.0.0.1:14630); UAV video in shows it in View (layer UAV video, the FMV panel).",
+    "- To run them: in Simulation, start the routes, and start the camera (a camera starts stopped).",
+    "- Bookmarks: Sundsvall, Exercise Gotland, UAV video, Florida.",
+    "- Height data: the Sundsvall DTED cells in settings\\terrain (SRTM, public domain; water set to 0).",
+    "Everything above needs the services named; without them the links show as not connected."
+  ],
+  "simulation": {
+    "scenario": "fmv-gmti.emcc-scenario.json",
+    "sensorOutputs": [
+      "gmti/gmti-sim-out"
+    ],
+    "cameras": [
+      {
+        "platform": "01a1f44d-f5ba-7f01-91d1-a98b3642a72f",
+        "mode": "trackObject",
+        "target": "01a1f44e-08c4-7aa7-837a-db1160655cfa",
+        "outputLink": "fmv/out-",
+        "overlay": true
+      }
+    ]
+  }
+}

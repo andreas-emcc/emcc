@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import mpegts from 'mpegts.js';
-import { Chip, FloatingWindow, streamUrl, type PluginContext } from '@emc2/plugin-sdk';
+import { ExternalLink, Undo2 } from 'lucide-react';
+import { Chip, FloatingWindow, IconButton, streamUrl, type PluginContext } from '@emc2/plugin-sdk';
 import { formatSize, type StreamInfo } from './model.ts';
+import { BLOCKED_TEXT, canPopOut, openPopOut, PopOutVideo, watchPopOut, type PopOut } from './PopOut.tsx';
 
 /** How long the window waits before it opens the stream again (brief section 6). */
 export const RETRY_MILLISECONDS = 2000;
@@ -63,7 +66,15 @@ export function VideoWindow(props: {
 }) {
   const { ctx, info, onClose } = props;
   const gone = props.gone === true;
-  const video = useRef<HTMLVideoElement>(null);
+  const video = useRef<HTMLVideoElement | null>(null);
+  // the element too, as state, for the pop-out's copy of it (a ref is not read while rendering)
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const videoRef = useCallback((element: HTMLVideoElement | null) => {
+    video.current = element;
+    setVideoElement(element);
+  }, []);
+  const [away, setAway] = useState<PopOut | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [delay, setDelay] = useState<number | null>(null);
   const stream = gone ? undefined : info.stream;
@@ -180,6 +191,22 @@ export function VideoWindow(props: {
     };
   }, [ctx, stream, unplayable]);
 
+  // The pop-out (M10's F7): watched while it is open; closing it brings the video back, and closing this
+  // window, or the page, closes it.
+  useEffect(() => {
+    if (away === null) return undefined;
+    return watchPopOut(away, () => {
+      setAway(null);
+    });
+  }, [away]);
+
+  const playing = stream !== undefined && !unplayable;
+  const popOut = (): void => {
+    const p = openPopOut(info.link, info.title);
+    setBlocked(p === null); // a blocked pop-up leaves the video where it was
+    setAway(p);
+  };
+
   const size = formatSize(info);
   const note = gone
     ? failure(404).text
@@ -188,24 +215,71 @@ export function VideoWindow(props: {
       : stream === undefined
         ? (info.message ?? 'This stream cannot be played.')
         : problem;
+  const label = <Chip tone="neutral" label={info.label === '' ? 'Unlabelled' : info.label} title="The stream's classification" />;
+  const foot = (
+    <div className="fmv-window-foot">
+      <span>{info.format}</span>
+      {size !== undefined && <span>{size}</span>}
+      <span>{delay === null ? 'no delay measured' : `${delay.toFixed(1)} s behind live`}</span>
+    </div>
+  );
   return (
     <FloatingWindow open title={info.title} onClose={onClose} defaultSize={{ width: 640, height: 420 }}>
       <div className="fmv-window">
         <div className="fmv-window-label">
-          <Chip tone="neutral" label={info.label === '' ? 'Unlabelled' : info.label} title="The stream's classification" />
+          {label}
+          {away === null ? (
+            <IconButton
+              icon={ExternalLink}
+              label="Pop out"
+              title={canPopOut() ? 'Pop out: the video in a window of its own' : 'This browser cannot pop out the video'}
+              disabled={!playing || gone || !canPopOut()}
+              onClick={popOut}
+            />
+          ) : (
+            <IconButton
+              icon={Undo2}
+              label="Bring back"
+              title="Bring the video back into this window"
+              onClick={() => {
+                setAway(null);
+              }}
+            />
+          )}
         </div>
-        {note !== null && (
+        {away !== null && (
+          <p className="fmv-window-note" role="status">
+            The video plays in its own window.
+          </p>
+        )}
+        {blocked && away === null && (
+          <p className="fmv-window-note" role="alert">
+            {BLOCKED_TEXT}
+          </p>
+        )}
+        {note !== null && away === null && (
           <p className="fmv-window-note" role="status">
             {note}
           </p>
         )}
-        <video ref={video} className="fmv-window-video" muted autoPlay playsInline />
-        <div className="fmv-window-foot">
-          <span>{info.format}</span>
-          {size !== undefined && <span>{size}</span>}
-          <span>{delay === null ? 'no delay measured' : `${delay.toFixed(1)} s behind live`}</span>
-        </div>
+        {/* the player's element stays here, playing, while the pop-out shows a copy of it: one stream request */}
+        <video ref={videoRef} className={away === null ? 'fmv-window-video' : 'fmv-window-video fmv-window-video-away'} muted autoPlay playsInline />
+        {away === null && foot}
       </div>
+      {away !== null &&
+        createPortal(
+          <div className="fmv-window fmv-popout-window">
+            <div className="fmv-window-label">{label}</div>
+            {note !== null && (
+              <p className="fmv-window-note" role="status">
+                {note}
+              </p>
+            )}
+            <PopOutVideo source={videoElement} />
+            {foot}
+          </div>,
+          away.container,
+        )}
     </FloatingWindow>
   );
 }

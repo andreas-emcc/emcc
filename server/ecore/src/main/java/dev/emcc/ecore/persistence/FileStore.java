@@ -39,7 +39,7 @@ import tools.jackson.databind.JsonNode;
  *
  * <ul>
  *   <li>{@code snapshot.json}: the picture at one sequence number, {@code {"format":
- *       "emc2-picture/1", "dataModel": "1.9.0", "sequenceNo": n, "layers": [...], "objects":
+ *       "emc2-picture/1", "dataModel": "1.11.0", "sequenceNo": n, "layers": [...], "objects":
  *       [...]}}. Replaced atomically: written to a temporary file, then renamed over the old one.
  *       {@code dataModel} is the data model of the snapshot and the journal; M0 wrote none (0.1.0).
  *       A new data directory gets an empty snapshot at once, so a journal without a snapshot is

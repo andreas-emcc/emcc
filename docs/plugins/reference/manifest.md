@@ -41,7 +41,7 @@ Plugin id, string, **required**, the plugin id pattern. Reserved: `emc2`, `emcc`
 Display name, string, **required**, 1 to 128 characters.
 
 ### version
-The plugin's version, semver, **required**. The server part and the web part share it ([ADR-0003](../../adr/0003-plugin-model.md)).
+The plugin's version, semver, **required**. The server part and the web part share it ([ADR-0003](../../adr/0003-plugin-model.md)). From SDK 1.11.0 a server part reads it, as written here, with `context.pluginVersion()`, e.g. for a file or a message that names its release; in tests `FakePluginContext.Builder.pluginVersion` sets it.
 
 ### sdkVersion
 The SDK versions the plugin works with, string, **required**: an exact version, or a range with `^`, `~` or `>=`, npm semver semantics (pattern `^(\^|~|>=)?MAJOR.MINOR.PATCH(-pre)?$`). Write `^1.9.0` to run on 1.9.0 and later 1.x. ECore and the shell each refuse a plugin whose range their SDK does not satisfy. Shared test cases: [`sdk-version-matching.json`](../../../model/examples/sdk-version-matching.json).
@@ -209,7 +209,7 @@ The JSON Schema (draft 2020-12) of the plugin's settings ([settings.md](settings
 
 ## Settings hints
 
-A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys: `kind`, `allowNew`, `enabledWhen`, `visibleWhen`, `groups`, `hint`, `item`, `width`, `unit`; every key is optional, and any other key is wrong. The shell's form ([`schema.ts`](../../../web/shell/src/ui/settings/schema.ts), with the SDK's rules in [`settings-form.ts`](../../../web/plugin-sdk/src/settings-form.ts)) reads them; ECore ignores them. `settingsHintsProblem` checks their shape ([below](#the-hints-check)).
+A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys: `kind`, `allowNew`, `enabledWhen`, `visibleWhen`, `groups`, `hint`, `item`, `width`, `unit`, and from SDK 1.10.0 `field`; every key is optional, and any other key is wrong. The shell's form ([`schema.ts`](../../../web/shell/src/ui/settings/schema.ts), with the SDK's rules in [`settings-form.ts`](../../../web/plugin-sdk/src/settings-form.ts)) reads them; ECore ignores them. `settingsHintsProblem` checks their shape ([below](#the-hints-check)).
 
 ### Hint `kind`: `layer`
 - **Where:** on an object `{ "id"?: string, "name": string }`, or on the item schema of an array of such objects.
@@ -249,8 +249,10 @@ A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys:
 
 ### Hint `enabledWhen`
 - **Where:** on a property of an object (also an array's item schema).
-- **Value:** `{ "property": <a sibling property in the same object>, "in": [1 to 32 strings, numbers or booleans] }`, no other keys.
-- **The form:** while the sibling's value is not in `in`, the field is greyed and read only; its value is kept, saved and validated. An absent sibling counts as its `default`; with neither, the field is enabled. A condition the form cannot use (no such sibling, the field itself, no usable value) is ignored, and the shell logs a warning in the browser console.
+- **Value:** a condition:
+  - `{ "property": <a sibling property in the same object>, "in": [1 to 32 strings, numbers or booleans] }`, no other keys: it holds while the sibling's value is in `in`;
+  - from SDK 1.11.0 (CR-0060), `{ "allOf": [2 to 8 conditions] }`, which holds when all hold, or `{ "anyOf": [2 to 8 conditions] }`, when one does; that one key only, nested at most three levels, the outermost counted. Every leaf names a sibling. Declare `sdkVersion` `^1.11.0`.
+- **The form:** while the condition does not hold, the field is greyed and read only; its value is kept, saved and validated. An absent sibling counts as its `default`; with neither, that leaf holds. A condition the form cannot use (no such sibling, the field itself, no usable value, a compound of the wrong shape; one bad leaf makes the whole condition unusable) is ignored, and the shell logs a warning in the browser console. `settingsConditionHolds(condition, object, properties, self?)` (web SDK) evaluates it: `true`, `false`, or `null` when the form cannot use it.
 ```json
 "tlsCredential": { "type": "string",
   "x-emc2": { "enabledWhen": { "property": "tls", "in": [true] } } }
@@ -261,12 +263,13 @@ A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys:
 - **The form:** hides the field unless the sibling's value is in `in`; the value is kept, saved and validated. Same rules for an absent sibling and an unusable condition (the field shows). With both, the field is hidden first, then greyed. A setting needed only in some cases is required by the schema's own `if`/`then`.
 ```json
 "host": { "type": "string",
-  "x-emc2": { "visibleWhen": { "property": "mode", "in": ["tcp-client", "udp"] } } }
+  "x-emc2": { "visibleWhen": { "anyOf": [ { "property": "mode", "in": ["tcp-client"] },
+    { "allOf": [ { "property": "mode", "in": ["udp"] }, { "property": "direction", "in": ["out"] } ] } ] } } }
 ```
 
 ### Hint `groups`
 - **Where:** on an object: the settings page, a nested object directly on it, an array's item schema, or a nested object directly on that. Not deeper.
-- **Value:** at most 32 `{ "id", "label", "properties", "description"?, "folded"?, "advanced"? }`: `id` unique, `label` not empty, `properties` 1 or more of the object's own properties, each in at most one group, `description` 1 to 512 characters, `folded` and `advanced` booleans.
+- **Value:** at most 32 `{ "id", "label", "properties", "description"?, "folded"?, "advanced"?, "presets"? }`: `id` unique, `label` not empty, `properties` 1 or more of the object's own properties, each in at most one group, `description` 1 to 512 characters, `folded` and `advanced` booleans, `presets` ([below](#hint-presets)).
 - **The form:** sections in this order: the properties in no group, without a heading; the groups that are not advanced, as declared, each `description` under its heading; each nested object in no group, under its `title`; the advanced groups, folded. `folded` starts a group folded. Every group needs a `description` ([the texts rule](#the-texts-rule)).
 ```json
 "x-emc2": { "groups": [{ "id": "timing", "label": "Timing", "description": "When a quiet link reconnects.",
@@ -306,12 +309,33 @@ A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys:
   - `name`: a string property of the items; its value names the row and the side form's head; while it is empty the form says "New link", or "Link 3" for a saved item.
   - `noun`: a lowercase letter, then lowercase letters, spaces and hyphens, at most 32 characters; the form says "Add link", "Delete link?", "New link".
   - `state`: a boolean property of the items, shown as an On or Off chip.
-  - `columns`: up to 6 properties of the items, each once, shown after the name. Default: up to 3 short properties, in schema order.
+  - `columns`: up to 6, shown after the name: a property of the items, or from SDK 1.11.0 (CR-0060) `{ "label": <1 to 32 characters>, "show": [1 to 4 paths] }`, where a path is a JSON Pointer from the item to a property of the items (`/port`) or to one inside an object property (`/listen/port`), not the name, the state or the id. **A cell shows what the side form shows:** "–" where the form hides the field in that row (its `visibleWhen`, or its object's), as for an absent value; a `{ label, show }` column shows the first of its paths the form shows. No field is shown by two columns (`port` counts as `/port`). Default: up to 3 short properties, in schema order. `itemTableColumns(list)` and `itemCell(list, column, item)` (web SDK) give the headers and the cells; `itemColumns(list)`, deprecated from 1.11.0, gives the string columns only.
   - `id`: a string property of the items that holds each item's **stable id**, a lowercase UUID v7. Not the name, the state or a column, and in none of the items' groups. The form makes it with a new item and does not show it; ECore fills in a missing or empty one when it loads the settings and at every change, before it validates, and refuses a change that puts two items of one id in a list. A rename keeps the id. Declare the property `"type": "string", "readOnly": true`; it may be in the items' `required`.
 - **The form:** a table with a side form; each item has its own Save. An array of objects without `item` is a table too, its rows named by the items' or the list's `title`.
 ```json
 "links": { "type": "array", "items": { "type": "object", "properties": { "...": {} } },
-  "x-emc2": { "item": { "name": "name", "noun": "link", "state": "enabled", "columns": ["host", "port"], "id": "id" } } }
+  "x-emc2": { "item": { "name": "name", "noun": "link", "state": "enabled", "id": "id",
+    "columns": ["host", { "label": "Port", "show": ["/port", "/listen/port"] }] } } }
+```
+
+### Hint `presets`
+- **Where:** on a group of `groups` (SDK 1.10.0), a list item's included.
+- **Value:** 1 to 16 `{ "id", "label", "values" }`: `id` lower case words joined by `-`, 1 to 32 characters, unique in the group; `label` 1 to 32 characters; `values` at least one of the group's own properties, each value valid against its schema.
+- **The form:** a Preset drop-down at the group's head, the labels and Custom. It shows the first preset whose values all equal the fields' (an absent field at its `default`), else Custom; nothing else is stored. Choosing a preset sets its fields; while it is shown they are hidden. Custom shows every field and changes nothing. A preset sets its fields whatever their `visibleWhen` or `enabledWhen`.
+```json
+"x-emc2": { "groups": [{ "id": "picture", "label": "Picture", "description": "The frame: a preset, or Custom.",
+  "properties": ["width", "height", "rate", "bitrate"],
+  "presets": [{ "id": "low-bandwidth", "label": "Low-bandwidth downlink", "values": { "width": 640, "height": 360, "rate": 10, "bitrate": 500 } },
+              { "id": "hd", "label": "HD", "values": { "width": 1280, "height": 720, "rate": 25, "bitrate": 4000 } }] }] }
+```
+
+### Hint `field`
+- **Where:** on a property (SDK 1.10.0), a list item's included; not with `enabledWhen`.
+- **Value:** a name, lower case words joined by `-`, 1 to 32 characters.
+- **The form:** the component the plugin's web part registers for the name ([settings.md](settings.md#a-field-the-plugin-draws-sdk-1100)), in the field's place, with its title, hint and description; without one, the field as generated. The value is validated against the property's schema as any other.
+```json
+"source": { "type": "object", "properties": { "url": { "type": "string" }, "layer": { "type": "string" } },
+  "x-emc2": { "field": "wms-source" } }
 ```
 
 ### Standard keywords the form reads
@@ -331,12 +355,13 @@ Exempt: the property an `item.id` names, and the properties inside a field whose
 - `x-emc2` is an object with no key outside the list above;
 - `kind` is `layer`, `colour` or `tls-credential`; `layer` sits on an object of `{id?, name}`; `colour` on a string with the pattern `^#[0-9A-Fa-f]{6}$`; `tls-credential` on a string without `enum` or `pattern`;
 - `allowNew` is a boolean, and only with `kind` `layer`;
-- `enabledWhen` and `visibleWhen` have only `property` and `in`; `property` names a sibling (when the hint is under `properties`), never the field itself; `in` has 1 to 32 strings, numbers or booleans;
-- `groups` sit on an object with `properties`, no deeper than one nested object below the page or an item schema; at most 32; each has a unique `id`, a `label`, only known keys, a `description` of 1 to 512 characters if any, boolean `folded` and `advanced`, and 1 or more of the object's own properties, each in one group only;
+- `enabledWhen` and `visibleWhen` have only `property` and `in`, or (from 1.11.0) only `allOf` or only `anyOf` of 2 to 8 conditions, at most three levels deep; each `property` names a sibling (when the hint is under `properties`), never the field itself; `in` has 1 to 32 strings, numbers or booleans; a problem inside a compound names its place, e.g. `visibleWhen anyOf/1/allOf/0 names nope, not a sibling`;
+- `groups` sit on an object with `properties`, no deeper than one nested object below the page or an item schema; at most 32; each has a unique `id`, a `label`, only known keys, a `description` of 1 to 512 characters if any, boolean `folded` and `advanced`, and 1 or more of the object's own properties, each in one group only; `presets` has 1 to 16 entries with only `id`, `label` and `values`, each `id` of the pattern and unique, each `label` 1 to 32 characters, and `values` of the group's own properties only, each valid by the keywords a settings field uses (`format`, `if` and the like are left to ECore at save);
 - `hint` is 1 to 80 characters;
-- `item` sits on an array of objects with properties; `name` is a string property and `state` a boolean property of the items; `noun` matches `^[a-z][a-z -]{0,31}$`; `columns` has at most 6 properties of the items, each once; `id` is a string property, not the name, the state or a column, and in none of the items' groups;
+- `item` sits on an array of objects with properties; `name` is a string property and `state` a boolean property of the items; `noun` matches `^[a-z][a-z -]{0,31}$`; `columns` has at most 6 entries, each a property of the items or a `{ label, show }` with a label of 1 to 32 characters and 1 to 4 paths as above, no path shown by two columns; `id` is a string property, not the name, the state or a column, and in none of the items' groups;
 - `width` is `short` or `full`;
-- `unit` is 1 to 8 characters, on a number or integer.
+- `unit` is 1 to 8 characters, on a number or integer;
+- `field` is a name of the pattern, 1 to 32 characters, on a property, without `enabledWhen`.
 
 ## Naming
 

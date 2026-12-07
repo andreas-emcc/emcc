@@ -7,6 +7,9 @@ import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.folder.FolderResult;
 import dev.emcc.sdk.folder.FolderResult.Reason;
+import dev.emcc.sdk.folder.GeoTiffReader;
+import dev.emcc.sdk.folder.GeoTiffRegion;
+import dev.emcc.sdk.folder.GeoTiffResult;
 import dev.emcc.sdk.folder.LocalFolder;
 import dev.emcc.sdk.folder.LocalFolders;
 import dev.emcc.sdk.json.JsonObject;
@@ -36,8 +39,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.imageio.stream.ImageInputStream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,6 +71,11 @@ import org.slf4j.LoggerFactory;
  * <p><b>Texts:</b> a result's message, and every log line, names the folder's id and the relative
  * path, never the absolute path (ADR-0030; the ACA's review of part 6), and never an exception's
  * message, which would name it.
+ *
+ * <p><b>GeoTIFF</b> (SDK 1.10.0, CR-0056 part 3): {@code geoTiffInfo} and {@code readGeoTiff} take the same path as
+ * {@code read} (confinement, the call's slot, its timeout, one result), and hand the file to the SDK's {@link
+ * GeoTiffReader} as a {@link ChannelImageInputStream} over a channel opened as {@code read} opens one (owner, in the
+ * CDA's session), so that the timeout's interrupt stops a hung read. The folder's reasons keep their names.
  */
 final class PluginLocalFolders implements LocalFolders {
 
@@ -283,10 +293,68 @@ final class PluginLocalFolders implements LocalFolders {
       }
       call(relativePath, "read", timeout, target, toMessage, () -> doRead(this, relativePath, offset, length));
     }
+
+    @Override
+    public <M extends Message> void geoTiffInfo(
+        String relativePath, Duration timeout, WorkerRef<M> target, Function<GeoTiffResult, ? extends M> toMessage) {
+      Objects.requireNonNull(relativePath, "relativePath");
+      call(relativePath, "GeoTIFF info", timeout, target, toMessage, () -> doGeoTiff(this, relativePath, in -> GeoTiffReader.info(in, relativePath)),
+          (reason, message) -> geoTiffFailed(relativePath, reason, message));
+    }
+
+    @Override
+    public <M extends Message> void readGeoTiff(String relativePath, GeoTiffRegion region, Duration timeout, WorkerRef<M> target,
+        Function<GeoTiffResult, ? extends M> toMessage) {
+      Objects.requireNonNull(relativePath, "relativePath");
+      Objects.requireNonNull(region, "region");
+      call(relativePath, "GeoTIFF read", timeout, target, toMessage,
+          () -> doGeoTiff(this, relativePath, in -> GeoTiffReader.read(in, relativePath, region)),
+          (reason, message) -> geoTiffFailed(relativePath, reason, message));
+    }
   }
 
+  /** A folder reason as a GeoTIFF call's answer: the reason of the same name. */
+  static GeoTiffResult.Failed geoTiffFailed(String path, Reason reason, String message) {
+    return new GeoTiffResult.Failed(path, GeoTiffResult.Reason.valueOf(reason.name()), message);
+  }
+
+  /**
+   * SDK 1.10.0: a GeoTIFF call on the file at {@code relativePath}: resolved and opened as {@link #doRead} does, then
+   * decoded by the SDK's reader, which reads only from the stream.
+   */
+  private static GeoTiffResult doGeoTiff(Folder folder, String relativePath, Function<ImageInputStream, GeoTiffResult> decode) {
+    switch (resolve(folder, relativePath)) {
+      case Refused r -> {
+        return geoTiffFailed(relativePath, r.failure().reason(), r.failure().message());
+      }
+      case Inside in -> {
+        if (in.attributes().isDirectory()) {
+          return geoTiffFailed(relativePath, Reason.WRONG_KIND, relativePath + " is a directory, not a file");
+        }
+        try (var stream = new ChannelImageInputStream(Files.newByteChannel(in.path(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+          return decode.apply(stream);
+        } catch (ClosedByInterruptException e) { // opening only: the reader answers an interrupted read as IO, too late to count
+          // once the timeout has delivered TIMEOUT
+          return geoTiffFailed(relativePath, Reason.TIMEOUT, "the read was stopped");
+        } catch (IOException | SecurityException | UnsupportedOperationException e) {
+          return geoTiffFailed(relativePath, Reason.IO, "cannot read " + relativePath);
+        }
+      }
+    }
+  }
+
+  /** {@code list} and {@code read}: a {@link FolderResult}. */
   private <M extends Message> void call(String path, String operation, Duration timeout, WorkerRef<M> target,
       Function<FolderResult, ? extends M> toMessage, Supplier<FolderResult> work) {
+    call(path, operation, timeout, target, toMessage, work, (reason, message) -> new FolderResult.Failed(path, reason, message));
+  }
+
+  /**
+   * One call of any kind: {@code failed} makes its kind's answer for a folder reason (SDK 1.10.0: a GeoTIFF call's
+   * {@link GeoTiffResult.Failed}, the reason of the same name).
+   */
+  private <R, M extends Message> void call(String path, String operation, Duration timeout, WorkerRef<M> target,
+      Function<R, ? extends M> toMessage, Supplier<R> work, BiFunction<Reason, String, R> failed) {
     Objects.requireNonNull(timeout, "timeout");
     Objects.requireNonNull(toMessage, "toMessage");
     WorkerHandle<M> handle = PluginWorkers.handleOf(Objects.requireNonNull(target, "target"));
@@ -297,10 +365,10 @@ final class PluginLocalFolders implements LocalFolders {
       LOG.warn("Plugin {}: dropped a folder {} made from a fenced thread", pluginId, operation);
       return;
     }
-    Result<M> result = new Result<>(handle, toMessage);
+    Result<R, M> result = new Result<>(handle, toMessage);
     if (inFlight.incrementAndGet() > LocalFolder.MAX_CONCURRENT_CALLS) {
       inFlight.decrementAndGet();
-      result.complete(new FolderResult.Failed(path, Reason.BUSY, LocalFolder.MAX_CONCURRENT_CALLS + " calls are in progress"));
+      result.complete(failed.apply(Reason.BUSY, LocalFolder.MAX_CONCURRENT_CALLS + " calls are in progress"));
       return;
     }
     // From here on the slot is given back once, by the first of the result and the timeout.
@@ -314,7 +382,7 @@ final class PluginLocalFolders implements LocalFolders {
     Cancellable timer;
     try {
       timer = runtime.schedule(timeout, () -> {
-        if (result.complete(new FolderResult.Failed(path, Reason.TIMEOUT, "no result within " + timeout), release)) {
+        if (result.complete(failed.apply(Reason.TIMEOUT, "no result within " + timeout), release)) {
           Thread t = running.get();
           if (t != null) {
             t.interrupt(); // a file channel read gives up on an interrupt (ClosedByInterruptException)
@@ -323,18 +391,18 @@ final class PluginLocalFolders implements LocalFolders {
       });
     } catch (RuntimeException e) {
       release.run();
-      result.complete(new FolderResult.Failed(path, Reason.IO, "could not start the " + operation));
+      result.complete(failed.apply(Reason.IO, "could not start the " + operation));
       return;
     }
     try {
       io.execute(() -> {
         running.set(Thread.currentThread());
-        FolderResult outcome;
+        R outcome;
         try {
           outcome = result.isDone() ? null : work.get();
         } catch (RuntimeException e) {
           LOG.warn("Plugin {}: a folder {} of {} failed: {}", pluginId, operation, path, e.getClass().getSimpleName());
-          outcome = new FolderResult.Failed(path, Reason.IO, "the " + operation + " failed");
+          outcome = failed.apply(Reason.IO, "the " + operation + " failed");
         } finally {
           running.set(null);
           Thread.interrupted(); // a late interrupt from the timer stays with this task
@@ -347,7 +415,7 @@ final class PluginLocalFolders implements LocalFolders {
     } catch (RejectedExecutionException e) { // the runtime is closing
       timer.cancel();
       release.run();
-      result.complete(new FolderResult.Failed(path, Reason.IO, "ECore is stopping"));
+      result.complete(failed.apply(Reason.IO, "ECore is stopping"));
     }
   }
 
@@ -492,12 +560,12 @@ final class PluginLocalFolders implements LocalFolders {
   }
 
   /** Delivers the one result of a call, mapped inside the target worker. */
-  private final class Result<M extends Message> {
+  private final class Result<R, M extends Message> {
     private final WorkerHandle<M> target;
-    private final Function<FolderResult, ? extends M> toMessage;
+    private final Function<R, ? extends M> toMessage;
     private final AtomicBoolean done = new AtomicBoolean();
 
-    Result(WorkerHandle<M> target, Function<FolderResult, ? extends M> toMessage) {
+    Result(WorkerHandle<M> target, Function<R, ? extends M> toMessage) {
       this.target = target;
       this.toMessage = toMessage;
     }
@@ -507,7 +575,7 @@ final class PluginLocalFolders implements LocalFolders {
     }
 
     /** Returns false if a result was already delivered. */
-    boolean complete(FolderResult result) {
+    boolean complete(R result) {
       return complete(result, () -> {});
     }
 
@@ -516,7 +584,7 @@ final class PluginLocalFolders implements LocalFolders {
      * gives the call's slot back, and then delivers, so a plugin that calls again as soon as it has
      * the result finds the slot free.
      */
-    boolean complete(FolderResult result, Runnable beforeDelivery) {
+    boolean complete(R result, Runnable beforeDelivery) {
       if (!done.compareAndSet(false, true)) {
         return false;
       }

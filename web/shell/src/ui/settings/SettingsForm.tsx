@@ -14,7 +14,7 @@ import type { KnownLayers } from '../../layers/known.ts';
 import type { Answer, Problem } from './api.ts';
 import type { CredentialNames } from './credentials.ts';
 import type { Drafts } from './drafts.ts';
-import { FormContext, type FormContextValue } from './form-context.ts';
+import { FormContext, type DrawnFields, type FormContextValue } from './form-context.ts';
 import { FieldEditor, Properties } from './SchemaForm.tsx';
 import { SaveFoot } from './SaveFoot.tsx';
 import { changedValues, sameJson, valueAt, type Field, type Json, type JsonObject } from './schema.ts';
@@ -36,6 +36,8 @@ export interface SettingsFormProps {
   readonly creator?: LayerCreator;
   /** ADR-0062 (M9 C3): the TLS credentials' names its `tls-credential` fields offer; without, they are text fields. */
   readonly credentials?: CredentialNames;
+  /** SDK 1.10.0 (CR-0056 part 2): the fields the plugin draws; without, every field is generated. */
+  readonly drawn?: DrawnFields;
   /**
    * T-203 part D: where the form's values are in the plugin's settings (a list item's `/links/2`),
    * so that the server's problems, which name the whole settings, reach the item's inputs; default
@@ -61,7 +63,7 @@ interface Outcome {
 /** A problem as the list says it: never with a regular expression (the MCA's fix 1; the input says it with an example). */
 const plain = (problem: string): string => (/regex/i.test(problem) ? 'is not in the expected form' : problem);
 
-export function SettingsForm({ draftKey, field, current, drafts, save, reset, layers, creator, credentials, at = '', saveLabel, start, onOutcome, onSaved }: SettingsFormProps) {
+export function SettingsForm({ draftKey, field, current, drafts, save, reset, layers, creator, credentials, drawn, at = '', saveLabel, start, onOutcome, onSaved }: SettingsFormProps) {
   const idPrefix = useId().replace(/:/g, '');
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
   const [busy, setBusy] = useState(false);
@@ -96,8 +98,9 @@ export function SettingsForm({ draftKey, field, current, drafts, save, reset, la
       layers: layers ?? null,
       creator: creator ?? null,
       credentials: credentials ?? null,
+      drawn: drawn ?? null,
     };
-  }, [idPrefix, outcome, invalid, markInvalid, layers, creator, credentials]);
+  }, [idPrefix, outcome, invalid, markInvalid, layers, creator, credentials, drawn]);
 
   const edit = (value: Json | undefined) => {
     const next = value ?? {};

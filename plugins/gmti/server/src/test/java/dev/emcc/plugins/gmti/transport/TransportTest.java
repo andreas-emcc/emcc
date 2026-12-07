@@ -139,7 +139,7 @@ class TransportTest {
     outgoing("sensor-1", packet(2), packet(3));
     assertThat(receive(peer)).isEqualTo(packet(2));
     assertThat(receive(peer)).isEqualTo(packet(3));
-    awaitStatus("up, 1 dwells sent a minute, 0 dropped");
+    awaitStatus("up, 1 dwells sent in 1 s, 0 dropped"); // the first minute, said so (M10, N4)
   }
 
   // ---------------------------------------------------------------- TCP client

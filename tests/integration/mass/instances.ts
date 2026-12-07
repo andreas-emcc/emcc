@@ -72,7 +72,7 @@ export async function freeUdp(): Promise<number> {
   }
 }
 
-export async function startInstance(index: number, out: string, options: { release: string; tak: boolean }): Promise<Instance> {
+export async function startInstance(index: number, out: string, options: { release: string; tak: boolean; serverArgs?: string[] }): Promise<Instance> {
   const name = String.fromCharCode(65 + index);
   const folders = join(out, 'folders');
   mkdirSync(folders, { recursive: true });
@@ -88,7 +88,7 @@ export async function startInstance(index: number, out: string, options: { relea
     if (installPlugins(run.pluginsDir).length === 0) throw new Error('no assembled plugins in build/plugins (build first: --build)');
     if (options.tak) writeTakCredential(home);
     const logFile = join(out, `instance-${name}.log`);
-    const server = await startServer({ dataDir: run.dataDir, pluginsDir: run.pluginsDir, logFile });
+    const server = await startServer({ dataDir: run.dataDir, pluginsDir: run.pluginsDir, logFile, extraArgs: options.serverArgs ?? [] });
     if (AVOIDED_PORTS.has(server.port)) {
       await server.stop();
       throw new Error(`instance ${name} got port ${server.port}, which this test must not use`);

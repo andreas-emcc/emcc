@@ -9,7 +9,7 @@
  */
 import {
   appearsIn, VIEW_WORKSPACE, type IconComponent, type Look, type MapPaneOverlay, type MapViewMount, type Notification, type Pane,
-  pluginCategory, type PluginCategory, type PluginState, type PluginStatus, type SettingsPanel, type TopBarItem, type Unsubscribe, type WorkspaceInfo,
+  pluginCategory, type PluginCategory, type PluginState, type PluginStatus, type SettingsField, type SettingsPanel, type TopBarItem, type Unsubscribe, type WorkspaceInfo,
 } from '@emc2/plugin-sdk';
 import type { ComponentType } from 'react';
 import type { LiveState } from '../live/connection.ts';
@@ -88,6 +88,17 @@ export interface SettingsPanelEntry {
   readonly failed: string | null;
 }
 
+/**
+ * SDK 1.10.0 (CR-0056 part 2): a settings field a plugin's web part draws (`ctx.ui.addSettingsField`), in its own
+ * generated form, for the properties marked `x-emc2.field` with its name.
+ */
+export interface SettingsFieldEntry {
+  /** New for each registration, so a replaced component mounts afresh and an old undo does nothing. */
+  readonly key: string;
+  readonly pluginId: string;
+  readonly field: SettingsField;
+}
+
 /** The clock's time (ADR-0031 point 1): UTC by default, local time by the user's choice. */
 export type ClockMode = 'utc' | 'local';
 
@@ -130,6 +141,8 @@ export interface ShellView {
   readonly topBarItems: readonly TopBarEntry[];
   /** The plugins' own settings panels, one per plugin at most. */
   readonly settingsPanels: readonly SettingsPanelEntry[];
+  /** SDK 1.10.0: the settings fields the plugins draw, one per plugin and name. */
+  readonly settingsFields: readonly SettingsFieldEntry[];
   readonly clock: ClockMode;
   /**
    * The time control's state (ADR-0045; `time/choice.ts`): null until it is first opened, which is
@@ -176,7 +189,7 @@ const byOrder = (a: { readonly order?: number | undefined }, aSeq: number, b: { 
 export class ShellStore {
   private view: ShellView = {
     plugins: [], panels: [], layout: layouts.DEFAULT_LAYOUT, workspaces: [VIEW_INFO], workspace: VIEW_WORKSPACE, reveal: null,
-    topBarItems: [], settingsPanels: [], clock: 'utc', time: null, look: DEFAULT_CHOICE, installationLook: BUILT_IN_LOOK, overlays: [], mapView: null,
+    topBarItems: [], settingsPanels: [], settingsFields: [], clock: 'utc', time: null, look: DEFAULT_CHOICE, installationLook: BUILT_IN_LOOK, overlays: [], mapView: null,
     notifications: [], live: 'closed', fatal: null, login: null, tab: 'view', settingsEntry: null, setupProblem: null,
   };
   /** Every panel and overlay registered, of every workspace; the view holds the shown workspace's. */
@@ -354,6 +367,16 @@ export class ShellStore {
     };
   }
 
+  /** SDK 1.10.0: a settings field the plugin draws; a second one of the name replaces the first. The undo brings the generated input back. */
+  addSettingsField(pluginId: string, field: SettingsField): Unsubscribe {
+    const key = `${pluginId}/field/${field.name}/${String(++this.seq)}`;
+    const others = this.view.settingsFields.filter((f) => f.pluginId !== pluginId || f.field.name !== field.name);
+    this.update({ settingsFields: [...others, { key, pluginId, field }] });
+    return () => {
+      if (this.view.settingsFields.some((f) => f.key === key)) this.update({ settingsFields: this.view.settingsFields.filter((f) => f.key !== key) });
+    };
+  }
+
   /** The panel `key` says whether it holds unsaved changes. */
   markSettingsPanelUnsaved(key: string, unsaved: boolean): void {
     this.changeSettingsPanel(key, (p) => (p.unsaved === unsaved ? p : { ...p, unsaved }));
@@ -414,6 +437,7 @@ export class ShellStore {
       panels: this.shownPanels(),
       topBarItems: this.view.topBarItems.filter((t) => t.pluginId !== pluginId),
       settingsPanels: this.view.settingsPanels.filter((p) => p.pluginId !== pluginId),
+      settingsFields: this.view.settingsFields.filter((f) => f.pluginId !== pluginId),
       overlays: this.shownOverlays(),
       mapView: this.view.mapView?.pluginId === pluginId ? null : this.view.mapView,
     });

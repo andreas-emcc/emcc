@@ -13,7 +13,7 @@ describe('projections', () => {
   it('registers the default projections without problems', () => {
     const { projections, problems } = registerProjections(DEFAULT_SETTINGS.projections);
     expect(problems).toEqual([]);
-    expect(projections.map((p) => p.def.code)).toEqual(['EPSG:3857', 'EPSG:3413', 'EPSG:3031']);
+    expect(projections.map((p) => p.def.code)).toEqual(['EPSG:3857', 'EPSG:4326', 'EPSG:3413', 'EPSG:3031']);
   });
 
   it('criterion 3: 15° E 60° N lands where it belongs in EPSG:3857 and converts back', () => {
@@ -53,6 +53,24 @@ describe('projections', () => {
     expect(south.wrapsX).toBe(false);
     expect(south.isValid([15, -75])).toBe(true);
     expect(south.isValid([15, 75])).toBe(false);
+  });
+
+  it('criterion 110 (M10, brief function 47): 15° E 60° N is the point (15, 60) in EPSG:4326, the plate carrée, and converts back; the swapped point is another place', () => {
+    const plate = projection('EPSG:4326');
+    const near = (actual: readonly number[] | null, expected: readonly number[]) => {
+      expect(actual?.[0]).toBeCloseTo(expected[0] as number, 9);
+      expect(actual?.[1]).toBeCloseTo(expected[1] as number, 9);
+    };
+    near(plate.forward([15, 60]), [15, 60]); // degrees as map units, x east, y north (latitude ≠ longitude)
+    near(plate.forward([60, 15]), [60, 15]);
+    near(plate.inverse([15, 60]), [15, 60]);
+    near(plate.inverse([-15.5, -62.25]), [-15.5, -62.25]);
+    expect(plate.isValid([15, 60])).toBe(true);
+    expect(plate.isValid([15, -90])).toBe(true); // the poles are on the map
+    expect(plate.def.extent).toEqual([-180, -90, 180, 90]); // the world, 2 to 1
+    expect(plate.wrapsX).toBe(true); // it repeats sideways
+    near(plate.inverse([190, 10]), [-170, 10]); // beyond the antimeridian: the world again, longitude in [-180, 180]
+    expect(plate.inverse([15, 91])).toBeNull(); // north of the pole there is no map
   });
 
   it('puts the central meridian of EPSG:3413 (−45°) on the negative y axis (axis order)', () => {

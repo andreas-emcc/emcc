@@ -654,8 +654,14 @@ final class Sensors {
     return sensor.withType(s.type()).withJobArea(s.jobArea());
   }
 
-  /** The platform's name, cut to 64 characters, or "Ground radar" or "Generic sensor" (functions 29 and 36). */
+  /**
+   * The sensor's own Name (function 51, M10), else its platform's name, cut to 64 characters, or
+   * "Ground radar" or "Generic sensor" (functions 29 and 36).
+   */
   static String name(@Nullable MapObjectContent platform, SensorSettings settings) {
+    if (settings.name() != null) {
+      return settings.name();
+    }
     ObjectProperties p = platform == null ? null : platform.properties();
     String name = p == null || p.name() == null ? "" : p.name().strip();
     if (name.isEmpty()) {

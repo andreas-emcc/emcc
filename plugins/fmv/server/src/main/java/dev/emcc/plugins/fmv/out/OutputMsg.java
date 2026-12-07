@@ -39,6 +39,9 @@ public sealed interface OutputMsg extends Message {
    */
   record Folder(String link, String folder, FolderResult result, int readers) implements OutputMsg {}
 
+  /** A GeoTIFF call's answer for a link's imagery reader (M10 F8), of the readers' generation {@code readers}. */
+  record GeoTiff(String link, dev.emcc.sdk.folder.GeoTiffResult result, int readers) implements OutputMsg {}
+
   /** The compute task's totals, once a second; the bit errors' events and the blocks they damaged (F5). */
   record Rendered(String link, long rendered, long late, long encoderDropped, long encoded, long muxed, long noImagery, double renderMs,
       long bitErrorEvents, long bitErrorBlocks) implements OutputMsg {}
@@ -51,6 +54,18 @@ public sealed interface OutputMsg extends Message {
 
   /** A WMS tile's fetch answer (F2). */
   record WmsFetched(String key, HttpResult result) implements OutputMsg {}
+
+  /** {@code POST /wms/capabilities} (M10 F9): ask the saved server's capabilities and answer with the source. */
+  record WmsCapabilitiesAsked(dev.emcc.sdk.http.EndpointRequest request) implements OutputMsg {}
+
+  /** {@code GET /wms/source} (M10 F9): the last capabilities, the tile counts and F3's reason. */
+  record WmsSourceAsked(dev.emcc.sdk.http.EndpointRequest request) implements OutputMsg {}
+
+  /** The answer to a GetCapabilities call to {@code url} (M10 F9). */
+  record WmsCapabilitiesFetched(String url, HttpResult result) implements OutputMsg {}
+
+  /** The compute task decoded a link's WMS tile: whether it is one colour (M10's F3, "no imagery for the area"). */
+  record WmsLooked(String link, String key, boolean oneColour) implements OutputMsg {}
 
   /** Twice a second: a camera that stopped frees its link, a refused start is tried again, the readers go on. */
   record Tick() implements OutputMsg {}

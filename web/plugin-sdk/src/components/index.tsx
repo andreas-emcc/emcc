@@ -170,11 +170,16 @@ export function TextField(props: {
   readonly autoComplete?: string;
   /** SDK 1.2.0: whether the browser checks the spelling; `false` for codes, names and coordinates. */
   readonly spellCheck?: boolean;
+  /**
+   * SDK 1.10.0 (CR-0056 addendum, AJE A): the label is in the page for screen readers but not shown,
+   * e.g. in a settings field the plugin draws, where the shell shows the property's title.
+   */
+  readonly hideLabel?: boolean;
 }): ReactNode {
   const id = useId();
   return (
     <div className="emc2-field">
-      <label className="emc2-field-label" htmlFor={id}>
+      <label className={cx('emc2-field-label', props.hideLabel === true && 'emc2-visually-hidden')} htmlFor={id}>
         {props.label}
       </label>
       <input
@@ -229,6 +234,11 @@ export function ColorField(props: {
   readonly onCommit?: () => void;
   readonly disabled?: boolean;
   readonly error?: string;
+  /**
+   * SDK 1.10.0 (CR-0056 addendum, AJE A): the label is in the page for screen readers but not shown,
+   * e.g. in a settings field the plugin draws, where the shell shows the property's title.
+   */
+  readonly hideLabel?: boolean;
 }): ReactNode {
   const id = useId();
   const swatch = useRef<HTMLInputElement>(null);
@@ -262,7 +272,7 @@ export function ColorField(props: {
   const error = props.error ?? (invalid && kept !== null ? 'Type a colour as #rrggbb, e.g. #1f3a93' : undefined);
   return (
     <div className="emc2-field">
-      <label className="emc2-field-label" htmlFor={id}>
+      <label className={cx('emc2-field-label', props.hideLabel === true && 'emc2-visually-hidden')} htmlFor={id}>
         {props.label}
       </label>
       <div className="emc2-color-row">
@@ -329,10 +339,15 @@ export function Select<V extends string>(props: {
   readonly options: readonly SelectOption<V>[];
   readonly onChange: (value: V) => void;
   readonly disabled?: boolean;
+  /**
+   * SDK 1.10.0 (CR-0056 addendum, AJE A): the label is in the page for screen readers but not shown,
+   * e.g. in a settings field the plugin draws, where the shell shows the property's title.
+   */
+  readonly hideLabel?: boolean;
 }): ReactNode {
   return (
     <label className="emc2-field">
-      <span className="emc2-field-label">{props.label}</span>
+      <span className={cx('emc2-field-label', props.hideLabel === true && 'emc2-visually-hidden')}>{props.label}</span>
       <select className="emc2-input" value={props.value} disabled={props.disabled} onChange={(e) => props.onChange(e.currentTarget.value as V)}>
         {props.options.map((o) => (
           <option key={o.value} value={o.value} disabled={o.disabled}>
@@ -363,11 +378,16 @@ export function Slider(props: {
   readonly onChange: (value: number) => void;
   readonly format?: (value: number) => string;
   readonly disabled?: boolean;
+  /**
+   * SDK 1.10.0 (CR-0056 addendum, AJE A): the label is in the page for screen readers but not shown,
+   * e.g. in a settings field the plugin draws, where the shell shows the property's title.
+   */
+  readonly hideLabel?: boolean;
 }): ReactNode {
   const shown = props.format?.(props.value) ?? String(props.value);
   return (
     <label className="emc2-field emc2-slider">
-      <span className="emc2-field-label">{props.label}</span>
+      <span className={cx('emc2-field-label', props.hideLabel === true && 'emc2-visually-hidden')}>{props.label}</span>
       <input
         type="range"
         min={props.min}

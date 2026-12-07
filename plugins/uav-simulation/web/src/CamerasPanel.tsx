@@ -3,12 +3,18 @@
 // edit; read only for the others) showing only the chosen mode's fields. The limits are the server's:
 // a value outside them comes back with the server's message at the field (criterion 14). The form's
 // Output lists the channels that take the pose (function 9); one taken by another camera is shown as
-// taken (U10), and a chosen one that is gone stays, as missing (C1, C4).
-import { useEffect, useState } from 'react';
+// taken (U10), and a chosen one that is gone stays, as missing (C1, C4). M10's V1: "New camera" at the
+// list's head (function 15), "Select on map" for Track a point (function 16), and a refused command's
+// message at its field when the form shows that field, else at the top, never lost (function 17).
+// V5: Export and Import of the cameras' file, the import's report, and "Use selection" at the platform
+// of a camera kept with "Platform missing" (function 19).
+import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ConfirmDialog, Notice, Select, TextField } from '@emc2/plugin-sdk';
 import type { Uuid } from '@emc2/plugin-sdk';
-import { cameraName, FRAME_SIZES, linkMark, linkNotice, MODE_LABELS, outputLabel, STATE_LABELS, useCameras } from './cameras.ts';
-import type { CameraInfo, CamerasModel, Failure, Mode, OutputInfo, Settings } from './cameras.ts';
+import { CAMERAS_FILE, cameraName, FRAME_SIZES, linkMark, linkNotice, MODE_LABELS, outputLabel, SOFTNESS_LABELS, STATE_LABELS, useCameras } from './cameras.ts';
+import type { CameraInfo, CamerasModel, Failure, Mode, OutputInfo, SelectedTrack, Settings } from './cameras.ts';
+import { useFieldOfView } from './fieldOfView.ts';
+import type { FieldOfViewModel } from './fieldOfView.ts';
 
 export const CAMERAS_TITLE = 'Cameras';
 
@@ -19,8 +25,33 @@ export interface Rights {
 
 export const EDIT_HINT = 'You may look at the cameras, not change them';
 
+/** Function 15: why the panel's "New camera" is off. */
+export const SELECT_TRACK_HINT = 'Select one track in Simulation first';
+
+/** Function 19: why Export is off. */
+export const NO_CAMERAS_HINT = 'No cameras to export';
+
+/** Function 19: why Start is off for a camera kept with "Platform missing". */
+export const PLATFORM_MISSING_HINT = "The platform is missing: select a track, then Use selection in the camera's form";
+
+/** Function 19: saves `text` as a file in the browser's downloads, as the simulator's scenario does. */
+export function download(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Function 16: a picked point's degrees are kept to 6 decimals, about 0.1 m. */
+function rounded(degrees: number): string {
+  return String(Math.round(degrees * 1e6) / 1e6);
+}
+
 const MODE_OPTIONS = (Object.keys(MODE_LABELS) as Mode[]).map((m) => ({ value: m, label: MODE_LABELS[m] }));
 const SIZE_OPTIONS = FRAME_SIZES.map((s) => ({ value: s, label: s.replace('x', ' × ') }));
+const SOFTNESS_OPTIONS = SOFTNESS_LABELS.map((label, value) => ({ value: String(value), label }));
 
 /** A number field of the form: the key the server knows it by, its label and unit. */
 interface NumberField {
@@ -125,23 +156,92 @@ function number(text: string): number | null {
   return text.trim() === '' || !Number.isFinite(n) ? null : n;
 }
 
-export function CamerasPanel(props: { readonly model: CamerasModel; readonly rights: Rights }) {
+export function CamerasPanel(props: { readonly model: CamerasModel; readonly rights: Rights; readonly fieldOfView: FieldOfViewModel }) {
   const { model, rights } = props;
   const state = useCameras(model);
+  const file = useRef<HTMLInputElement>(null);
+  const fieldOfView = useFieldOfView(props.fieldOfView);
   useEffect(() => model.watch(), [model]);
   const open = state.cameras?.find((c) => c.id === state.open) ?? null;
+  // Function 17: a failure the open form does not show (no field, another camera, or New camera's) is shown here.
+  const failure = state.failure;
+  const atTop = failure !== null && (failure.field === null || open === null || failure.camera !== open.id);
+  const track = state.track;
+  const onTrack = track === null ? undefined : state.cameras?.find((c) => c.platform === track.id);
+  const trackName = track?.name ?? 'the selected track';
 
   return (
     // SDK 1.8.0 part C: the shell's head shows the title, so the panel shows no inner heading.
     <section className="uav-simulation-frame" aria-label={CAMERAS_TITLE}>
       <div className="uav-simulation-panel">
-        {rights.edit ? null : <Notice>{EDIT_HINT}</Notice>}
+        {rights.edit ? (
+          // Function 15: as the simulator's "New sensor"; a track that has a camera opens it (U2).
+          <div className="uav-simulation-buttons">
+            <Button
+              disabled={track === null || state.busy}
+              title={track === null ? SELECT_TRACK_HINT : onTrack === undefined ? `Make a camera on ${trackName}` : `Open the camera on ${trackName}`}
+              onClick={() => {
+                if (track === null) return;
+                if (onTrack === undefined) void model.newCamera(track.id);
+                else model.openCamera(onTrack.id);
+              }}
+            >
+              New camera
+            </Button>
+            {/* Function 19: the cameras' own file (Q12 A). */}
+            <Button
+              disabled={state.busy || state.cameras === null || state.cameras.length === 0}
+              title={state.cameras?.length === 0 ? NO_CAMERAS_HINT : 'Save every camera to a file'}
+              onClick={() => {
+                void model.exportCameras().then((text) => {
+                  if (text !== null) download(CAMERAS_FILE, text);
+                });
+              }}
+            >
+              Export
+            </Button>
+            <Button disabled={state.busy} title="Add the cameras of a file" onClick={() => file.current?.click()}>
+              Import
+            </Button>
+            <input
+              ref={file}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Cameras file"
+              hidden
+              onChange={(e) => {
+                const chosen = e.currentTarget.files?.[0];
+                e.currentTarget.value = '';
+                if (chosen !== undefined) void model.importCameras(chosen);
+              }}
+            />
+          </div>
+        ) : (
+          <Notice>{EDIT_HINT}</Notice>
+        )}
+        {/* Function 18: for every user, read-only ones too, since it changes nothing shared. */}
+        <Checkbox
+          label="Show fields of view"
+          checked={fieldOfView.show}
+          onChange={(on) => {
+            props.fieldOfView.setShow(on);
+          }}
+        />
         {state.readError === null ? null : <Notice severity="warning">{state.readError}</Notice>}
-        {state.failure !== null && state.failure.field === null ? <Notice severity="error">{state.failure.message}</Notice> : null}
+        {failure !== null && atTop ? <Notice severity="error">{failure.message}</Notice> : null}
+        {state.report === null ? null : (
+          <Notice severity={state.report.lines.some((l) => l.missing.length > 0) ? 'warning' : 'info'}>
+            <div>Imported {state.report.lines.length === 1 ? '1 camera' : `${String(state.report.lines.length)} cameras`}, each stopped:</div>
+            <ul aria-label="Imported cameras">
+              {state.report.lines.map((l) => <li key={l.camera}>{l.text}</li>)}
+            </ul>
+            <Button onClick={() => { model.closeReport(); }}>Close</Button>
+          </Notice>
+        )}
         {state.cameras === null ? (
           state.readError === null ? <p className="uav-simulation-muted">Loading the cameras…</p> : null
         ) : state.cameras.length === 0 ? (
-          <p className="uav-simulation-muted">No cameras. Right-click a track of the simulation and choose New camera.</p>
+          <p className="uav-simulation-muted">No cameras. Select one track in Simulation, then choose New camera.</p>
         ) : (
           <ul className="uav-simulation-list" aria-label="Cameras">
             {state.cameras.map((c) => (
@@ -150,7 +250,9 @@ export function CamerasPanel(props: { readonly model: CamerasModel; readonly rig
                   {cameraName(c)}
                 </Button>
                 <span className="uav-simulation-state">{STATE_LABELS[c.state]}</span>
-                <span className="uav-simulation-muted">
+                {/* What the output link says, ready ones included (e.g. fmv's "WMS: …"), on hover: a mouse-only convenience.
+                    The form's notice (role status) shows it to every user, keyboard and screen readers included. */}
+                <span className="uav-simulation-muted" title={linkNotice(c)?.text}>
                   {MODE_LABELS[c.settings.mode]} · {outputLabel(c)}
                 </span>
                 {rights.run ? (
@@ -158,8 +260,14 @@ export function CamerasPanel(props: { readonly model: CamerasModel; readonly rig
                     <Button disabled={state.busy} onClick={() => void model.stop(c.id)}>Stop</Button>
                   ) : (
                     <Button
-                      disabled={state.busy || c.state === 'platformGone'}
-                      title={c.state === 'platformGone' ? 'The platform is gone: choose New camera on another track' : 'Start the camera'}
+                      disabled={state.busy || c.state === 'platformGone' || c.state === 'platformMissing'}
+                      title={
+                        c.state === 'platformGone'
+                          ? 'The platform is gone: choose New camera on another track'
+                          : c.state === 'platformMissing'
+                            ? PLATFORM_MISSING_HINT
+                            : 'Start the camera'
+                      }
                       onClick={() => void model.start(c.id)}
                     >
                       Start
@@ -181,6 +289,8 @@ export function CamerasPanel(props: { readonly model: CamerasModel; readonly rig
             failure={state.failure}
             busy={state.busy}
             selection={state.selection}
+            track={state.track}
+            canPick={state.canPick}
           />
         )}
       </div>
@@ -217,8 +327,13 @@ function CameraForm(props: {
   readonly failure: Failure | null;
   readonly busy: boolean;
   readonly selection: readonly Uuid[];
+  /** Function 19: the selection when it is one Simulation track, for "Use selection" at a missing platform. */
+  readonly track: SelectedTrack | null;
+  readonly canPick: boolean;
 }) {
   const { camera, model, rights } = props;
+  // The server's message is this form's only when it was for this camera (function 17).
+  const failure = props.failure !== null && props.failure.camera === camera.id ? props.failure : null;
   const [mode, setMode] = useState<Mode>(camera.settings.mode);
   const [draft, setDraft] = useState<Draft>(() => withDefaultPoint(draftOf(camera.settings), camera.settings.mode, camera.platformPosition));
   const chooseMode = (next: Mode): void => {
@@ -231,17 +346,53 @@ function CameraForm(props: {
   const [output, setOutput] = useState<string>(camera.settings.output ?? NONE);
   const [sway, setSway] = useState(camera.settings.sway);
   const [overlay, setOverlay] = useState(camera.settings.overlay);
+  const [models, setModels] = useState(camera.settings.models);
+  const [softness, setSoftness] = useState(String(camera.settings.modelSoftness));
+  // Function 19: a camera kept with "Platform missing" takes the selected track as its platform, saved with Save.
+  const [platform, setPlatform] = useState<SelectedTrack | null>(null);
+  const platformMissing = camera.platform === null;
   const [typing, setTyping] = useState<Partial<Record<NumberKey, string>>>({});
   const [removing, setRemoving] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const picker = useRef<AbortController | null>(null);
+  // A pick still running when the form closes ends as Escape does.
+  useEffect(() => () => picker.current?.abort(), []);
   const readOnly = !rights.edit;
   const fields = [...MODE_FIELDS[mode], ...COMMON_FIELDS];
   const swayFields = sway ? SWAY_FIELDS : [];
   const one = props.selection.length === 1 ? props.selection[0] : undefined;
   const selectable = one !== undefined && one !== camera.platform;
+  // Function 17: the fields that show the server's message; any other comes at the form's top.
+  const atField = new Set<string>([
+    ...[...fields, ...swayFields].map((f) => serverField(f.key)),
+    'mission',
+    'output',
+    ...(mode === 'trackObject' ? ['target'] : []),
+    ...(platformMissing ? ['platform'] : []),
+  ]);
+  const topError = failure !== null && failure.field !== null && !atField.has(failure.field) ? failure.message : null;
 
-  const errorAt = (key: string): string | undefined => typing[key as NumberKey] ?? (props.failure?.field === key ? props.failure.message : undefined);
+  const errorAt = (key: string): string | undefined => typing[key as NumberKey] ?? (failure?.field === key ? failure.message : undefined);
+  const notice = linkNotice(camera);
+
+  /** Function 16: one click on the map fills the point's two boxes, unsaved; Escape or a right-click leaves them. */
+  const pick = async (): Promise<void> => {
+    picker.current?.abort();
+    const abort = new AbortController();
+    picker.current = abort;
+    setPicking(true);
+    const at = await model.pickPoint(abort.signal);
+    if (abort.signal.aborted) return; // the form closed, or a new pick began
+    picker.current = null;
+    setPicking(false);
+    if (at === null) return;
+    setDraft((d) => ({ ...d, pointLon: rounded(at[0]), pointLat: rounded(at[1]) }));
+    setTyping((t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'pointLon' && k !== 'pointLat')));
+    if (failure?.field === 'point') model.dismissFailure();
+  };
 
   const targetError = errorAt('target');
+  const platformError = errorAt('platform');
   const missionError = errorAt('mission');
   const outputError = errorAt('output');
 
@@ -260,7 +411,7 @@ function CameraForm(props: {
         onChange={(v) => {
           setDraft({ ...draft, [f.key]: v });
           // The server's message was for the value it saw; a new value clears it.
-          if (props.failure?.field === serverField(f.key)) model.dismissFailure();
+          if (failure?.field === serverField(f.key)) model.dismissFailure();
         }}
         {...(error === undefined ? {} : { error })}
       />
@@ -277,12 +428,13 @@ function CameraForm(props: {
     }
     setTyping(wrong);
     if (Object.keys(wrong).length > 0) return;
-    const patch: Record<string, unknown> = { mode, frameSize, mission, output: output === NONE ? null : output, overlay, sway };
+    const patch: Record<string, unknown> = { mode, frameSize, mission, output: output === NONE ? null : output, overlay, models, modelSoftness: Number(softness), sway };
     for (const f of [...fields, ...swayFields]) {
       if (f.key !== 'pointLon' && f.key !== 'pointLat') patch[f.key] = values[f.key];
     }
     if (mode === 'trackPoint') patch['point'] = [values.pointLon, values.pointLat];
     if (mode === 'trackObject') patch['target'] = target;
+    if (platform !== null) patch['platform'] = platform.id;
     void model.save(camera.id, patch);
   };
 
@@ -300,7 +452,31 @@ function CameraForm(props: {
         {STATE_LABELS[camera.state]} · {camera.poses} poses · {camera.sent} sent
       </p>
       {camera.notSent === null ? null : <Notice severity="warning">Not sent: {camera.notSent}</Notice>}
-      {props.failure?.field === 'platform' ? <Notice severity="error">{props.failure.message}</Notice> : null}
+      {topError === null ? null : <Notice severity="error">{topError}</Notice>}
+      {platformMissing ? (
+        <div className="uav-simulation-target">
+          <TextField
+            label="Platform"
+            value={platform === null ? '' : (platform.name ?? 'The selected track')}
+            placeholder={`Missing${camera.platformName === null ? '' : `: was ${camera.platformName}`}`}
+            readOnly
+            onChange={() => undefined}
+            {...(platformError === undefined ? {} : { error: platformError })}
+          />
+          {readOnly ? null : (
+            <Button
+              disabled={props.track === null}
+              title={props.track === null ? 'Select one track in Simulation first' : 'Put the camera on the selected track'}
+              onClick={() => {
+                setPlatform(props.track);
+                if (failure?.field === 'platform') model.dismissFailure();
+              }}
+            >
+              Use selection
+            </Button>
+          )}
+        </div>
+      ) : null}
       <Select label="Pointing mode" value={mode} options={MODE_OPTIONS} disabled={readOnly} onChange={chooseMode} />
       {mode === 'trackObject' ? (
         <div className="uav-simulation-target">
@@ -325,7 +501,22 @@ function CameraForm(props: {
           )}
         </div>
       ) : null}
-      {fields.map((f) => numberField(f))}
+      {fields.map((f) =>
+        f.key === 'pointLat' && props.canPick && !readOnly ? (
+          <div key={f.key} className="uav-simulation-point">
+            {numberField(f)}
+            <Button
+              disabled={picking}
+              title={picking ? 'Click the point on the map; Escape cancels' : 'Click the map to set the point'}
+              onClick={() => void pick()}
+            >
+              {picking ? 'Click on the map…' : 'Select on map'}
+            </Button>
+          </div>
+        ) : (
+          numberField(f)
+        ),
+      )}
       <Select label="Frame size" value={frameSize} options={SIZE_OPTIONS} disabled={readOnly} onChange={setFrameSize} />
       <TextField
         label="Mission"
@@ -334,7 +525,7 @@ function CameraForm(props: {
         readOnly={readOnly}
         onChange={(v) => {
           setMission(v);
-          if (props.failure?.field === 'mission') model.dismissFailure();
+          if (failure?.field === 'mission') model.dismissFailure();
         }}
         {...(missionError === undefined ? {} : { error: missionError })}
       />
@@ -345,7 +536,7 @@ function CameraForm(props: {
         disabled={readOnly}
         onChange={(v) => {
           setOutput(v);
-          if (props.failure?.field === 'output') model.dismissFailure();
+          if (failure?.field === 'output') model.dismissFailure();
         }}
       />
       {outputError === undefined ? null : <Notice severity="error">{outputError}</Notice>}
@@ -355,20 +546,41 @@ function CameraForm(props: {
         disabled={readOnly}
         onChange={(v) => {
           setOverlay(v);
-          if (props.failure?.field === 'overlay') model.dismissFailure();
+          if (failure?.field === 'overlay') model.dismissFailure();
         }}
       />
+      <Checkbox
+        label="Show the simulated tracks as 3D models"
+        checked={models}
+        disabled={readOnly}
+        onChange={(v) => {
+          setModels(v);
+          if (failure?.field === 'models') model.dismissFailure();
+        }}
+      />
+      {models ? (
+        <Select
+          label="Model softness"
+          value={softness}
+          options={SOFTNESS_OPTIONS}
+          disabled={readOnly}
+          onChange={(v) => {
+            setSoftness(v);
+            if (failure?.field === 'modelSoftness') model.dismissFailure();
+          }}
+        />
+      ) : null}
       <Checkbox
         label="Micro sway"
         checked={sway}
         disabled={readOnly}
         onChange={(v) => {
           setSway(v);
-          if (props.failure?.field === 'sway') model.dismissFailure();
+          if (failure?.field === 'sway') model.dismissFailure();
         }}
       />
       {swayFields.map((f) => numberField(f))}
-      {output === camera.settings.output && linkNotice(camera) !== null ? <Notice severity="warning">{linkNotice(camera)}</Notice> : null}
+      {output === camera.settings.output && notice !== null ? <Notice severity={notice.severity}>{notice.text}</Notice> : null}
       {props.outputs.length === 0 && camera.settings.output === null ? (
         <p className="uav-simulation-muted">No output takes camera poses. An admin adds an output link to fmv.</p>
       ) : null}

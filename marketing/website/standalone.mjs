@@ -18,6 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, "src");
 const ASSETS = path.join(HERE, "..", "assets");
 const OUT = path.join(HERE, "standalone", "dist", "emcc.html");
+const SITE = "https://www.emcc.dev/";
 const MAX_BYTES = 10 * 1024 * 1024;
 const DRAFT = process.argv.includes("--draft");
 // Where build.mjs takes each file the page refers to from.
@@ -36,6 +37,8 @@ function dataUrl(ref) {
 
 let text = fs.readFileSync(path.join(SRC, "index.html"), "utf8");
 text = text.replace(/(\s(?:src|href))="((?:img\/|favicon)[^"]+)"/g, (_, attr, ref) => `${attr}="${dataUrl(ref)}"`);
+// The manuals are on the site only (build.mjs): their links point there.
+text = text.replace(/(<a\b[^>]*\shref=")(manual\/[^"]*")/g, (_, a, ref) => `${a}${SITE}${ref}`);
 
 const problems = [];
 if (/<script\b/i.test(text)) problems.push("it has a <script>");

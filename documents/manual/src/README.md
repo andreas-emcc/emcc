@@ -1,6 +1,6 @@
-# Manual – sources
+# Manuals – sources
 
-The sources of the emcc user manual. The built HTML goes to `documents/manual/html/` (not committed: owner, 2026-11-03).
+The sources of the two emcc books: the **User Manual** (here, in `src/`) and the **Administrators Manual** (`../admin/`, its own README). Both are built by `build.js` into `documents/manual/html/` (the User Manual) and `documents/manual/html/admin/` (the Administrators Manual); the build output is not committed (owner, 2026-11-03). The release ships `html/` as its `manual/` folder, so the server serves the books at `/manual/` and `/manual/admin/`.
 
 **Never edit the output by hand.** Change a chapter and build again.
 
@@ -13,7 +13,7 @@ npm install
 npm run build
 ```
 
-The build writes `../html/`: one page per chapter, `index.html`, `style.css` and the images that the chapters use. It works opened from the folder (`file://`) and served by a web server. It fails, and says why, on a broken link, a missing image, an image without alt text, HTML inside a chapter or a file name that does not follow the pattern. `node build.js --stubs` also lists the chapters that are not written yet.
+The build writes `../html/` and `../html/admin/`: for each book one page per chapter, `index.html`, `style.css` and the images that the chapters use. It works opened from the folder (`file://`) and served by a web server. It fails, and says why, on a broken link (to a chapter or to a heading, also from one book to the other), a missing image, an image without alt text, HTML inside a chapter or a table that the build makes and that has a problem (`generate.js`), or a file name that does not follow the pattern. `node build.js --stubs` also lists the chapters that are not written yet.
 
 It also writes `../html/manual.html`: the whole manual in one document, with links between chapters kept working.
 
@@ -26,7 +26,7 @@ npm run build
 npm run pdf
 ```
 
-`pdf.mjs` prints `html/manual.html` with Playwright's Chromium to `../pdf/emcc-user-manual.pdf`, and `html/task-guides.html` to `../pdf/emcc-task-guides.pdf` (neither committed, like `html/`; in the PDF of the guides a link to a chapter of the manual becomes the chapter's number). A4, white page and black text whatever the computer's colour setting is, a cover, a contents page, each chapter on a new page, bookmarks from the headings, clickable links and page numbers.
+`pdf.mjs` prints `html/manual.html` with Playwright's Chromium to `../pdf/emcc-user-manual.pdf`, `html/task-guides.html` to `../pdf/emcc-task-guides.pdf` and `html/admin/manual.html` to `../pdf/emcc-administrators-manual.pdf` (neither committed, like `html/`; in the PDF of the guides a link to a chapter of the manual becomes the chapter's number). A4, white page and black text whatever the computer's colour setting is, a cover, a contents page, each chapter on a new page, bookmarks from the headings, clickable links and page numbers.
 
 Every page names the release it describes (`manual.json`) and the commit it was built from.
 
@@ -44,7 +44,7 @@ Rules for a chapter:
 - plain Markdown: headings, lists, tables, images, links; **no HTML**, so that a PDF and a Markdown output can be added later;
 - one `#` heading, the chapter's title;
 - an image is `![alt text](images/chapter-step.png "Caption")`; the alt text is required, the caption is optional; screenshots are PNG, named after the chapter and step;
-- a link to another chapter names its file: `[Layers](03-14-layers.md#locking)`;
+- a link to another chapter names its file: `[Layers](03-14-layers.md#locking)`; a link to a chapter of the other book names the other book's folder: `[Starting the server](../admin/02-02-starting.md)` from here, `[Layers](../src/03-14-layers.md)` from the Administrators Manual. The build checks it, and in the PDF it becomes the chapter's name and number;
 - a chapter that only says `Not written yet.` is a placeholder.
 
 Files:
@@ -52,7 +52,8 @@ Files:
 | File | Purpose |
 |---|---|
 | `build.js` | the build (markdown-it 15.0.3, pinned, with its own lock file) |
-| `manual.json` | the manual's title and the release it describes |
+| `manual.json` | the books' titles and the release they describe |
+| `generate.js` | the tables that the Administrators Manual does not write by hand: the rights, the settings of `emcc.properties`, the plugins and what they connect to (see the Administrators Manual's README) |
 | `theme/style.css` | the stylesheet (system fonts, light and dark) |
 | `images/` | the screenshots |
 | `pdf.mjs` | prints the whole manual and the task guides to PDF files (see above) |
@@ -65,7 +66,7 @@ The licence of the build's packages (PSF-2.0 for `argparse`) is CR-0036.
 
 `shots.mjs` drives a running emcc with Playwright's Chromium (`playwright-core` 1.63.0, the version the integration tests use; install the browser with the integration tests' setup if it is missing). It walks through the steps the chapters describe, checks what each step shows and writes `images/<chapter>-<step>.png` at 1336 x 849 in the default look, light, with Natural Earth as the background. It exits with 1 and lists the steps that failed.
 
-`--only=<text>` runs only the steps whose name has the text (after two set-up steps), to redo one chapter's pictures; several texts are separated by commas. Some steps need what an earlier step made. The **"Guide:" steps** (the task guides' pictures) run only when `--only` names them, on fresh data, with the steps that make the GMTI links and close the map controls: `--only="Map controls: close,GMTI: two links,Guide:"`. `NO_SHOTS=1` runs without writing any picture, for a try-out (`GUIDE_MDV`, `GUIDE_START`, `GUIDE_END` and `GUIDE_WAIT` change the guide's radar for such a try-out).
+`--only=<text>` runs only the steps whose name has the text (after two set-up steps), to redo one chapter's pictures; several texts are separated by commas. Some steps need what an earlier step made. The **"Guide:" steps** (the task guides' pictures) run only when `--only` names them, on fresh data, with the steps that make the GMTI links and close the map controls: `--only="Map controls: close,GMTI: two links,Guide:"`. The **"Models:" steps** (M10, the camera's 3D models) run after the `Camera` steps, on the same server: `--only=Camera` and then `--only="Models: pause,Models: aim,Models: the video"`. They pause the route, place a tank and a truck with their codes, point the camera at the tank and take the video in Edge; `DBG=<folder>` writes extra pictures of the steps there. `NO_SHOTS=1` runs without writing any picture, for a try-out (`GUIDE_MDV`, `GUIDE_START`, `GUIDE_END` and `GUIDE_WAIT` change the guide's radar for such a try-out).
 
 The emcc must be freshly started from a release, without login (for example `start.bat -standalone 18098`), because the run places objects and makes a bookmark and a setup. To run again, stop it, restore its `data` folder from a copy made before the first run, and start it again.
 

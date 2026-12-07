@@ -184,4 +184,20 @@ public interface PluginContext {
    * test kit's {@code FakePluginContext} gives it.
    */
   dev.emcc.sdk.compute.Computes compute();
+
+  /**
+   * SDK 1.11.0 (CR-0059 part 1; ADR-0067): the model library, the same one as a compute task's
+   * {@code models()}. No permission. Every call is a look-up in memory that never blocks. The test
+   * kit gives a {@code FakeModelLibrary}.
+   */
+  dev.emcc.sdk.model3d.ModelLibrary models();
+
+  /**
+   * SDK 1.11.0 (CR-0059 part 6, the addendum; owner AII A): the {@code version} of the plugin's own
+   * manifest, as written there, e.g. {@code 1.4.0}, for a file or a message that names the
+   * plugin's release. ECore has loaded the manifest already, so the call is a look-up and never
+   * blocks. The test kit's {@code FakePluginContext} gives it ({@code Builder.pluginVersion},
+   * {@code 0.0.0} unless a test sets it).
+   */
+  String pluginVersion();
 }

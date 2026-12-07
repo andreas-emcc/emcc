@@ -15,9 +15,9 @@
  * ignored and logged (CDA review B2).
  */
 import {
-  DEFAULT_DISPLAY, layerQueryOptions, MAX_FETCH_IDS, NATO_CLASSIFICATIONS, ObjectQueryError, OutcomeUnknownError, TOKENS, uuidv7, type ChangeOutcome, type ChangeRequestContent, type ClassificationOrders,
+  DEFAULT_DISPLAY, FIELD_NAME_MAX, layerQueryOptions, SETTINGS_NAME_PATTERN, MAX_FETCH_IDS, NATO_CLASSIFICATIONS, ObjectQueryError, OutcomeUnknownError, TOKENS, uuidv7, type ChangeOutcome, type ChangeRequestContent, type ClassificationOrders,
   type ControlPanel, type SymbolPalette, type DataType, type DeclaredField, type DisplaySettings, type ReadonlyState, type FetchResult, type FieldSet, type RelationKind, type RelationLine, type LayerPage, type LivePictureListener, type LivePictureOptions, type MapPaneOverlay, type MapViewMount, type Panel, type PluginContext, type PluginLog,
-  type PluginState, type SecurityLabel, type SettingsPanel, type SetupShare, UserDocumentError, type ServiceKey, type Settings, type TokenName, type Unsubscribe, type User,
+  type PluginState, type SecurityLabel, type SettingsField, type SettingsPanel, type SetupShare, UserDocumentError, type ServiceKey, type Settings, type TokenName, type Unsubscribe, type User,
   type Uuid, type WorkspaceInfo,
 } from '@emc2/plugin-sdk';
 import type { ListenerErrorHandler } from '../live/picture.ts';
@@ -306,6 +306,16 @@ export function createPluginContext(plugin: WebPlugin, env: ContextEnvironment):
         if (ignored('its settings panel')) return () => undefined;
         if (typeof (panel.component as unknown) !== 'function') throw new TypeError('a settings panel needs a React component');
         return track(env.store.setSettingsPanel(id, panel));
+      },
+      // SDK 1.10.0 (CR-0056 part 2): a field of its settings form that the plugin draws
+      addSettingsField(field: SettingsField) {
+        if (typeof (field as unknown) !== 'object' || (field as unknown) === null) throw new TypeError(`a settings field is an object with a name and a component, not ${text(field)}`);
+        if (ignored(`the settings field ${text(field.name)}`)) return () => undefined;
+        if (typeof field.name !== 'string' || field.name.length > FIELD_NAME_MAX || !new RegExp(SETTINGS_NAME_PATTERN).test(field.name)) {
+          throw new TypeError(`a settings field's name is 1 to ${String(FIELD_NAME_MAX)} lower case words joined by -, not ${text(field.name)}`);
+        }
+        if (typeof (field.component as unknown) !== 'function') throw new TypeError(`the settings field ${field.name} needs a React component`);
+        return track(env.store.addSettingsField(id, field));
       },
       addMapPaneOverlay(overlay: MapPaneOverlay) {
         if (ignored(`the overlay ${text(overlay.id)}`)) return () => undefined;

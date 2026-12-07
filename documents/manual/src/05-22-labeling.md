@@ -72,7 +72,7 @@ The policies and their classifications are defined in a file, `labeling-definiti
 
 A set's classifications are listed highest first, each with a colour as `#rrggbb`. A policy names its sets, and its sections follow in that order. The example is cut short: the shipped file has all five NATO classifications.
 
-How a label is written out as text can also be set in `settings/emcc.properties`: `emc2.labeling.field-separator` (the default is " · "), `emc2.labeling.releasable-to-separator` (", ") and `emc2.labeling.releasable-to-prefix` ("REL TO"). Put a value in double quotes to keep the spaces in it. See [The settings files](08-01-settings-files.md) for the file.
+How a label is written out as text can also be set in `settings/emcc.properties`: `emc2.labeling.field-separator` (the default is " · "), `emc2.labeling.releasable-to-separator` (", ") and `emc2.labeling.releasable-to-prefix` ("REL TO"). Put a value in double quotes to keep the spaces in it. See [Settings files](../admin/03-00-settings-files.md) for the file.
 
 ## What it does not do
 

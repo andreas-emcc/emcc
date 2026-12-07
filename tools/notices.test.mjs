@@ -102,6 +102,25 @@ test('the kept Natural Earth text names the version, the public domain and the c
   assert.match(text, /Made with Natural Earth/);
 });
 
+test("CR-0059: ECore's 3D models ship with their notice, always, and its hashes are the shipped files'", async () => {
+  const { DATA_SETS } = await import('./licenses.mjs');
+  const set = DATA_SETS.find((d) => d.plugin === null);
+  assert.equal(set.license, 'CC0-1.0');
+  const text = readFileSync(join(KEPT_TEXTS, set.text), 'utf8');
+  assert.match(text, /CC0 1\.0/);
+  const folder = join(KEPT_TEXTS, '..', '..', 'server', 'ecore', 'src', 'main', 'resources', 'dev', 'emcc', 'ecore', 'plugin', 'model3d');
+  const { createHash } = await import('node:crypto');
+  const { readdirSync } = await import('node:fs');
+  const files = readdirSync(folder).filter((f) => f.endsWith('.glb')).sort();
+  assert.deepEqual(files, ['fighter.glb', 'helicopter.glb', 'tank.glb', 'truck.glb']);
+  for (const f of files) {
+    const hash = createHash('sha256').update(readFileSync(join(folder, f))).digest('hex');
+    const entry = text.split(/\r?\n\r?\n/).find((block) => block.startsWith(`${f}:`));
+    assert.ok(entry, `${f} is named`);
+    assert.ok(entry.includes(`shipped SHA-256 ${hash}`), `${f}'s shipped hash`);
+  }
+});
+
 test('CR-0029: mil-sym-ts gets its CC-BY-3.0 note beside its own LICENSE, and only a shipped mil-sym-ts gets it', () => {
   const milsym = { ecosystem: 'npm', name: '@armyc2.c5isr.renderer/mil-sym-ts-web@2.10.9', texts: [{ file: 'LICENSE', text: 'Apache' }] };
   const other = { ecosystem: 'npm', name: 'react@19.2.0', texts: [{ file: 'LICENSE', text: 'MIT' }] };

@@ -1,20 +1,25 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
 import { pluginEntry, settingsServices } from './testing/fakes.ts';
-import { addStatusPanel } from './ui/status.ts';
 import { INFO_LIFETIME_MS, ShellStore } from './ui/store.ts';
 
 function stubFetch(response: Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(() => response));
 }
 
-/** The app as boot makes it: with the shell's Status panel, which the user has expanded (panels start collapsed, T-153). */
+/** The app as boot makes it (M10 C3: without a Status panel). */
 function show(store = new ShellStore()) {
-  addStatusPanel(store);
-  store.setPanelCollapsed('core-shell/status', false);
   render(<App store={store} services={settingsServices()} />);
   return store;
+}
+
+/** M10 C3: the status, from the help menu's Status entry. */
+function openStatus() {
+  fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Status' }));
+  return within(screen.getByRole('dialog', { name: 'Status' }));
 }
 
 beforeEach(() => {
@@ -29,30 +34,40 @@ afterEach(() => {
 });
 
 describe('App', () => {
-  it('shows the Map Pane and the Control Pane, the right pane, with the Status panel', () => {
+  it('shows the Map Pane and the Control Pane, the right pane, without a Status panel (M10 C3)', () => {
     show();
     expect(screen.getByRole('main', { name: 'Map Pane' })).toBeDefined();
-    expect(within(screen.getByRole('complementary', { name: 'Control Pane' })).getByRole('region', { name: 'Status' })).toBeDefined();
+    expect(screen.queryByRole('region', { name: 'Status' })).toBeNull();
     expect(screen.getByText('No map view plugin is active.')).toBeDefined();
   });
 
-  it('shows the server status from /api/health', async () => {
-    stubFetch(Promise.resolve(Response.json({ status: 'UP', ecore: 'RUNNING' })));
+  it('shows the server status from /api/health under the help menu\'s Status, which closes with Close or Escape (M10 C3)', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({ status: 'UP', ecore: 'RUNNING' })))); // a new answer for each ask
     show();
+    const status = openStatus();
     await waitFor(() => {
-      expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe('Server: UP (ECore RUNNING)');
+      expect(status.getByRole('status', { name: 'Server' }).textContent).toBe('Server: UP (ECore RUNNING)');
     });
+    expect(status.getByRole('status', { name: 'Server' }).closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
+    fireEvent.click(status.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Status' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Help' }));
+    openStatus();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Status' })).toBeNull();
   });
 
   it('says so when the server cannot be reached, or answers with an error', async () => {
     stubFetch(Promise.reject(new TypeError('Failed to fetch')));
     show();
+    openStatus();
     await waitFor(() => {
       expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe('Server: not reachable');
     });
     cleanup();
-    stubFetch(Promise.resolve(new Response('', { status: 503 })));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('', { status: 503 }))));
     show();
+    openStatus();
     await waitFor(() => {
       expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe('Server: not reachable');
     });
@@ -80,23 +95,22 @@ describe('App', () => {
 
   it('shows the state of the live picture connection', () => {
     const store = show();
-    const live = () => screen.getByRole('status', { name: 'Live picture' }).textContent;
+    openStatus();
+    const live = () => within(screen.getByRole('dialog', { name: 'Status' })).getByRole('status', { name: 'Live picture' }).textContent;
     expect(live()).toBe('Live picture: not connected, retrying');
     act(() => { store.setLive('open'); });
     expect(live()).toBe('Live picture: connected');
     act(() => { store.setLive('incompatible'); });
     expect(live()).toBe('Live picture: the server has another version: reload the page');
-    expect(screen.queryByRole('button', { name: 'Log in again' })).toBeNull();
     act(() => { store.setLive('logged-out'); });
     expect(live()).toBe('Live picture: your login has ended');
-    expect(screen.getByRole('button', { name: 'Log in again' })).toBeDefined();
   });
 
-  it('says over the map while the live picture is not connected, also with the Status panel collapsed, and offers what helps', () => {
+  it('says over the map while the live picture is not connected, with the right pane collapsed, and offers what helps', () => {
     const store = show();
     const region = screen.getByRole('main', { name: 'Map Pane' }).parentElement?.querySelector('[aria-live="polite"]');
     const notice = () => region?.querySelector('.live-notice span')?.textContent ?? null;
-    act(() => { store.setPanelCollapsed('core-shell/status', true); store.setPaneCollapsed('right', true); });
+    act(() => { store.setPaneCollapsed('right', true); });
     expect(notice()).toBe('Live picture: not connected, retrying');
     act(() => { store.setLive('open'); });
     expect(notice()).toBeNull();
@@ -117,7 +131,7 @@ describe('App', () => {
       store.addPanel('c', { id: 'default-2', title: 'Default two', component: () => <p>two</p> });
     });
     const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(titles).toEqual(['First', 'Default one', 'Default two', 'Late', 'Status']);
+    expect(titles).toEqual(['First', 'Default one', 'Default two', 'Late']);
     expect(within(screen.getByRole('region', { name: 'First' })).getByText('first')).toBeDefined();
   });
 
@@ -155,6 +169,29 @@ describe('App', () => {
     const pane = screen.getByRole('main', { name: 'Map Pane' });
     expect(pane.querySelector('.overlays-bottom-left')?.textContent).toBe('59°N');
     expect(pane.querySelector('.overlays-top-right')?.textContent).toBe('software rendering');
+  });
+
+  it('hides the overlays while Settings or Monitor is shown and keeps them mounted (SDK 1.10.0, CR-0056 part 5)', () => {
+    const store = show();
+    let mounts = 0;
+    function Video() {
+      useEffect(() => { mounts += 1; }, []);
+      return <span>video</span>;
+    }
+    act(() => {
+      store.setLogin({ mode: 'none', user: { id: 'local', name: 'Local user' } });
+      store.addOverlay('fmv', { id: 'video', position: 'top-left', component: Video });
+    });
+    const corner = () => screen.getByRole('main', { name: 'Map Pane', hidden: true }).querySelector<HTMLElement>('.overlays-top-left');
+    expect(corner()?.hidden).toBe(false);
+    for (const tab of ['settings', 'monitor']) {
+      act(() => { store.setTab(tab); });
+      expect(corner()?.hidden, tab).toBe(true);
+      expect(corner()?.textContent, `${tab}: still mounted`).toBe('video');
+    }
+    act(() => { store.setTab('view'); });
+    expect(corner()?.hidden).toBe(false);
+    expect(mounts, 'mounted once').toBe(1);
   });
 
   it('mounts the map view into the Map Pane once, and unmounts it when it goes', () => {
@@ -218,7 +255,7 @@ describe('App', () => {
       store.setLoad('noted', 'active');
       store.report('noted', { state: 'OK', detail: 'object-list not available' });
     });
-    const items = screen.getAllByRole('listitem').map((li) => li.textContent);
+    const items = openStatus().getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual([
       'okserver OK · web OK',
       'server-onlyserver OK',

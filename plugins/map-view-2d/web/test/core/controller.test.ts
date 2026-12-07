@@ -135,6 +135,18 @@ function wms(id: string, projections: readonly string[] | 'any', overrides: Part
 }
 
 describe('map controller: WMS backgrounds (brief function 3, criteria 55 and 58)', () => {
+  it('criterion 111 (M10): a wms background that lists EPSG:4326 is offered in it, as tiles (its extent is 2 to 1), and only there', () => {
+    const { controller, engine } = setup();
+    const topo = wms('topo', ['EPSG:4326']);
+    controller.setProviders([topo]);
+    expect(controller.backgrounds).toEqual([]); // EPSG:3857 is not listed
+    controller.setProjection('EPSG:4326');
+    expect(controller.backgrounds).toEqual([topo]);
+    expect(engine.backgroundShown).toEqual({ kind: 'tiles', provider: topo });
+    controller.setProjection('EPSG:3413');
+    expect(controller.backgrounds).toEqual([]);
+  });
+
   it('offers a wms background in the projections it lists and draws it there, and only there', () => {
     const { engine, controller, map } = setup();
     const topo = wms('topo', ['EPSG:3857', 'EPSG:3413']);
@@ -577,6 +589,16 @@ describe('map controller: pointer and pick (brief function 8)', () => {
     expect(move?.type).toBe('move');
     expect(move?.position[0]).toBeCloseTo(15, 9);
     expect(move?.position[1]).toBeCloseTo(60, 9);
+  });
+
+  it('criterion 110 (M10): converts back from the screen in EPSG:4326, where latitude and longitude differ, also across the antimeridian', () => {
+    const { engine, controller } = setup();
+    controller.setProjection('EPSG:4326');
+    for (const p of [[15, 60], [60, 15], [179, 10], [-179, -70], [-15.5, 62.25]] as const) {
+      const back = controller.positionAt(engine.pixelOf(p));
+      expect(back?.[0]).toBeCloseTo(p[0], 6);
+      expect(back?.[1]).toBeCloseTo(p[1], 6);
+    }
   });
 
   it('criterion 3 and 4: converts back in EPSG:3413, also over the pole and across the antimeridian', () => {
@@ -1032,6 +1054,15 @@ describe('map controller: Centre on and Zoom to (brief function 16)', () => {
     expect(map.viewport.center[0]).toBeCloseTo(-179, 6);
   });
 
+  it('criterion 110 (M10): in EPSG:4326 too objects on both sides of the antimeridian are close together', async () => {
+    const { controller, map } = setup();
+    controller.setProjection('EPSG:4326');
+    controller.listener.snapshot({ layers: [A], objects: [symbolObject(10, A.id, 179, 60), symbolObject(11, A.id, -177, 62)], sequenceNo: 1 });
+    await map.zoomTo([uuid(10), uuid(11)]);
+    expect(map.viewport.center[0]).toBeCloseTo(-179, 6);
+    expect(map.viewport.resolution).toBeLessThan(1_000);
+  });
+
   it('does nothing for no ids: no move, no notice', async () => {
     const { engine, map, ctx } = setup();
     const before = engine.view?.center;
@@ -1120,6 +1151,15 @@ describe('map controller: drawing a polygon (brief function 17; T-054 prototype)
     expect(geometry?.type).toBe('Polygon');
     expectRing(geometry?.type === 'Polygon' ? geometry.coordinates[0] : undefined, triangle);
     expect(engine.interaction).toBe('none');
+  });
+
+  it('criterion 110 (M10): a polygon drawn in EPSG:4326 comes back in lon/lat', async () => {
+    const { engine, controller, map } = setup();
+    controller.setProjection('EPSG:4326');
+    const drawing = map.draw('polygon');
+    engine.finishDrawing(drawn(engine, triangle));
+    const geometry = await drawing;
+    expectRing(geometry?.type === 'Polygon' ? geometry.coordinates[0] : undefined, triangle);
   });
 
   it('criterion 34: in EPSG:3413 too, around the pole', async () => {
@@ -1855,7 +1895,7 @@ describe('map controller: projections (brief function 2, criterion 4)', () => {
     const { controller } = setup();
     controller.setProjection('EPSG:9999');
     expect(controller.projectionCode).toBe('EPSG:3857');
-    expect(controller.projectionCodes).toEqual(['EPSG:3857', 'EPSG:3413', 'EPSG:3031']);
+    expect(controller.projectionCodes).toEqual(['EPSG:3857', 'EPSG:4326', 'EPSG:3413', 'EPSG:3031']);
   });
 });
 
@@ -1906,6 +1946,19 @@ describe('map controller: background maps (brief function 3)', () => {
     expect(controller.background).toBe(naturalEarth); // chosen; drawn once loaded (function 11)
     controller.setProjection('EPSG:3857');
     expect(engine.background).toBe(osm); // Natural Earth fits EPSG:3857 too, but the user chose OpenStreetMap
+  });
+
+  it('criterion 112 (M10): OpenStreetMap chosen in EPSG:3857 falls back to Natural Earth in EPSG:4326, and comes back on return', () => {
+    const { engine, controller } = setup();
+    controller.setProviders([naturalEarth, osm]);
+    controller.chooseBackground('basemap-osm');
+    expect(engine.background).toBe(osm);
+    controller.setProjection('EPSG:4326'); // OpenStreetMap does not list it
+    expect(controller.projectionCode).toBe('EPSG:4326');
+    expect(controller.backgrounds).toEqual([naturalEarth]);
+    expect(controller.background).toBe(naturalEarth);
+    controller.setProjection('EPSG:3857');
+    expect(engine.background).toBe(osm);
   });
 
   it('function 3: starts with the preferred order, and with Natural Earth where OpenStreetMap is not installed', () => {

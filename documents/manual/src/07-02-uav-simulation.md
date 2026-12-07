@@ -74,7 +74,7 @@ emc2.login.oidc.permissions[plugin.uav-simulation.run]=sim-runners
 emc2.login.oidc.permissions[plugin.fmv.view]=*
 ```
 
-The three Cameras permissions go to the groups that have the same permissions in Simulation. The `*` means **everyone who has logged in**: every user may watch the video. To keep the video to some groups, write their names there instead. See [Users and permissions](01-03-permissions.md) and [Plugins from others](08-07-plugins.md).
+The three Cameras permissions go to the groups that have the same permissions in Simulation. The `*` means **everyone who has logged in**: every user may watch the video. To keep the video to some groups, write their names there instead. See [Users and permissions](01-03-permissions.md) and [Plugins from others](../admin/02-06-plugins.md).
 
 ## 3. Make the output link
 
@@ -89,7 +89,7 @@ The output link is the part of FMV that draws the pictures and sends them.
 
 ![A new output link](images/guide-uav-out-link-new.png "A new output link: its name and its direction, and no destination.")
 
-A new output link has **no destination**, and it sends nothing until it has an address and a port. Step 5 shows what that looks like.
+A new output link has **no destination**, and it sends nothing until it has a port (without an address it sends to this computer). Step 5 shows what that looks like.
 
 Every field of a link is described in [FMV output links, imagery and terrain](05-24-fmv-output.md).
 
@@ -137,7 +137,7 @@ This is what a link says when it cannot send. The camera goes on, and it sends a
 The video is sent to an address and a port. A receiver that listens there gets it. Here you send it to this computer.
 
 1. Open **Settings**, then **FMV**, and click **Camera out** in the table.
-2. Write `127.0.0.1` in **Address** and `47621` in **Port**. Leave **Mode** at **udp**. Click **Save link**.
+2. Write `127.0.0.1` in **Address** and `47621` in **Port**. Leave **Mode** at **udp**. Click **Save link**. (With a port and no address the link sends to this computer too; the address is written here so that the picture says where the video goes.)
 
 ![The output link with its destination](images/guide-uav-out-link.png "The output link sends to 127.0.0.1, port 47621. The video's settings and the picture's settings keep their defaults.")
 
@@ -159,7 +159,7 @@ The camera's panel and the Monitor now say that the camera runs and sends:
 
 ![The camera that sends](images/guide-uav-camera-ready.png "The camera sends: the line under its name has no mark.")
 
-![The Monitor with both links running](images/guide-uav-monitor-ready.png "The FMV row: the input link receives H.264, and the output link renders the track Route 1-1, 1280 × 720 at 25 frames a second. no imagery counts the pictures that had no photograph to draw from.")
+![The Monitor with both links running](images/guide-uav-monitor-ready.png "The FMV row: the input link receives H.264, and the output link renders the track Route 1-1, 1280 × 720 at 25 frames a second, to 127.0.0.1:47621.")
 
 4. Open the **View** workspace. The **FMV** panel lists the stream: the camera `Route 1-1`, the link `Camera in`, H.264, 1280 × 720, and **Live**. The camera is on the map with its field of view as an arc.
 
@@ -181,13 +181,13 @@ A camera reads the folders when it starts its picture work. A camera that is sto
 
 ![The video with imagery, over flat ground](images/guide-uav-video-flat.png "The same camera with an imagery set in settings/imagery: the photographs are laid over flat ground at 0 m.")
 
-The Monitor's FMV row now names the set, with its source and its licence:
+The Monitor now names the set, with its source and its licence. The row of FMV is short, so click **FMV** in the table of plugins to open it. In the table **FMV: compute tasks**, the row of the camera's task says it in its counters and details:
 
-![The Monitor names the imagery set](images/guide-uav-monitor-imagery.png "The FMV row names the set in use with its source and its licence.")
+![The Monitor names the imagery set](images/guide-uav-monitor-imagery.png "The camera's compute task in the Monitor, opened from the FMV row: its details name the imagery set in use, orthophotos-example, with its source and its licence, and say that the WMS is off.")
 
-A set is used only if it has a **source** and a **licence**. Try it: make a second folder, `settings/imagery/a-no-licence`, with an `imagery.json` that has no `licence`, and stop and start the camera. The camera still draws from the first set, and the Monitor names the second as refused:
+A set is used only if it has a **source** and a **licence**. Try it: make a second folder, `settings/imagery/a-no-licence`, with an `imagery.json` that has no `licence`, and stop and start the camera. The camera still draws from the first set, and the Monitor names the second as refused. The row of FMV gets the tag **Check**, and the details of the camera's task say so:
 
-![The Monitor with a refused set](images/guide-uav-monitor-refused.png "The row says: imagery set a-no-licence refused: licence is required. The set orthophotos-example is in use.")
+![The Monitor with a refused set](images/guide-uav-monitor-refused.png "The camera's compute task: imagery set a-no-licence refused: licence is required. The set orthophotos-example is in use.")
 
 Take the folder away again. The set that covers the camera is used; if several sets cover it, the first by folder name is.
 
@@ -220,15 +220,15 @@ The camera has four modes. You change the mode in the camera's form, then **Save
 If the camera may look outside your imagery set, a **WMS** can fill in the ground there. It is off by default.
 
 1. In Settings, under FMV, tick **Fetch from a WMS** in the group **WMS imagery**.
-2. Write the **Server** (the WMS 1.3.0 address, without parameters) and the **Layer**. Choose the **CRS** and the **Format**, and the **Tile size** and **Ground resolution** if the defaults do not suit the server.
-3. Write the **Source** and the **Licence** of the map. Nothing is fetched without both.
+2. Write the **Server** (the WMS 1.3.0 address, without parameters) and the **Layer**. (Once the server is saved, **Get layers** at the Layer gives a list of the server's layers to choose from.) Choose the **CRS** and the **Format**, and the **Tile size** and **Ground resolution** if the defaults do not suit the server.
+3. Write the **Source** and the **Licence** of the map. They may be left empty, but the video carries the imagery onward, so write them; the Monitor shows them.
 4. Click **Save** at the foot of the page, under the group. Stop the camera, wait a few seconds, and start it.
 
 ![The WMS settings](images/guide-uav-wms-settings.png "The group WMS imagery, with a test server and its layer. Source and Licence are filled in.")
 
-Only the **server** of emcc talks to the WMS, never the browser, and only to the address you write here. Only WMS version 1.3.0 is used. Where the imagery set has no tile, emcc asks the WMS for the tiles within 2 km of where the camera looks, and keeps them. The Monitor says what is happening:
+Only the **server** of emcc talks to the WMS, never the browser, and only to the address you write here. Only WMS version 1.3.0 is used. Where the imagery set has no tile, emcc asks the WMS for the tiles within 2 km of where the camera looks, and keeps them. The Monitor says what is happening. The row of FMV says *WMS: fetching from 127.0.0.1* and how many tiles are kept, and the details of the camera's task, opened from it, say the rest:
 
-![The Monitor with a WMS](images/guide-uav-monitor-wms.png "The FMV row: wms fetched counts the tiles got from the server, and the WMS line says how many tiles are kept, and their source and licence.")
+![The Monitor with a WMS](images/guide-uav-monitor-wms.png "The camera's compute task: wms fetched counts the tiles got from the server, and the WMS part says how many tiles are kept, their source and licence, and how many wait.")
 
 **The kept tiles work offline.** Once an area has been flown, its tiles are kept. With the WMS server stopped, flying the same area again draws it from the kept tiles: the row counts them as *wms from cache*, and no failure is counted. At most 900 tiles are kept; the least recently used go first.
 
@@ -253,7 +253,7 @@ The states that you may meet in this guide look like this.
 
 ![The camera when the encoder is not there](images/guide-uav-camera-noenc.png "No encoder installed: the output sends nothing, and the line says why.")
 
-![The Monitor when the encoder is not there](images/guide-uav-monitor-noenc.png "The same in the Monitor: the FMV row is Degraded and says that tools/ffmpeg/ffmpeg.exe is not there.")
+![The Monitor when the encoder is not there](images/guide-uav-monitor-noenc.png "The same in the Monitor: the FMV row is Degraded and says No encoder installed, because tools/ffmpeg/ffmpeg.exe is not there.")
 
 ![The camera when its output is missing](images/guide-uav-camera-missing.png "The output link was switched off: the camera's state is Output missing, and its output is marked missing. It goes on counting poses.")
 
@@ -265,7 +265,7 @@ The states that you may meet in this guide look like this.
 
 | What you see | Why, and what to do |
 |---|---|
-| *No destination* | The output link has no address or port. Fill in both in Settings, under FMV, and save the link (step 6) |
+| *No destination* | The output link has no port. Fill it in in Settings, under FMV, and save the link (step 6). Without an address the link sends to this computer |
 | *Waiting for a pose* in the Monitor | The link has had no pose lately: no camera that sends to it runs. Start the camera |
 | *No encoder installed*, and in the Monitor *no converter: tools\ffmpeg\ffmpeg.exe is not there* | The encoder is not where emcc looks. Put `ffmpeg.exe` back into `tools/ffmpeg`, then **save the output link again**: change a value in the form, for example the bit rate. The camera does not start sending again by itself |
 | The ground is grey, and the Monitor counts *no imagery* | No imagery set covers where the camera looks, or the camera has not been stopped and started since you put the set in. Check the corners in `imagery.json` and that the set is in the folder that **Imagery folder** names |

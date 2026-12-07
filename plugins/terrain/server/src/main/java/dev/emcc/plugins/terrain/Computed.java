@@ -12,9 +12,10 @@ import dev.emcc.sdk.json.JsonArray;
  * @param simplified how many times the tolerance was doubled to fit the overlay's caps
  * @param leftOut how many of the smallest areas were left out to fit
  * @param partlyWithoutData whether some ground within the range had no height data
+ * @param partlyFromCoarser whether some ground within the range took its height from a source coarser than the raster's spacing (function 13)
  * @param positions the positions in all rings
  */
-record Computed(long requestId, Outcome outcome, JsonArray areas, int simplified, int leftOut, boolean partlyWithoutData, int positions) implements Message {
+record Computed(long requestId, Outcome outcome, JsonArray areas, int simplified, int leftOut, boolean partlyWithoutData, boolean partlyFromCoarser, int positions) implements Message {
 
   /** How a computation ended. */
   enum Outcome {

@@ -40,7 +40,7 @@ function TracksPanel() {
 
 ### Icons over the map, top-bar items, floating windows
 
-- **`ctx.ui.addMapPaneOverlay({ id, position, order?, component, workspaces? })`:** a small control over the map at `top-left`, `top-right`, `bottom-left` or `bottom-right`. The shell stacks a corner's overlays in one column by `order` (default 100), top corners downwards and bottom corners upwards; `map-view-2d` uses 10 and 20 at `top-right`. Default workspaces `['core.view']`.
+- **`ctx.ui.addMapPaneOverlay({ id, position, order?, component, workspaces? })`:** a small control over the map at `top-left`, `top-right`, `bottom-left` or `bottom-right`. The shell stacks a corner's overlays in one column by `order` (default 100), top corners downwards and bottom corners upwards; `map-view-2d` uses 10 and 20 at `top-right`. Default workspaces `['core.view']`. From SDK 1.10.0 the shell hides every overlay while Settings or Monitor is shown and keeps it mounted, so a video plays on; the plugin does nothing for it.
 - **`ctx.ui.addTopBarItem({ id, order?, component, workspaces? })`:** a small control on the right of the top bar; lower `order` stands further left (default 100). The shell caps its width. **Without `workspaces` it appears in every workspace**, unlike a panel (`topBarItemAppearsIn`).
 - **`FloatingWindow`** (a component, [`window.tsx`](../../../web/plugin-sdk/src/components/window.tsx)): a window that stays open while the user works elsewhere, e.g. a live video beside the map. Props: `open`, `title`, `onClose`, `defaultSize` (default 480 × 320), `minSize` (default 240 × 160). It moves by its title bar and resizes from its lower right corner, with the pointer or the arrow keys (`WINDOW_STEP` 10 px, with Shift `WINDOW_STEP_SHIFT` 50 px), stays inside the browser window (`clampWindow`), and closes on its button or Escape. Several may be open; each opens `WINDOW_OFFSET` (24 px) from the one before, and the last opened or pressed is in front. Its position is not stored.
 - **`ctx.ui.setMapView(view)`** is only for the one active plugin of kind `map-view`, which holds the Map Pane.
@@ -83,11 +83,11 @@ All are controlled (the plugin keeps the state), built from the tokens, and expo
 | `PanelFoot` | A bar pinned to the panel's bottom: its actions on the right, an optional `status` on the left. |
 | `Button` | A button: `variant` `normal`, `primary` or `danger`, `icon`, `disabled` with a `title` saying why, `expanded` and `hasPopup` for one that opens a menu or popover. |
 | `IconButton` | A button with only an icon; `label` is its accessible name and tooltip. |
-| `TextField` | A labelled text field with `error`, `readOnly`, `data` (the data font), `onCommit` on Enter and on leaving the field. |
-| `ColorField` | A colour picker swatch with the colour as text, `#rrggbb`. |
-| `Select` | A labelled choice from a list. |
+| `TextField` | A labelled text field with `error`, `readOnly`, `data` (the data font), `onCommit` on Enter and on leaving the field. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |
+| `ColorField` | A colour picker swatch with the colour as text, `#rrggbb`. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |
+| `Select` | A labelled choice from a list. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |
 | `Checkbox` | A labelled check box. |
-| `Slider` | A labelled slider with its value shown by `format`. |
+| `Slider` | A labelled slider with its value shown by `format`. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |
 | `Tabs` | Tabs; the plugin shows the chosen tab's content. |
 | `Menu` | A plugin's own small menu that takes the focus when it appears, e.g. in a `Popover`. Object actions use the shell's menu instead. |
 | `Popover` | A small floating panel anchored to a control, in the browser's top layer; asks to close on Escape and a press outside. |

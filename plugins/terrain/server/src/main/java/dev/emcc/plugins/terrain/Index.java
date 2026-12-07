@@ -1,15 +1,25 @@
 package dev.emcc.plugins.terrain;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
-/** The cells found in the folder, each by its checked header (the data is not read yet). One worker owns it. */
+/**
+ * The sources found in the folder: the DTED cells, each by its checked header, and the GeoTIFF files
+ * (function 13), each by what {@code geoTiffInfo} said; the data is not read yet. One worker owns it.
+ */
 final class Index {
 
   private final Map<Long, DtedCell> cells = new HashMap<>();
   private final Map<Long, String> paths = new HashMap<>();
   private final int[] perLevel = new int[3];
+  private final Map<String, GeoFile> tiffs = new LinkedHashMap<>();
   private int skipped;
 
   /** Adds a cell found at {@code path} (relative to the folder, as the listing spelled it). */
@@ -46,6 +56,46 @@ final class Index {
     }
   }
 
+  /** The headers of every DTED cell. */
+  Collection<DtedCell> cells() {
+    return Collections.unmodifiableCollection(cells.values());
+  }
+
+  /** Adds a GeoTIFF file the plugin takes. */
+  void put(GeoFile file) {
+    tiffs.put(file.path(), file);
+  }
+
+  /** Takes a GeoTIFF file out of the index, e.g. when a window of it cannot be decoded; {@code true} when it was there. */
+  boolean removeTiff(String path) {
+    return tiffs.remove(path) != null;
+  }
+
+  /** The GeoTIFF file at a path, or {@code null}. */
+  @Nullable GeoFile tiff(String path) {
+    return tiffs.get(path);
+  }
+
+  /** The GeoTIFF files, finest first, then by path. */
+  List<GeoFile> tiffs() {
+    List<GeoFile> all = new ArrayList<>(tiffs.values());
+    all.sort(Comparator.comparingDouble(GeoFile::spacingMetres).thenComparing(GeoFile::path));
+    return all;
+  }
+
+  int tiffCount() {
+    return tiffs.size();
+  }
+
+  /** The finest ground spacing of any GeoTIFF file, metres; 0 for none. */
+  double finestTiffSpacing() {
+    double finest = Double.POSITIVE_INFINITY;
+    for (GeoFile f : tiffs.values()) {
+      finest = Math.min(finest, f.spacingMetres());
+    }
+    return tiffs.isEmpty() ? 0 : finest;
+  }
+
   boolean has(CellId id) {
     return cells.containsKey(id.key());
   }
@@ -75,9 +125,9 @@ final class Index {
     skipped++;
   }
 
-  /** {@code {west, south, east, north}} in degrees over all cells, or {@code null} for an empty index. */
+  /** {@code {west, south, east, north}} in degrees over all sources, or {@code null} for an empty index. */
   double @Nullable [] area() {
-    if (cells.isEmpty()) {
+    if (cells.isEmpty() && tiffs.isEmpty()) {
       return null;
     }
     double west = 180;
@@ -89,6 +139,12 @@ final class Index {
       south = Math.min(south, c.id().latDeg());
       east = Math.max(east, c.id().lonDeg() + 1);
       north = Math.max(north, c.id().latDeg() + 1);
+    }
+    for (GeoFile f : tiffs.values()) {
+      west = Math.min(west, f.west());
+      south = Math.min(south, f.south());
+      east = Math.max(east, f.east());
+      north = Math.max(north, f.north());
     }
     return new double[] {west, south, east, north};
   }

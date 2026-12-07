@@ -1,6 +1,6 @@
 # ADR-0058: A simulated FMV camera, rendered by ECore and sent as STANAG 4609
 
-- Status: Accepted (owner, WL A, 2026-11-15; proposed by the ACA the same day, after spike S10)
+- Status: Accepted (owner, WL A, 2026-11-15; proposed by the ACA the same day, after spike S10). **Point 2's destination amended in place by the owner** (owner, 2026-11-24, in the ACA's session, after M10's F2 (AFJ A)): a `udp` output link with a port and no address sends to 127.0.0.1
 - Date: 2026-11-15
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0040 (the simulator), ADR-0048 (sensor outputs), ADR-0057 (FMV in, the stream channel, ECore's conversion service), ADR-0049 (plugin folders)
@@ -49,7 +49,8 @@ Plugins create no threads (`CLAUDE.md` section 4). Real-time rendering at 25 fra
    - **Pacing:** the link sends paced datagrams. S10 lost whole keyframes to an unpaced burst.
    - **Its destination** (ADR-0036 points 3 and 4):
      - it comes only from an admin's settings: an address and a port, and for multicast a network interface the admin names;
-     - **a new link has no destination and sends nothing until an admin sets one**, so sending to the network is always an admin's choice;
+     - **a new link has no destination and sends nothing until an admin sets one** (a port with no address: see the amendment below), so sending to the network is always an admin's choice;
+     - **amended (owner, 2026-11-24, in the ACA's session, after M10's F2 (AFJ A)): an empty address means this machine.** A `udp` link with a port and no address sends to **127.0.0.1** at that port, and its hint and status say so. Loopback never leaves the machine, so sending to the network stays an admin's choice, and no host is declared beyond the link (ADR-0036 point 7). A link without a port, and a multicast link without a group or an interface, still has no destination and sends nothing. The release limit below applies as before;
      - the `fmv` manifest declares the connection, and `internet` when the destination may be an internet host.
    - **Its release limit** (ADR-0037 point 8): the link's highest classification limits what goes out, as for every output link. A camera whose track's label is above it is not sent, and the link counts it.
 3. **ECore renders and encodes, in a rendering service next to ADR-0057's conversion service.**

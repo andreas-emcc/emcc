@@ -1,0 +1,15 @@
+{
+  "name": "emcc-marketing-decks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Builds emcc's slide decks as PowerPoint files into dist/",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "arbetssatt": "node arbetssatt.mjs"
+  },
+  "dependencies": {
+    "jszip": "3.10.2",
+    "pptxgenjs": "3.12.0"
+  }
+}

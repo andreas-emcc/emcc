@@ -58,7 +58,10 @@ public record WmsSettings(
     return new WmsSettings(enabled, url, text(w, "layer", 256), crs, format, tilePixels, mpp, text(w, "source", 256), text(w, "licence", 256), token);
   }
 
-  /** Why nothing is fetched, or {@code null} when tiles are fetched (ADR-0058 point 4: not without a source and a licence). */
+  /**
+   * Why nothing is fetched, or {@code null} when tiles are fetched. A source and a licence are not
+   * needed (M10's F2, the brief's function 31): the status says when they are not given.
+   */
   public @Nullable String whyNotFetching() {
     if (!enabled) {
       return "off";
@@ -69,10 +72,17 @@ public record WmsSettings(
     if (layer == null) {
       return "no layer";
     }
-    if (source == null || licence == null) {
-      return "no source or licence";
-    }
     return null;
+  }
+
+  /** The source for the status and the Monitor: its name, or {@code source not given}. */
+  public String sourceText() {
+    return source != null ? source : "source not given";
+  }
+
+  /** The licence for the status and the Monitor: its name, or {@code licence not given}. */
+  public String licenceText() {
+    return licence != null ? licence : "licence not given";
   }
 
   /** The tile grid these settings give. */

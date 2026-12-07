@@ -2,11 +2,12 @@
   "name": "emc2-design-documents",
   "version": "0.0.0",
   "private": true,
-  "description": "Builds the emc2 design documents (presentation and SDD) in documents/design/",
+  "description": "Builds the emc2 design documents (presentations and SDD) in documents/design/",
   "license": "Apache-2.0",
   "scripts": {
     "build": "node build.js",
     "build:deck": "node build.js deck",
+    "build:plugins": "node build.js plugins",
     "build:sdd": "node build.js sdd"
   },
   "dependencies": {

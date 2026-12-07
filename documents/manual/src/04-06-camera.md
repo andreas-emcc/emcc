@@ -28,13 +28,17 @@ A camera is on **one track** of the Simulation workspace: a symbol that moves, u
 
 The **Cameras** panel, in the right pane, opens with a new camera on that track. A track has at most one camera: **New camera** on a track that has one opens its camera. There are at most 50 cameras. New camera needs the permission to edit cameras.
 
+The panel has a **New camera** button at the top too. Select one track of the Simulation workspace on the map, and click it: it does the same as the track's menu. Until a track is selected, the button says *Select one track in Simulation first* when you point at it.
+
 A camera is **not** a map object. It is kept by the Cameras panel and not drawn in Simulation. After a restart of the server every camera is back with its settings, **stopped**.
 
 ## The Cameras panel
 
 The panel lists the cameras, each by the name of its track (**(no name)** for a track without one), with its state, its pointing mode, its output, and a **Start** or **Stop** button. Click a camera to open its form.
 
-![The Cameras panel with a camera that runs](images/sim-camera-panel.png "The Cameras panel: a camera on the track Route 1-1 that runs and has sent 242 poses.")
+Above the list are the buttons **New camera**, **Export** and **Import**, and the box **Show fields of view**. They are described below, in [Fields of view on the map](#fields-of-view-on-the-map) and [Cameras in a file](#cameras-in-a-file).
+
+![The Cameras panel with a camera that runs](images/sim-camera-panel.png "The Cameras panel: a camera on the track Route 1-1 that runs and has sent 234 poses, with the buttons and the box above the list.")
 
 The line under the camera's name says how many **poses** it has made and how many it has **sent**. A pose is where the camera is and where it looks for one frame.
 
@@ -60,7 +64,7 @@ The form shows only the fields of the mode you choose.
 
 | Mode | Fields | What the camera does |
 |---|---|---|
-| **Track a point** | Longitude, Latitude, Point's height (default 0 m) | A fixed point on the ground stays in the middle of the picture, as the camera moves. A point straight below the camera is seen at 90° down |
+| **Track a point** | Longitude, Latitude, **Select on map**, Point's height (default 0 m) | A fixed point on the ground stays in the middle of the picture, as the camera moves. A point straight below the camera is seen at 90° down. Click **Select on map** and then the map: the longitude and the latitude are filled in, and are kept when you click **Save**. Escape or a right-click leaves the choice. The button is shown only when you may edit cameras and the workspace has a map |
 | **Track an object** | Target, **Use selection**, Target's height where it has none | A moving object of the Simulation workspace stays in the middle. Select **one** object on the map, not the camera's own track, and click **Use selection**. If the target is deleted, the camera keeps the angles it had and the panel says **Target gone**; it does not stop |
 | **Fixed angles** | Azimuth, Depression | The camera looks in one direction **relative to the track's heading**, so it turns with the track. Azimuth is 0° straight ahead and grows clockwise. Depression is the angle below the horizon: 0° is level and 90° is straight down |
 | **Sweep** | Sector start, Sector end, Sweep rate (default 10° a second), Depression | The camera pans back and forth between two azimuths, relative to the heading. An end that is smaller than the start crosses north: 315° to 45° is a sector of 90° around straight ahead. The two must differ |
@@ -76,6 +80,47 @@ The **Output** is the output link that sends this camera's video. The list shows
 
 A camera with the output **None** makes poses and sends nothing. If the link that a camera uses is renamed, disabled or removed, the output is shown as **missing**, it is not dropped, and the camera uses it again when a link with the same identity comes back.
 
+When the output link is ready but has something to tell, the form says it under the field as information, for example that the WMS server does not know the layer that an administrator named: *The output says: …*. The camera goes on drawing, with grey ground where there is no imagery.
+
+## What a camera adds to the picture
+
+Under the **Output** the form has three boxes, **off** for a new camera. A change reaches the picture with the next frame, also while the camera runs.
+
+![The three boxes and the softness of the models](images/sim-camera-models.png "The end of the camera's form: the data burned into the video is off, the simulated tracks are shown as 3D models with the softness Light, and the micro sway is off.")
+
+| Box | What it does |
+|---|---|
+| **Burn the camera's data into the video** | Draws the camera's data as text in the picture, like the data that the video of a real UAV often has burned in: the classification at the top in the middle; the time (UTC), the name of the track and the mission at the top left; the camera's position, height and heading at the bottom left; and at the bottom right the azimuth, the depression, the field of view and the distance to the middle of the picture. The text is part of the picture, so every receiver and every player shows it. The video's metadata is the same with or without it |
+| **Show the simulated tracks as 3D models** | Draws the simulated tracks that the camera sees as 3D models in the picture. See below. The box **Model softness** appears under it while it is on |
+| **Micro sway** | Shakes the camera a little, as the wind and the engine shake a real one. See below |
+
+### 3D models
+
+With the box on, the other tracks of the Simulation workspace are drawn in the video as small 3D models that stand on the ground, **with a soft shadow** under them and lit from the camera's side.
+
+- **Which tracks get a model.** Four models come with emcc: a **tank** (armoured units and vehicles, tanks), a **truck** (utility vehicles), a **helicopter** (rotary wing aircraft) and a **fighter** (fighters and fighter bombers). A symbol is looked up by its code, so the identity and the status do not matter. A track with any other symbol, for example another aircraft, a UAV, a ship or a land unit that is not armour, gets no model and is not drawn.
+- **Which tracks are drawn.** The camera takes the tracks within 20 km of it, and draws those that are in its picture, at most 32, the nearest first. The list is made once a second, and each track is placed again for every frame. The camera's **own** track is never drawn.
+- **Where a model stands.** At its track's position, turned as the track's direction (north when the track has none). A track that has an altitude, such as an aircraft, is drawn at its height, and a track on the ground stands on the camera's terrain, or at sea level where there is no height data.
+- **What it does not do.** The terrain does not hide a model: a tank behind a hill is seen through the hill. The shadow lies flat at the track's height, so on a slope it floats or cuts into the ground. The models have no moving parts and no lights.
+- **The label.** A track whose security label is above the output link's **Highest classification** is not drawn. The classification of the video is the highest of the camera's own and of the drawn tracks'.
+
+![The video of a camera with a tank and a truck as 3D models](images/fmv-sim-models.png "The video window with the 3D models on: a tank and a truck, lit from the camera's side, with soft edges and a soft shadow. The ground is the example imagery's.")
+
+**Model softness** is **Off**, **Light**, **Medium** or **Strong**, **Light** by default. It makes the edges of the models soft, so that a model does not flicker and its outline is not jagged after the video has been compressed. A stronger setting blurs the models more: about 3, 3½ and 5 pixels at the frame size 1280 × 720, and in proportion at the others. **Off** gives sharp edges. Only the models are softened: the ground and the shadows are not. The select is shown only while the box for the models is on, it keeps its value when you switch the models off, and a change reaches the picture with the next frame, without a restart.
+
+### Micro sway
+
+With **Micro sway** on, small irregular movements are added to where the camera looks: its azimuth, its depression and its roll. They are waves of different speeds, and now and then a jolt that dies away. The video's metadata carries the sway, because it holds the camera's real angles. The aim that **Track an object** keeps for its target does not include the sway, so it does not wander. The sway goes on while the simulation is paused. The settings below the box keep their values while the sway is off:
+
+| Field | What it is | Default | Limit |
+|---|---|---|---|
+| Sway amplitude | The most that the waves reach, in degrees | 0.3° | 0 to 5° |
+| Sway lowest frequency, Sway highest frequency | The waves have frequencies between these two. Give the same value twice for one frequency | 0.5 and 3 Hz | 0.1 to 10 Hz, the highest not below the lowest |
+| Jolts a minute | How many jolts there are on average in a minute | 2 | 0 to 60 |
+| Jolt strength | The size of a jolt, in degrees | 0.5° | 0 to 10° |
+| Jolt decay | How fast a jolt dies away: the time in which it falls to about a third | 0.5 s | 0.05 to 5 s |
+| Sway seed | The same seed gives the same sway at the same time after the start, on any camera. A new camera gets a seed of its own | A number | 0 to 2 147 483 647 |
+
 ## Start and stop
 
 The **Start** and **Stop** buttons need the permission to run cameras. A camera runs on its own: it does not care whether the simulation runs. A track that stands still, or whose route is paused, gives a still picture, since the camera is where the track is.
@@ -87,8 +132,31 @@ Between the track's moves the camera is placed by the track's speed and directio
 | Running | The camera makes poses and sends them |
 | Stopped | The camera has not been started, or the server was restarted |
 | Platform gone | Its track was deleted, or is no longer in a Simulation layer. The camera stops by itself and keeps its settings. Make a new camera on another track |
+| Platform missing | The camera came in from a file and has no track here. It is stopped and cannot start. See [Cameras in a file](#cameras-in-a-file) |
 | Target gone | **Track an object** has lost its target. The camera runs, with the angles it had |
 | Output missing | The output link that it uses is renamed, disabled or removed. It sends nothing until the link is back |
+
+## Fields of view on the map
+
+While a camera runs, the Simulation workspace draws what it sees: a **footprint**, the four-cornered area of the ground that the picture covers, and a **line of sight** from the camera to the middle of the picture. They are drawn in **violet with a white edge**, the same in every look, so that they show on every map. They are a help for the person who works in Simulation, not objects: they are not saved, not sent, and not seen in View. (In View, the camera that arrives as video has its own field of view: see below.)
+
+- **Where it lands.** The footprint is worked out from where the camera looks now, the sway included, on flat ground at sea level. Over high ground it therefore differs from the picture, which follows the height data.
+- **A long way off.** A corner that is above the horizon, or more than 20 km from the camera, is cut at 20 km. Such a footprint and its line of sight are drawn **dashed**. A camera at or below sea level sees no ground, and its footprint is all dashed.
+- **Show fields of view.** The box at the top of the panel switches the drawing on and off for you alone. It is on at first, and emcc remembers your choice in your setup.
+
+## Cameras in a file
+
+**Export**, at the top of the panel, saves all the cameras in a file, `uav-simulation-cameras.json`, in the folder where your browser puts downloads. **Import** adds the cameras of such a file. Both need the permission to edit cameras. Use them to move cameras to another emcc, or to keep the cameras of an exercise. The file holds each camera's settings, with the names of its track, its target and its output link, and no secret.
+
+An import is checked **as a whole** before anything is added. The file may be at most 1 MiB, must be a file that Export made, and must not bring the number of cameras above 50. A value outside its limit refuses the whole file, and the panel says which camera and which value, for example *Camera 2 (on Eagle 2): height: 10 to 20 000 m*. When the file is right, every camera in it is **added, stopped, as a new camera**. None is replaced.
+
+Each camera is tied to the things it uses by what the file knows of them:
+
+- **The track.** It is looked for by its identity in Simulation, and if that finds nothing, by its name, when only one track there has it. Otherwise the camera is added with the state **Platform missing**, and cannot start. A track that already has a camera is not given another: that camera is **Platform missing** too.
+- **The target** of Track an object is looked for in the same way. Without it the camera says **Target gone**.
+- **The output** is kept by its identity, also when no link has it now (then the camera says **Output missing**), unless another camera has chosen it already. Then the camera has no output.
+
+The panel lists what happened to each camera until you click **Close**, for example *Route 1-1: added (Platform missing: its track already has a camera; no output: Camera out is used by the camera on Route 1-1)*. A camera that is **Platform missing** has a field **Platform** in its form, with **Use selection**: select one track in Simulation, click it, and save.
 
 ## Seeing the video in emcc
 
@@ -110,7 +178,7 @@ The picture is not a camera's view of the real world. emcc **draws** it from ima
 
 - The ground comes from **orthophotos**, aerial photographs that are laid over **height data**, so that hills and slopes are seen from the camera's position and angle. The photographs have the age and the colours that they have, for example black and white pictures from 2001.
 - The sky is above the horizon, and the air gets hazier with the distance.
-- It is a **still scene**: there are no buildings that stand up, no shadows that move and nothing hides what lies behind a hill.
+- It is a **still scene**: there are no buildings that stand up and nothing hides what lies behind a hill. What does stand on the ground are the simulated tracks, as 3D models with a shadow, when the camera's box for them is on (see [3D models](#3d-models)).
 - Where there are no photographs, the ground is plain grey, and where there are no heights, it is flat at sea level.
 
 The video carries what a receiver of STANAG 4609 expects: the position and height of the camera, where it looks and how wide, where the middle of the picture is on the ground, the mission, and the **security label** of the track. A camera whose track has a label above the output link's **highest classification** is not drawn or sent.
@@ -125,19 +193,20 @@ The Cameras panel has three permissions of its own, beside the permissions of Si
 | Cameras: edit | Make a camera with New camera, and change and remove cameras |
 | Cameras: run | Start and stop cameras |
 
-Without **edit** the panel is read only, with the hint *You may look at the cameras, not change them*. Without **view** the panel is not shown. The server checks each request as well. Without login everyone has every permission. With login, the permissions come from the groups in `settings/emcc.properties`. The release has the lines for `plugin.uav-simulation.view`, `.edit` and `.run`, and they give the permissions to the groups that hold the same permissions of Simulation: `sim-viewers`, `sim-editors` and `sim-runners` (in the demo realm `editor` sees the panel, and `operator` and `admin` also make and run cameras). To use other groups, change the lines. The video window in the FMV panel needs `plugin.fmv.view` too, which the release gives to everyone who has logged in. See [Users and permissions](01-03-permissions.md) and [Plugins from others](08-07-plugins.md).
+Without **edit** the panel is read only, with the hint *You may look at the cameras, not change them*. Without **view** the panel is not shown. The server checks each request as well. Without login everyone has every permission. With login, the permissions come from the groups in `settings/emcc.properties`. The release has the lines for `plugin.uav-simulation.view`, `.edit` and `.run`, and they give the permissions to the groups that hold the same permissions of Simulation: `sim-viewers`, `sim-editors` and `sim-runners` (in the demo realm `editor` sees the panel, and `operator` and `admin` also make and run cameras). To use other groups, change the lines. The video window in the FMV panel needs `plugin.fmv.view` too, which the release gives to everyone who has logged in. See [Users and permissions](01-03-permissions.md) and [Plugins from others](../admin/02-06-plugins.md).
 
 ## When it does not work
 
 | What you see | Why, and what to do |
 |---|---|
 | The panel has no output to choose | No output link takes cameras. An administrator adds an output link in Settings, under FMV, with the direction **out** |
-| *The output sends nothing: No destination* | The output link has no address and port. A new output link sends nothing until it has them |
+| *The output sends nothing: No destination* | The output link has no port. A new output link sends nothing until it has one. Without an address it sends to this computer |
 | The camera runs but the picture is grey | No photograph covers where the camera looks, or the imagery folder is empty. See [FMV output links, imagery and terrain](05-24-fmv-output.md) |
 | The camera runs but nothing arrives in View | The input link is missing, or has another port than the output link. Check both in Settings, under FMV |
-| *No encoder installed* | The server cannot make video: the folder `tools` of the release is missing, or it is not Windows. See [What you may bring yourself](08-03-infrastructure.md) |
+| *No encoder installed* | The server cannot make video: the folder `tools` of the release is missing, it is not Windows, or Windows has blocked the program. When the text goes on *(Windows blocked tools\ffmpeg\ffmpeg.exe (Smart App Control or another application control policy); see the readme)*, it is the last. See [Java and ffmpeg](../admin/02-04-java-ffmpeg.md) |
+| The models are not in the picture | The box *Show the simulated tracks as 3D models* is off; the track's symbol has no model (only tanks, trucks, helicopters and fighters have); the track is more than 20 km away or outside the picture; or its label is above the output link's highest classification |
 | *Waiting for a conversion slot* | The video encoder shares its slots with the conversions of MPEG-2 streams. The camera starts when one is free |
-| *No render thread* | The server runs as many compute tasks as it may. See [Compute threads](08-06-compute-threads.md) |
+| *No render thread* | The server runs as many compute tasks as it may. See [Compute threads](../admin/02-05-compute-threads.md) |
 | The camera shows **Output missing** | The output link is disabled, renamed or removed. Enable it, or choose another output |
 | The camera shows **Platform gone** | The track was deleted. Make a camera on another track |
 | The picture stutters or lags | The computer cannot draw the pictures fast enough. Lower the frame rate or the frame size, or the number of cameras. See below |
@@ -148,5 +217,5 @@ Without **edit** the panel is read only, with the hint *You may look at the came
 - **The cost.** A camera at 1280 × 720 and 25 frames a second takes about one processor core and one conversion slot. On the project's test computer drawing one picture took about 40 milliseconds, which is the whole time between two frames at 25 a second, so the camera kept up with a little less than the rate that it was given. A camera at a lower rate or frame size keeps up better, and a faster computer too. The Monitor shows the time of a picture ([FMV output links, imagery and terrain](05-24-fmv-output.md)).
 - **One camera on each output link**, one on each track, and at most 50 cameras.
 - **No gimbal.** The camera turns at once to the angle that it is given, it has no zoom, and it sits at the track's point. The track flies level.
-- **Cameras are not exported** with a scenario.
+- **A scenario does not carry the cameras.** Use **Export** and **Import** in the Cameras panel.
 - **Only tracks in Simulation** can carry a camera, not objects of View.

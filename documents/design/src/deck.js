@@ -590,4 +590,4 @@ async function applyTheme(file, theme) {
   fs.writeFileSync(file, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
 }
 
-module.exports = { buildDeck };
+module.exports = { buildDeck, THEME, applyTheme };

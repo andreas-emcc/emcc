@@ -30,6 +30,7 @@
 - **Updated 2026-11-11 for M7 (T-182, T-183, T-186, T-181, T-176, T-173; CR-0041 parts A to E): functions 40 to 45, function 34's fade (now function 42), Interfaces, criteria 101 to 106.** Display filters, relation lines off screen, the pairing fade, relation colours from settings, Append, and `core.text` (this plugin's, by the ACA's note on ADR-0055). Functions 41 and 42 need no contract change and can start first. **Approved by the owner (2026-11-11, RJ A)**, with Q58 A, Q59 B and M7-S8.
 - **Updated 2026-11-12 for M7 RC2 (T-192; CR-0042, proposed): function 46, criterion 107.** The fade in steps a data type takes from its plugin's settings, for `gmti`'s detections and dwell areas. **Chosen by the owner** (the `gmti` brief's FA A, 2026-11-12).
 - **Updated 2026-11-13 for M8 (T-200; owner TY B, TZ A): function 33, criterion 108.** Vessel hulls turn in 10° steps (the image key and the direction sent to `symbology` alike, with text too), and the atlas swaps without a blank frame.
+- **Updated 2026-11-24 for M10 (D3; M10's plan N5, owner AFJ A; Q14 B, AFF): function 47, Settings, criteria 109 to 112.** EPSG:4326 among the default projections; **a list an admin saved stays as it is**, and the manual says how to add 4326 (the UDA's).
 - Read also: **ADR-0032 (selection, object and map actions)**, **ADR-0033 (drawn shapes)**, ADR-0031 (setups), ADR-0027 (per-user data), ADR-0029 (design system), ADR-0009 (OpenLayers), **ADR-0025 (vector background maps)**, **ADR-0017 (client rendering needs a GPU)**, overview 4.5 and 4.7, `spikes/s2/README.md` (performance findings).
 
 ## Purpose
@@ -316,6 +317,16 @@ Built against SDK 1.4.0 part 2 (`renderGraphic`, `graphicCatalog` and `MapView.d
     - **Against the clock,** as function 13: checked at the update cadence, about once per second, and only objects whose step changed are styled again. Relation lines follow their carrier (function 42), so a detection's pairing line fades with it.
     - **A changed setting** comes as `onDataTypesChange` and applies at once, without reload.
 
+## Functions (M10)
+
+47. **EPSG:4326 among the default projections** (M10's plan N5; Q14 B, AFF):
+    - **the entry:** id `EPSG:4326`, the proj4 text `+proj=longlat +datum=WGS84 +no_defs`, `extent` and `worldExtent` `[-180, -90, 180, 90]`, named "WGS 84 (EPSG:4326)", second in the default list after EPSG:3857;
+    - **a saved list stays as it is** (Q14 B): the default applies only where an admin has not saved the projections setting; emcc never adds 4326 to a saved list. The manual says how to add it (the UDA's, G1), and the first point above gives the entry to copy;
+    - **in 4326** the map is the plate carrée: degrees as map units, the world 2:1, repeating sideways; the antimeridian unwrapped as in EPSG:3857 (function 18); objects, overlays, clusters, drawing and picking as in every projection (functions 4, 12, 18 and 26), converted back to lon/lat;
+    - **backgrounds:** `basemap-naturalearth` draws in it (function 11, every projection); an XYZ provider is offered only where it lists 4326; **a WMS background in 4326** uses `'tiles'` mode (its extent is 2:1, function 3's DY rule) and, in WMS 1.3.0, the **box latitude first** with `CRS=EPSG:4326` (1.1.1: longitude first with `SRS`), as the map view already builds it (function 3, criterion 56);
+    - **the graticule** on a neutral background (no background chosen or available) is drawn in 4326 as in the others;
+    - no contract and no other plugin changes; the coordinates plugin shows the cursor as before.
+
 ## Out of scope (M0)
 
 Aggregation and clustering in M0 (owner; clients without a GPU were supported up to the budget in function 9, ADR-0017; from M1: function 12), 3D, WMTS sources (ADR-0035 point 5; WMS from M4: function 3), drawing of multipoint tactical graphics (spike S1; from M5: function 29), label-based filtering, an OpenLayers escape hatch.
@@ -339,7 +350,7 @@ Aggregation and clustering in M0 (owner; clients without a GPU were supported up
 
 | Setting | Default |
 |---|---|
-| Projections (list of id, proj4 text, extent, worldExtent) | EPSG:3857, EPSG:3413; **(M1)** also EPSG:3031 (Antarctic polar stereographic) |
+| Projections (list of id, proj4 text, extent, worldExtent) | EPSG:3857, EPSG:3413; **(M1)** also EPSG:3031 (Antarctic polar stereographic); **(M10)** also EPSG:4326, after EPSG:3857 (function 47) |
 | **(M1)** Preferred backgrounds (provider names, in order; function 3) | OpenStreetMap, Natural Earth |
 | Initial projection, centre (lon, lat) and zoom | EPSG:3857, 15° E 62° N, zoom 5 |
 | Symbol size in pixels | 30; **(M5)** used only while the shell has no `ctx.display`, gone at the 1.4.0 freeze (function 35) |
@@ -495,6 +506,10 @@ From M6, SDK 1.5.0 part 3 (the speed vector in steps; sensor report symbols, wit
 106. **Text** (`core.text`): a text "Alpha" at [15.2, 58.4] with rotation 30 and size 20 is drawn there, turned 30° clockwise, 20 px, in its `strokeColor`, and stays drawn when zoomed out past the text threshold. A click on it selects it, and dragging moves its point.
 107. **The fade in steps** (T-192, CR-0042 A): with a data type whose `fade` is `{ fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }`, an object observed now is drawn fully, at 95 % from 14.5 s, at 50 % from 55 s, and is neither drawn nor picked from 100 s, without a change event; its expiry at 60 s does not draw it at 40 % on top; on a fade list it takes the lower opacity; its pairing line has its opacity (function 42); a changed `fade` (`onDataTypesChange`) applies within 1 s; 10 000 such objects at different ages keep criterion 9.
 108. **Turning vessels** (T-200): a vessel with `direction` 34 is drawn with the hull of 30°, one with 35 or 36 with the hull of 40°, one with 356 with the hull of 0°, with and without text, and its properties still show 34; 200 vessels each turning 1° a second for a minute add at most 36 images per hull look to the atlas; in that playback no frame draws a symbol layer blank (each frame's symbols counted, also across an atlas swap), and the style is swapped at most 4 times a second.
+109. **(M10) The default list:** a fresh install offers EPSG:3857, EPSG:4326, EPSG:3413 and EPSG:3031, in that order; an installation whose admin saved a list without 4326 keeps that list unchanged after the update.
+110. **(M10) Positions in 4326:** an object at 15° E, 60° N appears there, tested by converting back from screen to lon/lat (latitude ≠ longitude, as criterion 3); a line across the antimeridian is unwrapped; a polygon drawn returns correct lon/lat.
+111. **(M10) WMS in 4326:** a `wms` background listing EPSG:4326 is offered in 4326 in `'tiles'` mode; with WMS 1.3.0 a tile from 10° E to 20° E and 55° N to 65° N is requested with `BBOX=55,10,65,20` and `CRS=EPSG:4326`; with 1.1.1 `10,55,20,65` and `SRS`.
+112. **(M10) Backgrounds and the graticule in 4326** (in the browser): Natural Earth is drawn over the whole world, from −90° to 90°; with no background the graticule is drawn; switching from 3857 with OpenStreetMap (not listing 4326) falls back to Natural Earth and back again (as criterion 18).
 
 ## Open questions for the owner
 

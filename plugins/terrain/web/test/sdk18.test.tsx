@@ -46,8 +46,8 @@ async function activated(): Promise<FakeContext> {
 }
 
 describe('T-204: the manifest and the settings form (SDK 1.8.0 part D)', () => {
-  it('needs SDK 1.8.0 and names the icon Mountain, which the shell knows', () => {
-    expect(manifest.sdkVersion).toBe('^1.8.0');
+  it('needs SDK 1.10.0 and names the icon Mountain, which the shell knows', () => {
+    expect(manifest.sdkVersion).toBe('^1.10.0');
     expect(manifest.icon).toBe('Mountain');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();

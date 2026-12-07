@@ -7,6 +7,7 @@ import dev.emcc.plugins.fmv.out.imagery.TilePicture;
 import dev.emcc.plugins.fmv.out.render.BitErrors;
 import dev.emcc.plugins.fmv.out.render.Degrader;
 import dev.emcc.plugins.fmv.out.render.GroundFallback;
+import dev.emcc.plugins.fmv.out.render.ModelRaster;
 import dev.emcc.plugins.fmv.out.render.Overlay;
 import dev.emcc.plugins.fmv.out.render.Renderer;
 import dev.emcc.plugins.fmv.out.terrain.DtedCell;
@@ -27,6 +28,7 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
@@ -84,10 +86,19 @@ final class RenderTask implements ComputeTask<TaskItem> {
     private final Deque<TaskItem> loading = new ArrayDeque<>();
     private TaskItem.@Nullable Setup setup;
     private @Nullable EncoderRef encoder;
+    /** The current encoder's generation: only its pictures are muxed. */
+    private int encoderGeneration;
     private @Nullable Imagery imagery;
     private @Nullable Imagery wms;
     private @Nullable Renderer renderer;
     private @Nullable Degrader degrader;
+    /** The library's models, copied once when the task starts (brief section 12 function 41), by id. */
+    private final Map<String, ModelRaster.Kept> meshes;
+    private @Nullable ModelRaster models;
+    private final Deque<long[]> modelTimes = new ArrayDeque<>(); // {when, nanos taken}
+    private int modelsLastFrame;
+    private int mWidth;
+    private int mHeight;
     private @Nullable BitErrors bitErrors;
     private long bitErrorEvents;
     private long bitErrorBlocks;
@@ -107,6 +118,13 @@ final class RenderTask implements ComputeTask<TaskItem> {
 
     Loop(ComputeContext<TaskItem> task) {
       this.task = task;
+      Map<String, ModelRaster.Kept> m;
+      try {
+        m = ModelRaster.copy(task.models());
+      } catch (UnsupportedOperationException e) {
+        m = Map.of(); // an ECore without the library (before 1.11.0): no models, the ground as before
+      }
+      meshes = m;
     }
 
     void run() {
@@ -141,6 +159,7 @@ final class RenderTask implements ComputeTask<TaskItem> {
         case TaskItem.DropCell d -> loading.addLast(d);
         case TaskItem.UseSet u -> loading.addLast(u);
         case TaskItem.Tile t -> loading.addLast(t);
+        case TaskItem.Raster t -> loading.addLast(t);
         case TaskItem.DropTile d -> loading.addLast(d);
         case TaskItem.UseWms u -> loading.addLast(u);
         case TaskItem.WmsTile t -> loading.addLast(t);
@@ -155,6 +174,10 @@ final class RenderTask implements ComputeTask<TaskItem> {
         case TaskItem.Setup s -> control(s);
         case TaskItem.Look l -> control(l);
         case TaskItem.UseEncoder u -> control(u);
+        case TaskItem.Status s -> { // the Monitor's per task details (M10)
+          task.detail("status", s.status());
+          task.detail("wms", s.wms());
+        }
       }
     }
 
@@ -162,8 +185,11 @@ final class RenderTask implements ComputeTask<TaskItem> {
     private void control(TaskItem item) {
       switch (item) {
         case TaskItem.Setup s -> {
+          TaskItem.Setup before = setup;
+          if (before == null || before.sender() != s.sender()) {
+            mux = new TsMuxer(); // a new sender is a new stream; the same one (a new encoder, owner AJG A) goes on
+          }
           setup = s;
-          mux = new TsMuxer();
           task.detail("frame", s.frame().width() + "×" + s.frame().height() + " at " + s.frame().frameRate());
         }
         case TaskItem.Look l -> {
@@ -180,6 +206,7 @@ final class RenderTask implements ComputeTask<TaskItem> {
             }
           }
           encoder = u.encoder();
+          encoderGeneration = u.generation();
           task.detail("encoder", u.encoder() == null ? "none" : u.encoder().name());
         }
         default -> throw new IllegalArgumentException("not a control item: " + item.getClass().getSimpleName());
@@ -192,12 +219,18 @@ final class RenderTask implements ComputeTask<TaskItem> {
         case TaskItem.Cell c -> {
           try {
             terrain.put(DtedCell.parse(c.data().toArray()));
+            task.count("cells parsed", 1);
           } catch (DtedCell.DtedException e) {
             task.count("terrain refused", 1);
             task.log().warn("{}: the terrain cell {} is refused: {}", link, c.key().path(0), e.getMessage());
           }
         }
-        case TaskItem.DropCell d -> terrain.remove(d.key());
+        case TaskItem.DropCell d -> {
+          if (terrain.has(d.key())) {
+            terrain.remove(d.key());
+            task.count("cells dropped", 1); // the camera left it, or its file went (owner AJG A)
+          }
+        }
         case TaskItem.UseSet u -> {
           ImagerySet set = u.set();
           imagery = set == null ? null : new Imagery(set);
@@ -213,6 +246,17 @@ final class RenderTask implements ComputeTask<TaskItem> {
             }
           }
         }
+        case TaskItem.Raster t -> { // a GeoTIFF window (M10 F8): its samples, converted as a tile's are
+          Imagery im = imagery;
+          if (im != null && im.set().folder().equals(t.set())) {
+            try {
+              im.add(t.spec(), TilePicture.ofSamples(t.width(), t.height(), t.bands(), t.samples().toArray()));
+            } catch (IllegalArgumentException e) {
+              task.count("tile refused", 1);
+              task.log().warn("{}: the GeoTIFF window {} is refused: {}", link, t.set() + "/" + t.spec().file(), e.getMessage());
+            }
+          }
+        }
         case TaskItem.DropTile d -> {
           Imagery im = imagery;
           if (im != null && im.set().folder().equals(d.set())) {
@@ -225,7 +269,9 @@ final class RenderTask implements ComputeTask<TaskItem> {
           if (im != null) {
             im.remove(t.spec()); // a newer image of the same tile replaces it
             try {
-              im.add(t.spec(), TilePicture.decode(t.data().toArray(), t.spec().width(), t.spec().height()));
+              TilePicture picture = TilePicture.decode(t.data().toArray(), t.spec().width(), t.spec().height());
+              im.add(t.spec(), picture);
+              task.send(worker, new OutputMsg.WmsLooked(link, t.key(), picture.oneColour())); // M10's F3
             } catch (TilePicture.PictureException e) {
               task.count("tile refused", 1);
               task.log().warn("{}: the WMS tile {} is refused: {}", link, t.key(), e.getMessage());
@@ -240,12 +286,13 @@ final class RenderTask implements ComputeTask<TaskItem> {
         }
         default -> throw new IllegalArgumentException("not an item to load: " + item.getClass().getSimpleName());
       }
-      if (item instanceof TaskItem.Tile || item instanceof TaskItem.WmsTile) {
+      if (item instanceof TaskItem.Tile || item instanceof TaskItem.Raster || item instanceof TaskItem.WmsTile) {
         task.count("tiles decoded", 1);
       }
     }
 
-    private void frame(TaskItem.Frame f) {
+    private void frame(TaskItem.Frame posed) {
+      TaskItem.Frame f = posed;
       TaskItem.Setup s = setup;
       if (s == null || task.stopping()) {
         return;
@@ -278,17 +325,47 @@ final class RenderTask implements ComputeTask<TaskItem> {
       Degrader.Settings degraded = link.degraded();
       long start = System.nanoTime();
       int missing;
+      ModelRaster.Scene scene = f.models().isEmpty() || meshes.isEmpty() ? null : new ModelRaster.Scene(f.models(), meshes, terrain, GroundFallback.SEA_LEVEL.height(), f.softness());
+      ModelRaster.Result drawn = ModelRaster.Result.NONE;
       if (degraded != null) {
         Degrader d = degrader;
         if (d == null) {
           d = new Degrader(pose.width(), pose.height(), link.id().hashCode());
           degrader = d;
         }
-        missing = d.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, link.bilinear(), degraded, out);
+        if (scene != null) { // the models go into the half-size picture before the cut (function 41)
+          missing = d.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, link.bilinear(), degraded, scene, out);
+          drawn = d.models();
+          modelTimes.addLast(new long[] {start, d.modelNanos()});
+        } else {
+          missing = d.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, link.bilinear(), degraded, out);
+        }
       } else {
-        missing = r.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, new Renderer.Options(link.bilinear(), link.haze()), out);
+        Renderer.Options options = new Renderer.Options(link.bilinear(), link.haze());
+        missing = r.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, options, out);
+        if (scene != null) { // the ground, then the models (function 41)
+          long modelStart = System.nanoTime();
+          ModelRaster m = models;
+          if (m == null || mWidth != pose.width() || mHeight != pose.height()) {
+            m = new ModelRaster(pose.width(), pose.height());
+            models = m;
+            mWidth = pose.width();
+            mHeight = pose.height();
+          }
+          drawn = m.draw(pose, scene, options, out);
+          modelTimes.addLast(new long[] {modelStart, System.nanoTime() - modelStart});
+        }
       }
       long took = System.nanoTime() - start;
+      if (scene != null) {
+        while (!modelTimes.isEmpty() && start - modelTimes.peekFirst()[0] > RENDER_WINDOW.toNanos()) {
+          modelTimes.removeFirst();
+        }
+        modelsLastFrame = drawn.drawn();
+        if (drawn.drawn() > 0) {
+          task.count("models drawn", drawn.drawn());
+        }
+      }
       rendered++;
       task.count("rendered", 1);
       if (missing > 0) {
@@ -299,11 +376,16 @@ final class RenderTask implements ComputeTask<TaskItem> {
       while (!renderTimes.isEmpty() && start - renderTimes.peekFirst()[0] > RENDER_WINDOW.toNanos()) {
         renderTimes.removeFirst();
       }
+      // the frame's classification: the highest of the camera's and the drawn tracks' (CR-0059 part 4,
+      // function 42), kept with the frame's pose for the overlay and, once encoded, its ST 0102
+      if (drawn.rank() > f.rank()) {
+        f = new TaskItem.Frame(pose, drawn.classification(), f.platformName(), f.overlay(), drawn.rank(), f.models(), f.softness());
+      }
       ring.addLast(f);
       while (!ring.isEmpty() && Duration.between(ring.peekFirst().pose().time(), pose.time()).compareTo(RING) > 0) {
         ring.removeFirst();
       }
-      if (f.overlay()) { // after the renderer and the degraded camera, before the bit errors and the encoder (function 27)
+      if (f.overlay()) { // after the renderer, the models and the degraded camera, before the bit errors and the encoder (function 27)
         long overlayStart = System.nanoTime();
         int c = f.classification();
         List<String> names = link.classificationNames();
@@ -344,13 +426,18 @@ final class RenderTask implements ComputeTask<TaskItem> {
       if (s == null) {
         return;
       }
+      if (encoder == null || e.generation() != encoderGeneration) {
+        task.count("old encoder's pictures dropped", 1); // the last pictures of an encoder stopped for a new one (owner AJG A)
+        return;
+      }
       encoded++;
       task.count("encoded", 1);
       TaskItem.Frame f = poseAt(e.time());
       byte[] klv = null;
       if (f != null && muxed % s.link().metadataEvery() == 0) {
         Renderer.FrameCentre centre = Renderer.centre(f.pose(), terrain, GroundFallback.SEA_LEVEL);
-        klv = St0601Writer.write(f.pose(), centre, f.platformName(), f.classification(), s.link().classifyingCountry());
+        Renderer.Corners corners = Renderer.corners(f.pose(), terrain, GroundFallback.SEA_LEVEL); // with the same search (function 43)
+        klv = St0601Writer.write(f.pose(), centre, corners, f.platformName(), f.classification(), s.link().classifyingCountry());
       }
       List<byte[]> datagrams = mux.picture(e.time(), e.keyframe(), e.accessUnit().toArray(), klv);
       muxed++;
@@ -393,14 +480,22 @@ final class RenderTask implements ComputeTask<TaskItem> {
       if (overlays > 0) {
         task.detail("overlay time (mean)", String.format(Locale.ROOT, "%.2f ms", overlayNanos / 1e6 / overlays));
       }
+      if (!modelTimes.isEmpty()) { // the models' drawing time, next to the render time (function 44)
+        task.detail("models time (median, 10 s)", String.format(Locale.ROOT, "%.1f ms", median(modelTimes)));
+        task.detail("models in the last frame", Integer.toString(modelsLastFrame));
+      }
       task.send(worker, new OutputMsg.Rendered(link, rendered, late, encoderDropped, encoded, muxed, noImagery, ms, bitErrorEvents, bitErrorBlocks));
     }
 
     private double median() {
-      if (renderTimes.isEmpty()) {
+      return median(renderTimes);
+    }
+
+    private double median(Deque<long[]> times) {
+      if (times.isEmpty()) {
         return -1;
       }
-      long[] t = renderTimes.stream().mapToLong(x -> x[1]).toArray();
+      long[] t = times.stream().mapToLong(x -> x[1]).toArray();
       Arrays.sort(t);
       return t[t.length / 2] / 1e6;
     }

@@ -33,13 +33,33 @@ public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, Li
    * @param layers layers in the live picture
    * @param objects objects in the live picture
    * @param sequenceNo the last applied change event
+   * @param telemetry the OTLP export's state (M10 C6)
    */
   public record Core(String state, long uptimeSeconds, Jvm jvm, int liveSessions, int layers, int objects, long sequenceNo,
-      Compute compute, List<TlsCredential> tls) {
+      Compute compute, List<TlsCredential> tls, Telemetry telemetry) {
 
     public Core {
       tls = List.copyOf(tls);
     }
+  }
+
+  /**
+   * M10 C6 ({@code server/docs/otlp-export.md}): the OTLP export's state.
+   *
+   * @param state {@code off}, {@code waiting} (none sent yet), {@code ok} or {@code failing}
+   * @param endpoint where the metrics go, or null when off
+   * @param intervalSeconds how often it sends; 0 when off
+   * @param lastSentMillis when a send last worked, or null
+   * @param lastError why the last send failed, or null
+   * @param sent sends that worked, since the start
+   * @param failed sends that failed
+   * @param skipped intervals skipped because a send was still in flight
+   */
+  public record Telemetry(String state, @Nullable String endpoint, long intervalSeconds, @Nullable Long lastSentMillis,
+      @Nullable String lastError, long sent, long failed, long skipped) {
+
+    /** No endpoint set. */
+    public static final Telemetry OFF = new Telemetry("off", null, 0, null, null, 0, 0, 0);
   }
 
   /**

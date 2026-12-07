@@ -90,6 +90,29 @@ public record WmsGrid(ImagerySet.Crs crs, int tilePixels, double metresPerPixel)
     return PREFIX + crs.code() + "-" + metresPerPixel + "-" + column + "-" + row;
   }
 
+  /** The grid tiles a block document holds along each axis (brief section 11 function 32). */
+  public static final int BLOCK = 4;
+
+  /**
+   * The document key of the block that holds a tile: {@code wms-tile-cache.<crs number>-<metres per
+   * pixel>-<tile pixels>-b<block x>-<block y>}, e.g. {@code wms-tile-cache.3006-1.0-256-b308-1419}
+   * (owner, 2026-11-24): the brief's key with the tile size, and a {@code b} so that no block shares a
+   * key with a one-tile document of 1.9.0. Columns and rows are 0 or more, so the division rounds down.
+   */
+  public String blockKey(int column, int row) {
+    return blockKey(crs.code(), metresPerPixel, tilePixels, column, row);
+  }
+
+  /** {@link #blockKey(int, int)} from a block document's own header. */
+  public static String blockKey(int crsCode, double metresPerPixel, int tilePixels, int column, int row) {
+    return PREFIX + crsCode + "-" + metresPerPixel + "-" + tilePixels + "-b" + column / BLOCK + "-" + row / BLOCK;
+  }
+
+  /** Whether a key is a block's: a one-tile document of 1.9.0 has no {@code -b}. */
+  public static boolean isBlockKey(String key) {
+    return key.startsWith(PREFIX) && key.contains("-b");
+  }
+
   /**
    * The WMS 1.3.0 GetMap request of a tile. Both CRSs put y first in {@code BBOX}: EPSG:4326 is
    * latitude, longitude and EPSG:3006 northing, easting in 1.3.0's axis order.

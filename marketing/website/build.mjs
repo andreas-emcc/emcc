@@ -9,6 +9,15 @@
 // neither: the domain is set in the repository's Pages settings), and checks
 // the rules of agents/dma.md rule 9: no scripts, nothing loaded from another server, every local file
 // that a page refers to exists, and no file over 5 MB. Any failed check stops the build (exit 1).
+//
+// The two manuals go beside the site (CLAUDE.md section 4, "The website's workflow"; AMU A, 2026-12-06):
+// the UDA's build writes them to documents/manual/html/, and this build copies that folder to
+// dist/manual/, so the User Manual is at /manual/ and the Administrators Manual at /manual/admin/.
+// Build them first, as the workflow does:
+//
+//   cd documents/manual/src && npm ci && npm run build
+//
+// The checks above cover the manuals' pages too, and a link that ends in "/" needs its index.html.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,12 +31,18 @@ const DOMAIN = "www.emcc.dev";
 const PAGES = fs.readdirSync(SRC, { recursive: true }).map(String).filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(path.join(SRC, f), "utf8")).join(" ");
 const SHOTS = fs.readdirSync(path.join(ASSETS, "screenshots")).filter((f) => f.endsWith(".jpg") && PAGES.includes(`img/${f}`));
 const IMAGES = [...SHOTS.map((f) => `screenshots/${f}`), "logo/emcc-logo.svg", "maps/archipelago.svg"];
+const MANUALS = path.join(HERE, "..", "..", "documents", "manual", "html");
 const MAX_BYTES = 5 * 1024 * 1024;
 const DRAFT = process.argv.includes("--draft");
 
+if (!fs.existsSync(path.join(MANUALS, "index.html")) || !fs.existsSync(path.join(MANUALS, "admin", "index.html"))) {
+  console.log("The manuals are not built: run npm ci and npm run build in documents/manual/src first.");
+  process.exit(1);
+}
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(path.join(DIST, "img"), { recursive: true });
 fs.cpSync(SRC, DIST, { recursive: true });
+fs.cpSync(MANUALS, path.join(DIST, "manual"), { recursive: true });
 for (const image of IMAGES) fs.copyFileSync(path.join(ASSETS, image), path.join(DIST, "img", path.basename(image)));
 fs.writeFileSync(path.join(DIST, "CNAME"), `${DOMAIN}\n`);
 fs.writeFileSync(path.join(DIST, ".nojekyll"), "");
@@ -59,7 +74,8 @@ for (const file of files) {
   for (const m of text.matchAll(/<a\b[^>]*\shref="([^"]+)"/gi)) {
     const ref = m[1];
     if (/^(https?:|mailto:|#)/i.test(ref)) continue;
-    if (!fs.existsSync(path.join(path.dirname(full), ref.split(/[?#]/)[0]))) problems.push(`${file} links to ${ref}, which is missing`);
+    const target = path.join(path.dirname(full), ref.split(/[?#]/)[0]);
+    if (!fs.existsSync(ref.split(/[?#]/)[0].endsWith("/") ? path.join(target, "index.html") : target)) problems.push(`${file} links to ${ref}, which is missing`);
   }
   if (file.endsWith(".html")) {
     for (const m of text.matchAll(/href="#([^"]+)"/g)) if (!text.includes(`id="${m[1]}"`)) problems.push(`${file} links to #${m[1]}, which has no target`);
@@ -71,11 +87,18 @@ for (const file of files) {
 }
 
 let total = 0;
+let manualBytes = 0;
+let manualFiles = 0;
 for (const file of files.sort()) {
   const size = fs.statSync(path.join(DIST, file)).size;
   total += size;
-  console.log(`${String(size).padStart(9)}  ${file.replaceAll("\\", "/")}`);
+  const name = file.replaceAll("\\", "/");
+  if (name.startsWith("manual/")) {
+    manualBytes += size;
+    manualFiles++;
+  } else console.log(`${String(size).padStart(9)}  ${name}`);
 }
+console.log(`${String(manualBytes).padStart(9)}  manual/ (the two manuals, ${manualFiles} files)`);
 console.log(`${String(total).padStart(9)}  in ${files.length} files, dist/`);
 if (problems.length) {
   console.log(`\n${problems.length} problem(s):\n- ${problems.join("\n- ")}`);

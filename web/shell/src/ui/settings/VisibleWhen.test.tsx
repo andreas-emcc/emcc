@@ -81,12 +81,12 @@ describe('visibleWhen in the form model (SDK 1.5.0 part 4)', () => {
 
   it('shows the field while the sibling\'s value is in "in"; an absent sibling counts as its default; with both it keeps enabledWhen', () => {
     const host = property('host');
-    expect(host.visibleWhen).toEqual({ property: 'mode', label: 'Mode', default: 'tcp-client', in: ['tcp-client', 'udp'] });
+    expect(host.visibleWhen).toMatchObject({ properties: ['mode'], words: 'Mode is tcp-client or udp' });
     expect(isVisible(host, {})).toBe(true); // the default, tcp-client
     expect(isVisible(host, { mode: 'tcp-server' })).toBe(false);
     expect(isVisible(property('listen'), { mode: 'udp' })).toBe(true);
-    expect(property('multicastInterface').enabledWhen?.property).toBe('direction');
-    expect(property('targetLayer').visibleWhen?.property, 'with kind').toBe('direction');
+    expect(property('multicastInterface').enabledWhen?.properties).toEqual(['direction']);
+    expect(property('targetLayer').visibleWhen?.properties, 'with kind').toEqual(['direction']);
   });
 
   it('reports one it cannot use, and shows that field', () => {

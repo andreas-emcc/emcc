@@ -1,6 +1,7 @@
 package dev.emcc.ecore.plugin;
 
 import dev.emcc.ecore.plugin.TaskEngine.Change;
+import dev.emcc.ecore.plugin.model3d.ShippedModels;
 import dev.emcc.ecore.runtime.Inbox;
 import dev.emcc.ecore.runtime.WorkerRuntime;
 import dev.emcc.sdk.Message;
@@ -14,6 +15,7 @@ import dev.emcc.sdk.compute.ComputeTask;
 import dev.emcc.sdk.compute.Computes;
 import dev.emcc.sdk.connection.Connections;
 import dev.emcc.sdk.folder.LocalFolders;
+import dev.emcc.sdk.model3d.ModelLibrary;
 import dev.emcc.sdk.worker.HandleId;
 import dev.emcc.sdk.worker.SendResult;
 import dev.emcc.sdk.worker.WorkerRef;
@@ -75,6 +77,7 @@ public final class PluginComputes implements Computes {
   private final WorkerRuntime runtime;
   private final Clock clock;
   private final LocalFolders folders;
+  private final ModelLibrary models;
   private final TaskEngine engine;
   private final AtomicLong ids = new AtomicLong();
   // Guarded by this.
@@ -92,12 +95,24 @@ public final class PluginComputes implements Computes {
    */
   PluginComputes(String pluginId, int declared, String reason, int allowed, ComputeHub hub, WorkerRuntime runtime,
       @Nullable ClassLoader loader, Clock clock, LocalFolders folders, TaskEngine.Watch watch) {
-    this(pluginId, declared, reason, allowed, hub, runtime, loader, clock, folders, watch, STOP_GRACE, runtime::startTaskThread);
+    this(pluginId, declared, reason, allowed, hub, runtime, loader, clock, folders, ShippedModels.library(), watch);
+  }
+
+  /** With the model library its tasks' {@code models()} give (SDK 1.11.0, CR-0059 part 1). */
+  PluginComputes(String pluginId, int declared, String reason, int allowed, ComputeHub hub, WorkerRuntime runtime,
+      @Nullable ClassLoader loader, Clock clock, LocalFolders folders, ModelLibrary models, TaskEngine.Watch watch) {
+    this(pluginId, declared, reason, allowed, hub, runtime, loader, clock, folders, models, watch, STOP_GRACE, runtime::startTaskThread);
   }
 
   /** With another grace and other threads (tests). */
   PluginComputes(String pluginId, int declared, String reason, int allowed, ComputeHub hub, WorkerRuntime runtime,
       @Nullable ClassLoader loader, Clock clock, LocalFolders folders, TaskEngine.Watch watch, Duration grace, TaskEngine.Threads threads) {
+    this(pluginId, declared, reason, allowed, hub, runtime, loader, clock, folders, ShippedModels.library(), watch, grace, threads);
+  }
+
+  private PluginComputes(String pluginId, int declared, String reason, int allowed, ComputeHub hub, WorkerRuntime runtime,
+      @Nullable ClassLoader loader, Clock clock, LocalFolders folders, ModelLibrary models, TaskEngine.Watch watch, Duration grace,
+      TaskEngine.Threads threads) {
     if (declared < 0 || declared > MAX_DECLARED) {
       throw new IllegalArgumentException("declared compute threads must be 0.." + MAX_DECLARED + ": " + declared);
     }
@@ -109,6 +124,7 @@ public final class PluginComputes implements Computes {
     this.runtime = Objects.requireNonNull(runtime, "runtime");
     this.clock = Objects.requireNonNull(clock, "clock");
     this.folders = Objects.requireNonNull(folders, "folders");
+    this.models = Objects.requireNonNull(models, "models");
     TaskEngine.Watch hung = new TaskEngine.Watch() {
       @Override
       public void notEnding(String name) {
@@ -156,6 +172,11 @@ public final class PluginComputes implements Computes {
     EventQueue<ComputeEvent, M> queue = new EventQueue<>(
         runtime, PluginWorkers.handleOf(Objects.requireNonNull(events, "events")), toMessage, Connections.MAX_PENDING_EVENTS);
     return begin(spec, factory, queue::add);
+  }
+
+  /** The model library: its tasks' and its plugin's {@code models()} (SDK 1.11.0, CR-0059 part 1). */
+  ModelLibrary models() {
+    return models;
   }
 
   @Override
@@ -619,6 +640,11 @@ public final class PluginComputes implements Computes {
         throw new IllegalStateException("a compute task sets at most " + MAX_DETAILS + " details");
       }
       attempt.task.detail(key, value);
+    }
+
+    @Override
+    public ModelLibrary models() {
+      return models;
     }
 
     @Override

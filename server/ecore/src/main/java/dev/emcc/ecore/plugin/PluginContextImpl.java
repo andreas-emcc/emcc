@@ -71,7 +71,7 @@ final class PluginContextImpl implements PluginContext {
   private final Streams streams;
   private final Conversions conversions;
   /** SDK 1.9.0 (ADR-0064): its compute tasks. */
-  private final dev.emcc.sdk.compute.Computes computes;
+  private final PluginComputes computes;
 
   /**
    * Every member of the SDK's context, SDK 1.2.0's five included, so that none falls back to the
@@ -107,7 +107,7 @@ final class PluginContextImpl implements PluginContext {
       PluginSettings settings, List<DataType> dataTypes, @Nullable Store store, Documents documents, Listeners listeners,
       Connections connections, Channels channels, Classifications classifications, List<DeclaredField> declaredFields,
       List<Workspace> workspaces, List<FieldSet> fieldSets, List<RelationKind> relationKinds, LocalFolders folders, Streams streams, Conversions conversions,
-      dev.emcc.sdk.compute.Computes computes) {
+      PluginComputes computes) {
     this.computes = Objects.requireNonNull(computes, "computes");
     this.manifest = manifest;
     this.runtime = runtime;
@@ -146,6 +146,12 @@ final class PluginContextImpl implements PluginContext {
   @Override
   public String pluginId() {
     return manifest.id();
+  }
+
+  /** SDK 1.11.0 (CR-0059 part 6): the loaded manifest's {@code version}, as written there. */
+  @Override
+  public String pluginVersion() {
+    return manifest.version();
   }
 
   @Override
@@ -228,6 +234,12 @@ final class PluginContextImpl implements PluginContext {
   @Override
   public dev.emcc.sdk.compute.Computes compute() {
     return computes;
+  }
+
+  /** SDK 1.11.0 (CR-0059 part 1): ECore's model library, the same as the plugin's compute tasks'. */
+  @Override
+  public dev.emcc.sdk.model3d.ModelLibrary models() {
+    return computes.models();
   }
 
   @Override

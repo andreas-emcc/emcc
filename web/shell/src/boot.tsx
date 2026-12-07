@@ -34,7 +34,6 @@ import { Drafts } from './ui/settings/drafts.ts';
 import { DEFAULT_FORMAT, NO_DEFINITIONS, type LabelDefinitions, type LabelFormat } from './ui/settings/labeling/model.ts';
 import { LabelingState } from './ui/settings/labeling/source.ts';
 import type { ViewServices } from './ui/services.ts';
-import { addStatusPanel } from './ui/status.ts';
 import { lookOrBuiltIn, ShellTheme } from './ui/theme.ts';
 import { ShellStore, type LoginInfo } from './ui/store.ts';
 import { routeFromHash, shownTab, workspaceOfTab } from './ui/tabs.ts';
@@ -116,7 +115,6 @@ export function boot(options: BootOptions): Shell {
   const store = new ShellStore();
   // The look applies at once: the installation default once the configuration arrives, the user's once the setup is read.
   const theme = new ShellTheme({ store });
-  addStatusPanel(store);
   const shared = new SharedState();
   const setups = new Setups({
     store,

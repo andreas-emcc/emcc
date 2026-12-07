@@ -18,6 +18,7 @@ import dev.emcc.sdk.worker.WorkerRef;
 import dev.emcc.sdk.worker.WorkerSpec;
 import java.net.URLClassLoader;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -156,6 +157,37 @@ class PluginEndpointsTest {
     time.advanceSettled(Duration.ofSeconds(1), runtime);
 
     assertThat(answers.next().status()).isEqualTo(504);
+  }
+
+  @Test
+  void eachRequestsDeadlineIsTheMomentEcoreAnswers504() {
+    // CR-0059 part 7: ECore's clock, here on the runtime's manual time, so the 504's moment can be read off it.
+    Instant start = Instant.parse("2026-11-27T10:00:00Z");
+    java.time.InstantSource clock = () -> start.plusNanos(time.nanoTime());
+    PluginEndpoints timed = new PluginEndpoints(runtime, new dev.emcc.ecore.json.ModelJson(), line -> {}, clock);
+    Probe<java.util.Optional<Instant>> deadlines = new Probe<>();
+    Probe<Instant> answeredAt = new Probe<>();
+    timed.of(ID).register(Endpoint.get("/tiles/{z}/{x}/{y}.png").timeout(Duration.ofMillis(1500)), tileWorker(10, Overflow.dropNewest()),
+        r -> {
+          deadlines.add(java.util.Optional.ofNullable(r.deadline()));
+          return new Msg.Get(r);
+        });
+    time.advanceSettled(Duration.ofMillis(250), runtime); // the request arrives a while after the start
+
+    timed.dispatch(new PluginEndpoints.Request(ID, "GET", "/tiles/silent/1/2.png", Map.of(), Headers.empty(),
+        dev.emcc.sdk.User.noLoginUser()), reply -> {
+          answeredAt.add(clock.instant());
+          answers.add(reply);
+        });
+    assertThat(seen.next()).isEqualTo("got /tiles/silent/1/2.png");
+    Instant deadline = deadlines.next().orElseThrow();
+    assertThat(deadline).isEqualTo(start.plusMillis(250 + 1500));
+    time.advanceSettled(Duration.ofMillis(1500).minusNanos(1), runtime);
+    assertThat(answers.drain()).as("not before its deadline").isEmpty();
+    time.advanceSettled(Duration.ofNanos(1), runtime);
+
+    assertThat(answers.next().status()).isEqualTo(504);
+    assertThat(answeredAt.next()).isEqualTo(deadline);
   }
 
   @Test

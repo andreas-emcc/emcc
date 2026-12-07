@@ -7,18 +7,13 @@ import { get as getOlProjection } from 'ol/proj.js';
 import type XYZ from 'ol/source/XYZ.js';
 import type ImageSource from 'ol/source/Image.js';
 import { registerProjections, type Projection } from '../../src/core/projections.ts';
-import { DEFAULT_SETTINGS, type ProjectionDef } from '../../src/core/settings.ts';
+import { DEFAULT_SETTINGS } from '../../src/core/settings.ts';
 import type { Box } from '../../src/core/wms.ts';
 import { registerWithOpenLayers } from '../../src/engine/olEngine.ts';
 import { wmsImageLoader, wmsLayer, type LoadImage } from '../../src/engine/wms.ts';
 
-const WGS84: ProjectionDef = {
-  code: 'EPSG:4326',
-  proj4: '+proj=longlat +datum=WGS84 +no_defs',
-  extent: [-180, -90, 180, 90],
-  worldExtent: [-180, -90, 180, 90],
-};
-const { projections } = registerProjections([...DEFAULT_SETTINGS.projections, WGS84]);
+// EPSG:4326 is among the default projections since M10 (brief function 47).
+const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
 registerWithOpenLayers(projections);
 const projectionOf = (code: string) => projections.find((p) => p.def.code === code) as Projection;
 const extentOf = (projection: Projection) => projection.def.extent;
@@ -136,7 +131,7 @@ describe('WMS tiles (brief function 3, criteria 55 and 56)', () => {
     expect(await requestFor(SOURCE, polar, [2, 3, 3])).not.toBeNull();
   });
 
-  it('puts latitude first only in EPSG:4326 with WMS 1.3.0 (criterion 56)', async () => {
+  it('puts latitude first only in EPSG:4326 with WMS 1.3.0 (criteria 56 and 111)', async () => {
     const query = async (source: WmsSource) => new URL((await requestFor(source, projectionOf('EPSG:4326'), [1, 3, 0])) ?? '', 'http://x').searchParams;
     // The tile at level 1, column 3, row 0 holds longitudes 90 to 180 and latitudes 0 to 90.
     expect((await query(SOURCE)).get('BBOX')).toBe('0,90,90,180');

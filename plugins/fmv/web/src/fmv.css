@@ -41,12 +41,31 @@
 }
 
 .fmv-window {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--emc2-space-gap);
   height: 100%;
   min-height: 0;
   color: var(--emc2-color-text);
+}
+
+/* M10's F7: while the video plays in the pop-out, the player's element stays here, playing but unseen
+   (the pop-out shows a copy of it); hidden, not removed or shrunk, so the browser keeps decoding it. */
+.fmv-window-video-away {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The pop-out window's content: the whole window, on the shell's ground. */
+.fmv-popout {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  padding: var(--emc2-space-padding);
+  background: var(--emc2-color-ground);
 }
 
 .fmv-window-label {
@@ -71,5 +90,34 @@
   display: flex;
   gap: var(--emc2-space-gap);
   flex-wrap: wrap;
+  color: var(--emc2-color-muted);
+}
+
+/* M10 F9: the WMS source's drawn fields in Settings. */
+.fmv-wms-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* the layer's control takes the row's room and no more: long layer titles must not widen the form */
+.fmv-wms-row > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.fmv-wms-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--emc2-space-gap);
+  flex-wrap: wrap;
+}
+
+.fmv-wms-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
   color: var(--emc2-color-muted);
 }

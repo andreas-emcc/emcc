@@ -92,7 +92,10 @@ class OidcLoginTest {
     PluginControllerTest.installEcho(Files.createDirectories(folder.resolve("plugins")));
     Files.writeString(Files.createDirectories(folder.resolve("release").resolve("manual")).resolve("index.html"),
         "<!doctype html><title>emcc user manual</title>");
+    Files.writeString(Files.createDirectories(folder.resolve("release").resolve("manual").resolve("admin")).resolve("index.html"),
+        "<!doctype html><title>emcc Administrators Manual</title>");
     Files.writeString(folder.resolve("release").resolve("version.properties"), "emcc.version=M9-test\n");
+    Files.writeString(folder.resolve("release").resolve("THIRD-PARTY-NOTICES.txt"), "emcc is licensed under the Apache License 2.0. Åäö\n");
   }
 
   @AfterAll
@@ -131,11 +134,28 @@ class OidcLoginTest {
     assertThat(send(HttpRequest.newBuilder(uri("/api/config")).header("Accept", "text/html").GET()).statusCode())
         .as("the API never redirects, even when asked for HTML").isEqualTo(401);
     assertThat(get("/api/health").statusCode()).isEqualTo(200);
-    assertThat(get("/api/health").body()).contains("\"manual\":true");
+    assertThat(get("/api/health").body()).contains("\"manual\":true").contains("\"adminManual\":true").contains("\"licences\":true");
+    HttpResponse<String> admin = page("/manual/admin/");
+    assertThat(admin.statusCode()).as("owner AMH A: the Administrators Manual is open without login, at its folder").isEqualTo(200);
+    assertThat(admin.body()).contains("emcc Administrators Manual");
+    assertThat(admin.headers().firstValue("ETag")).as("revalidated by content, as the manual").isPresent();
+    assertThat(page("/manual/admin").statusCode()).as("to /manual/admin/").isIn(301, 302);
+    HttpResponse<String> licences = page("/licences");
+    assertThat(licences.statusCode()).as("M10 C3: the notices are open without login").isEqualTo(200);
+    assertThat(licences.body()).isEqualTo("emcc is licensed under the Apache License 2.0. Åäö\n");
+    assertThat(licences.headers().firstValue("Content-Type")).hasValue("text/plain;charset=UTF-8");
+    assertThat(send(HttpRequest.newBuilder(uri("/licences")).method("HEAD", HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(200);
+    assertThat(send(HttpRequest.newBuilder(uri("/licences")).header("Origin", base()).POST(HttpRequest.BodyPublishers.noBody())).statusCode())
+        .as("GET and HEAD only").isNotEqualTo(200);
+    for (String icon : List.of("/favicon.svg", "/favicon.ico")) {
+      assertThat(get(icon).statusCode()).as("M10: %s is open without login: the file or 404, never the IAM", icon).isIn(200, 404);
+    }
     HttpResponse<String> manual = page("/manual/");
     assertThat(manual.statusCode()).as("M9 RC2: the manual is open without login").isEqualTo(200);
     assertThat(manual.body()).contains("emcc user manual");
     assertThat(manual.headers().firstValue("Content-Security-Policy")).as("under the shell's CSP").isPresent();
+    assertThat(manual.headers().firstValue("ETag")).as("owner AKH A: revalidated by content").hasValueSatisfying(t -> assertThat(t).startsWith("W/\""));
+    assertThat(manual.headers().firstValue("Last-Modified")).as("never by date").isEmpty();
     assertThat(page("/manual").statusCode()).as("to /manual/").isIn(301, 302);
     assertThat(send(HttpRequest.newBuilder(uri("/manual/index.html")).method("HEAD", HttpRequest.BodyPublishers.noBody())).statusCode())
         .isEqualTo(200);
@@ -473,6 +493,43 @@ class OidcLoginTest {
     assertThat(putDisplay("/api/settings/display", "{\"labels\":[\"name\",\"name\"]}").body())
         .isEqualTo("{\"problems\":[{\"path\":\"\",\"problem\":\"label listed twice: name\"}]}");
     assertThat(get("/api/display").body()).as("alice's choices are not carol's").isEqualTo("{\"choices\":{},\"defaults\":{\"speedVectorMinutes\":10}}");
+  }
+
+  @Test
+  void theSettingsExportAndImportNeedSettingsAdminAndAnImportNeedsTheOrigin() throws Exception { // ADR-0065, M10 C2
+    assertThat(get(SettingsTransferController.EXPORT_PATH).statusCode()).as("not logged in").isEqualTo(401);
+    assertThat(importSettings("{}", base()).statusCode()).as("not logged in").isEqualTo(401);
+    logIn(ALICE);
+    assertThat(get(SettingsTransferController.EXPORT_PATH).statusCode()).as("alice may only edit objects").isEqualTo(403);
+    assertThat(importSettings("{}", base()).statusCode()).isEqualTo(403);
+
+    cookies.getCookieStore().removeAll();
+    logIn(new FakeIam.Person("u-carol", "carol", List.of("admins")));
+    assertThat(putLook().statusCode()).isEqualTo(200);
+    HttpResponse<String> exported = get(SettingsTransferController.EXPORT_PATH);
+    assertThat(exported.statusCode()).isEqualTo(200);
+    assertThat(exported.headers().firstValue("Content-Disposition").orElse(""))
+        .matches("attachment; filename=\"emcc-settings-\\d{4}-\\d{2}-\\d{2}\\.json\"");
+    assertThat(exported.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    assertThat(JSON.parse(exported.body()).at("/general/defaultLook").stringValue()).isEqualTo("night-watch");
+    assertThat(exported.body()).startsWith("{\"format\":\"emcc-settings/1\"");
+
+    HttpResponse<String> imported = importSettings(exported.body(), base());
+    assertThat(imported.statusCode()).as(imported.body()).isEqualTo(200);
+    assertThat(imported.body()).isEqualTo("{\"applied\":1,\"skipped\":[],\"warnings\":[]}");
+    HttpResponse<String> skipped = importSettings("{\"format\":\"emcc-settings/1\",\"plugins\":{\"ghost\":{\"settings\":{\"a\":1}}}}", base());
+    assertThat(skipped.body()).isEqualTo("{\"applied\":0,\"skipped\":[{\"where\":\"ghost\",\"setting\":\"a\",\"reason\":\"not-installed\","
+        + "\"detail\":\"the plugin ghost is not installed here\"}],\"warnings\":[]}");
+    HttpResponse<String> newer = importSettings("{\"format\":\"emcc-settings/2\"}", base());
+    assertThat(newer.statusCode()).isEqualTo(400);
+    assertThat(newer.body()).contains("newer format");
+    assertThat(importSettings(" ".repeat(SettingsTransferController.MAX_BODY + 1), base()).statusCode()).as("over the limit").isEqualTo(413);
+    assertThat(importSettings(exported.body(), "http://evil.example").statusCode()).as("from another site's page").isEqualTo(403);
+  }
+
+  private HttpResponse<String> importSettings(String body, String origin) throws Exception {
+    return send(HttpRequest.newBuilder(uri(SettingsTransferController.IMPORT_PATH)).header("Origin", origin)
+        .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
   }
 
   private HttpResponse<String> putDisplay(String path, String body) throws Exception {

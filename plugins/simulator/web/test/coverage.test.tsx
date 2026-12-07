@@ -47,7 +47,7 @@ function apart(a: Position | undefined, b: Position): number {
 
 const BAND: SensorSettings = {
   revisitSeconds: 10, minRange: 20_000, maxRange: 150_000, startBearing: 45, endBearing: 135, detectionProbability: 0.9,
-  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 2, maxDetections: 200, mission: null, detectAll: false, outputs: [],
+  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 2, maxDetections: 200, mission: null, name: null, detectAll: false, outputs: [],
   type: 'GROUND_RADAR', preset: 'custom', searchWidth: 90, dwellDepth: 130_000, dwellInterval: 1, mode: 'random', targetRevisitSeconds: 2, range: 50_000, positionError: 50, jobArea: null,
 };
 

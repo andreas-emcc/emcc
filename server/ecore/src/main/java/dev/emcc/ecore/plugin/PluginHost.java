@@ -6,6 +6,7 @@ import dev.emcc.ecore.json.Problem;
 import dev.emcc.ecore.persistence.ConfigStore;
 import dev.emcc.ecore.persistence.Configuration;
 import dev.emcc.ecore.persistence.PluginDocumentStore;
+import dev.emcc.ecore.plugin.model3d.ShippedModels;
 import dev.emcc.ecore.runtime.HandlerContext;
 import dev.emcc.ecore.runtime.MessageHandler;
 import dev.emcc.ecore.runtime.Overflow;
@@ -38,6 +39,7 @@ import dev.emcc.sdk.json.JsonNumber;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.json.JsonValue;
 import dev.emcc.sdk.model.SecurityLabel;
+import dev.emcc.sdk.model3d.ModelLibrary;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
@@ -135,9 +137,11 @@ public final class PluginHost {
    */
   public record Services(@Nullable WorkerHandle<StoreMsg> objectStore, PluginDocumentStore documents, DataTypes dataTypes,
       Configuration configuration, ListenerConfig listeners, Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin,
-      DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions, int computeCap) {
+      DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions, int computeCap,
+      ModelLibrary models) {
 
     public Services {
+      Objects.requireNonNull(models, "models");
       if (computeCap < 1) {
         throw new IllegalArgumentException("computeCap must be at least 1: " + computeCap);
       }
@@ -157,6 +161,14 @@ public final class PluginHost {
         DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions) {
       this(objectStore, documents, dataTypes, configuration, listeners, classificationOrders, maxChannelsPerPlugin, declaredFields,
           workspaces, streams, conversions, ComputeHub.defaultCap());
+    }
+
+    /** With the shipped models (SDK 1.11.0, CR-0059 part 1). */
+    public Services(@Nullable WorkerHandle<StoreMsg> objectStore, PluginDocumentStore documents, DataTypes dataTypes,
+        Configuration configuration, ListenerConfig listeners, Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin,
+        DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions, int computeCap) {
+      this(objectStore, documents, dataTypes, configuration, listeners, classificationOrders, maxChannelsPerPlugin, declaredFields,
+          workspaces, streams, conversions, computeCap, ShippedModels.library());
     }
 
     /** With the default conversion settings. */
@@ -235,6 +247,8 @@ public final class PluginHost {
   private final ConversionHub conversions;
   /** SDK 1.9.0 (ADR-0064 point 4): the cap on all plugins' compute tasks. */
   private final ComputeHub computeHub;
+  /** ECore's model library (SDK 1.11.0, CR-0059 part 1): every plugin's and compute task's {@code models()}. */
+  private final ModelLibrary models;
   private final Configuration configuration;
   private final List<Runnable> behaviourListeners = new CopyOnWriteArrayList<>();
   private final Map<String, SettingsSchema> schemas = new HashMap<>(); // touched by start() only
@@ -337,6 +351,7 @@ public final class PluginHost {
     this.streams = new StreamHub(runtime, services.streams());
     this.conversions = new ConversionHub(runtime, services.conversions());
     this.computeHub = new ComputeHub(services.computeCap());
+    this.models = services.models();
     this.configuration = services.configuration();
     this.budget = budget;
     this.limits = Objects.requireNonNull(limits, "limits");
@@ -412,21 +427,10 @@ public final class PluginHost {
       return new BehaviourChange.Forbidden("changing a data type's behaviour needs " + Permissions.SETTINGS_ADMIN);
     }
     List<Problem> problems = new ArrayList<>();
-    for (String name : values.names()) {
-      if (!Set.of("expiresAfterSeconds", "fadeWhenExpired", "removeAfterExpirySeconds").contains(name)) {
-        problems.add(new Problem("/" + name, "not a field of a data type's behaviour"));
-      }
-    }
-    Long expires = seconds(values, "expiresAfterSeconds", 1, problems);
-    Long remove = seconds(values, "removeAfterExpirySeconds", 0, problems);
-    if (!(values.get("fadeWhenExpired") instanceof JsonBoolean fade)) {
-      problems.add(new Problem("/fadeWhenExpired", "true or false is required"));
+    ConfigStore.Behaviour behaviour = behaviourOf(values, problems);
+    if (behaviour == null) {
       return new BehaviourChange.Refused(problems);
     }
-    if (!problems.isEmpty()) {
-      return new BehaviourChange.Refused(problems);
-    }
-    ConfigStore.Behaviour behaviour = new ConfigStore.Behaviour(expires, fade.value(), remove);
     configuration.change(c -> c.withBehaviour(dataType, behaviour), stored -> {});
     LOG.info("User {} changed the behaviour of data type {}: {}", user.id(), dataType, behaviour);
     behaviourListeners.forEach(Runnable::run);
@@ -467,6 +471,38 @@ public final class PluginHost {
     }
     problems.add(new Problem("/" + name, "a whole number of seconds, at least " + least));
     return null;
+  }
+
+  /**
+   * A data type's behaviour as {@link #changeBehaviour} takes it: an object with {@code
+   * fadeWhenExpired} (true or false) and optionally {@code expiresAfterSeconds} (at least 1) and
+   * {@code removeAfterExpirySeconds} (at least 0), nothing else; null with {@code problems} added
+   * otherwise. Also the settings import's check (ADR-0065 point 2).
+   */
+  public static ConfigStore.@Nullable Behaviour behaviourOf(JsonObject values, List<Problem> problems) {
+    int before = problems.size();
+    for (String name : values.names()) {
+      if (!Set.of("expiresAfterSeconds", "fadeWhenExpired", "removeAfterExpirySeconds").contains(name)) {
+        problems.add(new Problem("/" + name, "not a field of a data type's behaviour"));
+      }
+    }
+    Long expires = seconds(values, "expiresAfterSeconds", 1, problems);
+    Long remove = seconds(values, "removeAfterExpirySeconds", 0, problems);
+    if (!(values.get("fadeWhenExpired") instanceof JsonBoolean fade)) {
+      problems.add(new Problem("/fadeWhenExpired", "true or false is required"));
+      return null;
+    }
+    return problems.size() > before ? null : new ConfigStore.Behaviour(expires, fade.value(), remove);
+  }
+
+  /** Whether a loaded plugin (or ECore) declares the data type {@code dataType}. */
+  public boolean hasDataType(String dataType) {
+    return dataTypes.stream().anyMatch(t -> t.id().equals(dataType));
+  }
+
+  /** Tells ECore's own parts that the data types' behaviour changed (the settings import, after it stored them). */
+  public void behavioursChanged() {
+    behaviourListeners.forEach(Runnable::run);
   }
 
   /** ECore's own parts that follow every change of a data type's behaviour (e.g. to tell browsers); called on the changer's thread. */
@@ -1353,7 +1389,7 @@ public final class PluginHost {
     PluginLocalFolders folders = new PluginLocalFolders(m.id(), m.folders(), () -> settings.current(m.id()), runtime, runtime.ioExecutor());
     entry.folders = folders;
     PluginComputes computes = new PluginComputes(m.id(), m.computeThreads(), m.compute() == null ? "" : m.compute().reason(),
-        computeThreads(m), computeHub, runtime, loader, java.time.Clock.systemUTC(), folders, computeWatch(m.id()));
+        computeThreads(m), computeHub, runtime, loader, java.time.Clock.systemUTC(), folders, models, computeWatch(m.id()));
     computes.inheritFrom(entry.lastComputes);
     entry.lastComputes = null;
     entry.computes = computes;

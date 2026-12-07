@@ -167,8 +167,8 @@ const STARTING = 30_000;
 export async function openApp(page: Page, { pickFormat = true }: OpenAppOptions = {}): Promise<void> {
   await expandWhenCollapsed(page);
   await page.goto('/');
-  // In the Status panel, collapsed until expanded (T-153).
-  await expect(page.getByRole('status', { name: 'Live picture', includeHidden: true })).toHaveText('Live picture: connected', { timeout: STARTING });
+  // In the help menu's Status (M10 C3; the Status panel is gone).
+  await expectStatus(page, 'Live picture', 'Live picture: connected', STARTING);
   for (const panel of ['Symbols', 'Symbol properties']) {
     await expect(page.getByRole('region', { name: panel })).toBeVisible({ timeout: STARTING });
   }
@@ -180,15 +180,56 @@ export async function openApp(page: Page, { pickFormat = true }: OpenAppOptions 
   // Without a GPU, map-view-2d shows a notice over the map (ADR-0017); it is dismissed so that it
   // covers nothing. Wait until the map view has reported how it draws, so the notice is either
   // there or never comes.
-  const mapView = page.getByRole('complementary', { name: 'Control Pane' }).getByRole('listitem', { includeHidden: true }).filter({ hasText: '2D map view' });
+  const status = await openStatus(page);
+  const mapView = pluginRow(status, '2D map view');
   await expect(mapView).toContainText(/web (OK|DEGRADED)/, { timeout: STARTING });
-  if (/drawn without a GPU/.test((await mapView.textContent()) ?? '')) {
+  const software = /drawn without a GPU/.test((await mapView.textContent()) ?? '');
+  await closeStatus(page);
+  if (software) {
     await mapPane(page).getByRole('button', { name: 'Dismiss' }).click();
   }
   if (pickFormat) {
     await (await coordinates(page)).getByRole('combobox').selectOption('dd');
     await closeCoordinates(page);
   }
+}
+
+/**
+ * The shell's status (M10 C3, the CDA's C3: the Status panel is gone): the help menu's ("?", named "Help") first item,
+ * "Status", opens a pop-over at the button, a dialog named "Status", with the server, the live picture, the setup note
+ * and the plugin list (web/shell/src/ui/HelpMenu.tsx, StatusPanel.tsx). Opened if it is closed; it covers the top bar's
+ * right end, so close it (`closeStatus`) before going on.
+ */
+export async function openStatus(page: Page): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: 'Status', exact: true });
+  if (!(await dialog.isVisible())) {
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await page.getByRole('menu', { name: 'Help' }).getByRole('menuitem', { name: 'Status', exact: true }).click();
+  }
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Closes the status pop-over with its Close button if it is open. */
+export async function closeStatus(page: Page): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: 'Status', exact: true });
+  if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/**
+ * Waits until the status pop-over's line `name` ("Server", "Live picture", "Setup") reads `text`, then closes the
+ * pop-over: what the specs read from the Status panel before M10 C3.
+ */
+export async function expectStatus(page: Page, name: 'Server' | 'Live picture' | 'Setup', text: string | RegExp, timeout?: number): Promise<void> {
+  const status = await openStatus(page);
+  await expect(status.getByRole('status', { name, exact: true })).toHaveText(text, { timeout });
+  await closeStatus(page);
+}
+
+/** A plugin's line in the status pop-over's plugin list (a collapsed <details>, so hidden until expanded). */
+export function pluginRow(status: Locator, name: string): Locator {
+  return status.getByRole('listitem', { includeHidden: true }).filter({ hasText: name });
 }
 
 /**

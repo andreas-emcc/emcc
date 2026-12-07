@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:change-request",
   "title": "emc2 change request",
-  "description": "A request to create, update or delete an object or a layer, sent to the object store (ADR-0005). The object store answers with a change event, or with a change rejection. See model/README.md for the update semantics, in particular how extensions are merged. Data model 1.9.0 (PDA).",
+  "description": "A request to create, update or delete an object or a layer, sent to the object store (ADR-0005). The object store answers with a change event, or with a change rejection. See model/README.md for the update semantics, in particular how extensions are merged. Data model 1.11.0 (PDA).",
   "type": "object",
   "properties": {
     "requestId": { "description": "Correlates the request with its answer: a change event or a change rejection (model rule 12).", "$ref": "urn:emc2:schema:common#/$defs/uuid" },

@@ -1,6 +1,6 @@
 // Quick run: @live @plugin-draw-symbols @plugin-map-view-2d
 import { expect, test } from '@playwright/test';
-import { colourAround, FRIEND, mapCentre, nextEvent, placeSymbols, withM0 } from '../../lib/m0';
+import { colourAround, FRIEND, mapCentre, nextEvent, placeSymbols, withM0, expectStatus } from '../../lib/m0';
 
 // M0 flow "two browsers": all users share the same live picture (requirements, "View"). A symbol
 // drawn in one browser appears live in another, and is still there after a reload.
@@ -25,7 +25,7 @@ test('a symbol drawn in one browser appears live in another, and is still there 
     await expect(watcher.getByRole('tabpanel', { name: 'Layers', exact: true }).getByRole('listitem').filter({ hasText: 'Drawing' }).getByText('1 object', { exact: true })).toBeVisible();
 
     await watcher.reload();
-    await expect(watcher.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(watcher, 'Live picture', 'Live picture: connected');
     await expect.poll(() => colourAround(watcher, at, FRIEND), { timeout: 10_000 }).toBeGreaterThan(50);
   });
 });

@@ -81,7 +81,7 @@ public final class ModelJson {
    * not carry it; the persistence manager and the live picture protocol record it (model README,
    * "Versioning").
    */
-  public static final String DATA_MODEL = "1.9.0";
+  public static final String DATA_MODEL = "1.11.0";
 
   private static final DateTimeFormatter TIMESTAMP =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);

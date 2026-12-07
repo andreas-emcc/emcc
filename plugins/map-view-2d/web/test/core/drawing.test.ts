@@ -7,8 +7,8 @@ import { registerProjections, type Projection } from '../../src/core/projections
 import { DEFAULT_SETTINGS } from '../../src/core/settings.ts';
 
 const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
-const mercator = projections[0] as Projection;
-const polar = projections[1] as Projection;
+const mercator = projections.find((p) => p.def.code === 'EPSG:3857') as Projection;
+const polar = projections.find((p) => p.def.code === 'EPSG:3413') as Projection;
 
 const xy = (projection: Projection, p: Position): XY => {
   const result = projection.forward(p);
@@ -225,5 +225,36 @@ describe('edited geometry (brief function 17; review finding 2, part C)', () => 
     }
     // Moved where the projection cannot show it: no shape.
     expect(moveRound(circle, xy(polar, [15, 20]), polar)).toBeNull();
+  });
+});
+
+describe('drawn geometry in EPSG:4326 (M10, brief function 47, criterion 110)', () => {
+  const plate = projections.find((p) => p.def.code === 'EPSG:4326') as Projection;
+
+  it('returns the lon/lat of a polygon drawn there, where latitude and longitude differ', () => {
+    const points: Position[] = [[14, 58], [17, 58.5], [16, 61]];
+    const geometry = geometryOf({ kind: 'polygon', points: points.map((p) => xy(plate, p)) }, plate);
+    if (geometry.type !== 'Polygon') throw new Error('not a polygon');
+    points.forEach((p, i) => {
+      expectPosition(geometry.coordinates[0]?.[i], p);
+    });
+    expect(geometry.coordinates[0]?.[3]).toEqual(geometry.coordinates[0]?.[0]);
+  });
+
+  it('returns a line drawn across the antimeridian with longitudes in [-180, 180], as in EPSG:3857 (criterion 34)', () => {
+    // East of 180° the map shows the world again: the drawn x runs past the extent.
+    const geometry = geometryOf({ kind: 'line', points: [[179, 60], [181, 61]] }, plate);
+    if (geometry.type !== 'LineString') throw new Error('not a line');
+    expectPosition(geometry.coordinates[0], [179, 60]);
+    expectPosition(geometry.coordinates[1], [-179, 61]);
+  });
+
+  it('returns a circle centred where it was pressed and with the radius on the ground', () => {
+    const center: Position = [15, 60];
+    const edge = destination(center, 70, 5_000);
+    const geometry = geometryOf({ kind: 'circle', center: xy(plate, center), edge: xy(plate, edge) }, plate);
+    if (geometry.type !== 'Circle') throw new Error('not a circle');
+    expectPosition(geometry.center, center);
+    expect(geometry.radius).toBeCloseTo(5_000, 0);
   });
 });

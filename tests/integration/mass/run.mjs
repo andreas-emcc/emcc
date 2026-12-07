@@ -7,19 +7,19 @@
 //   --release <zip>          start the instances from a release zip (also EMC2_RELEASE_ZIP) instead of the tree
 //   --instances N            instances, linked pairwise (default 2)
 //   --phases 1,2,3[,4]       phases (default 1,2,3)
-//   --links cot,nvg,gmti     links (default all of them)
+//   --links cot,nvg,gmti,fmv links (default cot,nvg,gmti; phase 4 uses fmv whatever --links says)
 //   --objects N              symbols per instance (default 25; the graphics stay 12)
 //   --move-interval s        phase 2's interval (default 2)
-//   --duration s             phases 2 and 3's length each (default 120)
+//   --duration s             phases 2, 3 and 4's length each (default 120)
 //   --share p                phase 2: the share of each instance's symbols moved each time (default 0.2)
-//   --both                   phase 3 in every instance, not only in A
+//   --both                   phases 3 and 4 in every instance, not only in A
 //   --direct-cot             cot over UDP between the instances instead of through the ESA's TAK Server
 //   --echo                   phase 1's echo variant: a received cot layer is also sent on
 //   --conflict               phase 2's variant: an instance also moves its copy of another instance's symbol
 //   --seed n                 the moves' order (default 1)
 //   --keep                   keep the instances' folders after a passing run
-// Outside folders, by environment variable only (README "Run"): EMC2_EXTERNAL_ROOT (the TAK client certificates),
-// EMC2_RELEASE_ZIP.
+// Outside folders, by environment variable only (README "Run"): EMC2_EXTERNAL_ROOT (the TAK client certificates; the
+// DTED for phase 4), EMC2_RELEASE_ZIP, EMC2_FMV_FFMPEG (phase 4's encoder with the tree), EMC2_TERRAIN_DTED.
 //
 // Writes report.json and report.md to tests/integration/out/mass-<time>/. Exit code 0 only if every check passed.
 import { existsSync, mkdirSync } from 'node:fs';
@@ -75,10 +75,6 @@ const params = {
   keep: flag('--keep'),
   release: value('--release', process.env.EMC2_RELEASE_ZIP ?? ''),
 };
-if (params.phases.includes(4)) {
-  console.error('Phase 4 (video) is not written yet: run phases 1 to 3 (mass/PLAN.md, section 5).');
-  process.exit(2);
-}
 
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 const out = join(here, 'out', `mass-${stamp}`);
@@ -98,7 +94,7 @@ if (!existsSync(cli)) {
   console.error('Playwright is not installed in tests/integration (npm ci there)');
   process.exit(1);
 }
-const minutes = Math.round((3 + params.instances + (params.phases.includes(2) ? params.duration / 60 + 1 : 0) + (params.phases.includes(3) ? params.duration / 60 + 1 : 0)) * 10) / 10;
+const minutes = Math.round((3 + params.instances + (params.phases.includes(2) ? params.duration / 60 + 1 : 0) + (params.phases.includes(3) ? params.duration / 60 + 1 : 0) + (params.phases.includes(4) ? params.duration / 60 + 2 : 0)) * 10) / 10;
 console.log(`==> The mass run: ${JSON.stringify(params)}`);
 console.log(`    about ${minutes} min; output ${out}`);
 const code = await runNode(cli, ['test', '-c', join('mass', 'playwright.config.ts')], here, {

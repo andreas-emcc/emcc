@@ -10,6 +10,7 @@ import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.MapObject;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -298,6 +299,21 @@ public final class PictureState {
         break;
       }
       if (filter.test(e.object())) {
+        found.add(e.object());
+      }
+    }
+    return found;
+  }
+
+  /** SDK 1.10.0 (C5): those of the objects {@code ids} names that exist and match {@code filter}, at most {@code max}, in no particular order. */
+  public List<MapObject> find(Collection<UUID> ids, Predicate<MapObject> filter, int max) {
+    List<MapObject> found = new ArrayList<>();
+    for (UUID id : ids) {
+      if (found.size() >= max) {
+        break;
+      }
+      Entry e = objects.get(id);
+      if (e != null && filter.test(e.object())) {
         found.add(e.object());
       }
     }

@@ -232,6 +232,21 @@ export interface MonitorTlsCredential {
 }
 
 /** A certificate: `soon` is within 30 days of its expiry. */
+/** M10 C6 (server/docs/otlp-export.md): the OTLP export's state. */
+export interface MonitorTelemetry {
+  /** `off`, `waiting` (nothing sent yet), `ok` or `failing`. */
+  readonly state: string;
+  /** Where the metrics go; null when off. */
+  readonly endpoint: string | null;
+  readonly intervalSeconds: number;
+  readonly lastSentMillis: number | null;
+  readonly lastError: string | null;
+  readonly sent: number;
+  readonly failed: number;
+  /** Intervals skipped because a send was still in flight. */
+  readonly skipped: number;
+}
+
 export interface MonitorCertificate {
   readonly subject: string;
   readonly issuer: string;
@@ -311,6 +326,8 @@ export interface MonitorSnapshot {
     readonly compute: { readonly cap: number; readonly held: number };
     /** ADR-0062 point 4 (M9 C3): the server's TLS credentials, by name. */
     readonly tls: readonly MonitorTlsCredential[];
+    /** M10 C6: the OTLP export; missing from a server before it. */
+    readonly telemetry?: MonitorTelemetry;
   };
   readonly plugins: readonly MonitorPlugin[];
   readonly coreWorkers: readonly MonitorWorker[];

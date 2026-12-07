@@ -4,6 +4,7 @@ import dev.emcc.ecore.json.ModelJson;
 import dev.emcc.ecore.live.LiveGateway;
 import dev.emcc.ecore.monitor.Allocation;
 import dev.emcc.ecore.monitor.Monitor;
+import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.persistence.FileStore;
 import dev.emcc.ecore.persistence.MemoryStore;
 import dev.emcc.ecore.persistence.PersistMsg;
@@ -89,7 +90,7 @@ public final class ECore implements AutoCloseable {
   private record Running(
       WorkerRuntime runtime, PictureStore pictureStore, PictureState picture, WorkerHandle<StoreMsg> objectStore,
       WorkerHandle<PersistMsg> persistence, LiveGateway live, PluginHost plugins, Monitor monitor, UserDocuments userDocuments,
-      InstallationLook look, DisplaySettings display, Labeling labeling) {}
+      InstallationLook look, DisplaySettings display, Labeling labeling, SettingsTransfer settingsTransfer, @Nullable OtlpExport otlp) {}
 
   public ECore() {
     this(ECoreConfig.defaults());
@@ -163,11 +164,16 @@ public final class ECore implements AutoCloseable {
               config.computeCap()));
       Monitor monitor = new Monitor(runtime, plugins, live, storeCounts, config.clock(), startedAt, () -> state.get().name(),
           config.allocationSampling() ? Allocation.sampling() : Allocation.totalOnly());
+      OtlpExport.Settings otlpSettings = config.otlp();
+      OtlpExport otlp = otlpSettings == null ? null : new OtlpExport(otlpSettings, monitor::snapshot, runtime, config.clock(), startedAt);
+      if (otlp != null) {
+        monitor.telemetry(otlp::status);
+      }
       UserDocuments userDocuments = new UserDocuments(runtime, new UserDocumentStore(config.dataDirectory(), json), id -> plugins.plugins().stream()
           .anyMatch(p -> p.id().equals(id) && p.active() && p.manifest() != null && p.manifest().web() != null));
       running = new Running(runtime, pictureStore, picture, objectStore, persistence, live, plugins, monitor, userDocuments,
           new InstallationLook(configuration), new DisplaySettings(userDocuments, configuration, live, json),
-          new Labeling(configuration, live, json));
+          new Labeling(configuration, live, json), new SettingsTransfer(configuration, plugins, live, objectStore, json, config.clock()), otlp);
       if (pluginsDirectory != null) {
         plugins.start();
       }
@@ -184,6 +190,9 @@ public final class ECore implements AutoCloseable {
       // Data model rule 14: stored objects keep a data type no plugin declares, with the default behaviour.
       storedDataTypes.stream().filter(t -> !dataTypes.isAvailable(t)).forEach(t -> LOG.warn(
           "Stored objects have the data type {}, which no loaded plugin declares; they keep it and get the default behaviour", t));
+      if (otlp != null) {
+        otlp.start(); // M10 C6: last, once everything it reports runs
+      }
     } catch (RuntimeException | Error e) {
       Running r = running;
       if (r != null) {
@@ -236,6 +245,10 @@ public final class ECore implements AutoCloseable {
 
   /** Stops what runs: plugins, browser sessions, the object store, then persistence writes everything. */
   private void shutdown(Running r) {
+    OtlpExport otlp = r.otlp();
+    if (otlp != null) {
+      otlp.close(); // first: nothing is sent about a stopping ECore
+    }
     r.plugins().stop();
     r.runtime().owner(LiveGateway.OWNER).stop();
     r.runtime().owner(EXPIRY_OWNER).stop();
@@ -345,6 +358,15 @@ public final class ECore implements AutoCloseable {
    */
   public Labeling labeling() {
     return running().labeling();
+  }
+
+  /**
+   * ADR-0065: the settings export and import, for the edge.
+   *
+   * @throws IllegalStateException if ECore is not running
+   */
+  public SettingsTransfer settingsTransfer() {
+    return running().settingsTransfer();
   }
 
   /** The status of every plugin, also while ECore is not running. */

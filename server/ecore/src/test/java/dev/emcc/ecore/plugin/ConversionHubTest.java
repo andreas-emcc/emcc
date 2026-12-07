@@ -126,6 +126,8 @@ class ConversionHubTest {
     next(ConversionEvent.Running.class);
     waitFor(() -> !commands.isEmpty());
     List<String> command = commands.getFirst();
+    // the keyframes by time only: a GOP beyond any stream (h264_mf's own was 25 pictures at 1280x720; the ITA's T4)
+    assertThat(command).containsSequence("-g", Integer.toString(ConversionHub.NO_GOP), "-force_key_frames", "expr:gte(t,n_forced*1.0)");
     assertThat(command).contains("-i", "pipe:0", "pipe:1", "h264_mf", "-copyts", "-an", "4000000", "expr:gte(t,n_forced*1.0)",
             "-max_interleave_delta", "-probesize")
         .containsSequence("-max_alloc", "67108864").containsSequence("-max_streams", "16")
@@ -161,6 +163,86 @@ class ConversionHubTest {
     processes.getFirst().exit(0);
     next(ConversionEvent.Stopped.class);
     assertThat(own).doesNotExist();
+  }
+
+  /** The ITA's T4: a folder that will not go at once (a handle still open on Windows) is removed on a later try. */
+  @Test
+  void triesAWorkingFolderThatWillNotGoAgainLater() throws Exception {
+    hub(2, true);
+    java.util.concurrent.atomic.AtomicInteger tries = new java.util.concurrent.atomic.AtomicInteger();
+    hub.remover(f -> tries.incrementAndGet() < 3 ? "AccessDeniedException" : ConverterCheck.remove(f));
+    ConversionRef c = start(stream("cam"));
+    next(ConversionEvent.Running.class);
+    waitFor(() -> folders.size() == 1);
+    Path own = folders.getFirst();
+    c.stop();
+    processes.getFirst().exit(0);
+    next(ConversionEvent.Stopped.class);
+    assertThat(own).as("refused twice: not yet").exists();
+    waitFor(() -> !Files.exists(own)); // the retries after 0.5 s and 2 s
+    assertThat(tries.get()).isEqualTo(3);
+  }
+
+  /** C7 (PCA-fmv's repro): an ended conversion stays in the monitor for {@link ConversionHub#RECENT_KEEP}, then goes. */
+  @Test
+  void keepsAnEndedConversionInTheMonitorForTenMinutes() throws Exception {
+    hub(2, true);
+    ConversionRef c = start(stream("cam"));
+    next(ConversionEvent.Running.class);
+    waitFor(() -> processes.size() == 1);
+    c.stop();
+    processes.getFirst().exit(0);
+    next(ConversionEvent.Stopped.class);
+    assertThat(hub.stats(PLUGIN)).singleElement().satisfies(s -> assertThat(s.state()).isEqualTo("STOPPED"));
+    nanos.addAndGet(ConversionHub.RECENT_KEEP.toNanos());
+    assertThat(hub.stats(PLUGIN)).as("ten minutes after its end: still listed").hasSize(1);
+    nanos.addAndGet(1);
+    assertThat(hub.stats(PLUGIN)).as("then gone").isEmpty();
+  }
+
+  /** Java's words when Windows' application control refuses to start a program (CreateProcess error=4551). */
+  static final String BLOCKED = "Cannot run program \"C:\\emcc\\tools\\ffmpeg\\ffmpeg.exe\" (in directory \"C:\\Temp\\emcc-conversion-1\"): "
+      + "CreateProcess error=4551, An Application Control policy has blocked this file";
+
+  /**
+   * The owner's AJI A: Smart App Control blocks the unsigned ffmpeg on a new Windows 11. The start check says so plainly,
+   * every conversion and encoder then fails UNAVAILABLE with it, and the monitor's row carries it.
+   */
+  @Test
+  void aConverterThatWindowsBlocksMakesEveryStartUnavailableAndSaysWhy() throws Exception {
+    hub(2, true, command -> { throw new IOException(BLOCKED); });
+    start(stream("cam"));
+    ConversionEvent.Failed failed = next(ConversionEvent.Failed.class);
+    assertThat(failed.failure()).isEqualTo(Failure.UNAVAILABLE);
+    assertThat(failed.detail()).isEqualTo("Windows blocked " + folder.resolve("ffmpeg.exe").toAbsolutePath()
+        + " (Smart App Control or another application control policy); see the readme");
+    assertThat(processes).as("no converter launched").isEmpty();
+    assertThat(hub.stats(PLUGIN)).singleElement().satisfies(s -> {
+      assertThat(s.state()).isEqualTo("FAILED");
+      assertThat(s.detail()).startsWith("UNAVAILABLE: Windows blocked ").contains("Smart App Control").endsWith("see the readme");
+    });
+    ConverterCheck.Result r = ConverterCheck.check(folder.resolve("ffmpeg.exe"), command -> { throw new IOException(BLOCKED); });
+    assertThat(r.encoderProblem()).as("encoders alike").isEqualTo(r.problem());
+    assertThat(ConverterCheck.check(folder.resolve("ffmpeg.exe"),
+        command -> { throw new IOException("CreateProcess error=1260, This program is blocked by group policy"); }).problem())
+        .as("another policy (AppLocker)").startsWith("Windows blocked ");
+    assertThat(ConverterCheck.check(folder.resolve("ffmpeg.exe"), command -> { throw new IOException("CreateProcess error=2, not found"); })
+        .problem()).as("any other failure as before").contains("did not answer").doesNotContain("Windows blocked");
+  }
+
+  /** The same when the check passed but the launch itself is refused (a policy set after ECore started). */
+  @Test
+  void aLaunchThatWindowsBlocksFailsUnavailableAndSaysWhy() throws Exception {
+    Path ffmpeg = folder.resolve("ffmpeg.exe");
+    Files.writeString(ffmpeg, "a converter");
+    hub = new ConversionHub(runtime, new ConversionLimits(2, 64 * 1024, ffmpeg, ConversionLimits.DEFAULT_MAX_PIXELS), (command, own) -> {
+      throw new IOException(BLOCKED);
+    }, null, clock, nanos::get, false);
+    start(stream("cam"));
+    next(ConversionEvent.Running.class);
+    ConversionEvent.Failed failed = next(ConversionEvent.Failed.class);
+    assertThat(failed.failure()).isEqualTo(Failure.UNAVAILABLE);
+    assertThat(failed.detail()).startsWith("Windows blocked " + ffmpeg.toAbsolutePath()).endsWith("see the readme");
   }
 
   @Test

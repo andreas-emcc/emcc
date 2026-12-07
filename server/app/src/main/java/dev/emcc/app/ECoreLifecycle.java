@@ -2,21 +2,27 @@ package dev.emcc.app;
 
 import dev.emcc.ecore.ECore;
 import dev.emcc.ecore.ECoreConfig;
+import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.plugin.ComputeHub;
 import dev.emcc.ecore.plugin.ConversionLimits;
 import dev.emcc.ecore.plugin.ListenerConfig;
+import dev.emcc.ecore.plugin.OwnPorts;
 import dev.emcc.ecore.plugin.StreamLimits;
 import dev.emcc.ecore.plugin.TlsCredentials;
 import dev.emcc.ecore.runtime.OwnerLimits;
 import dev.emcc.sdk.model.SecurityLabel;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.TreeMap;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -37,6 +43,8 @@ class ECoreLifecycle implements SmartLifecycle {
   static final int PHASE = WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE - 1;
 
   private final ECore core;
+  /** Owner AMK A: the server's own ports; the links' tasks wait for them ({@link OwnPortsGate}). */
+  private final OwnPorts ownPorts = OwnPorts.pending();
 
   ECoreLifecycle(
       @Value("${emc2.data.directory}") String dataDirectory,
@@ -60,6 +68,9 @@ class ECoreLifecycle implements SmartLifecycle {
       @Value("${emc2.conversions.max-pixels}") long conversionMaxPixels,
       @Value("${emc2.conversions.restart-seconds}") int conversionRestartSeconds,
       @Value("${emc2.compute.max-threads:}") String computeMaxThreads,
+      @Value("${emc2.telemetry.otlp.endpoint:}") String otlpEndpoint,
+      @Value("${emc2.telemetry.otlp.interval:30s}") String otlpInterval,
+      ReleaseInfo release,
       ListenerProperties listeners,
       TlsProperties tls,
       ClassificationProperties classifications,
@@ -93,8 +104,10 @@ class ECoreLifecycle implements SmartLifecycle {
     if (computeCap < 1 || computeCap > 1024) {
       throw new IllegalStateException("emc2.compute.max-threads must be 1 to 1024: " + computeCap);
     }
+    OtlpExport.Settings otlp = otlp(otlpEndpoint, otlpInterval, release); // M10 C6: a wrong value stops the start
     ListenerConfig listenerConfig = listeners.toConfig(tls.credentials(), LOG::warn) // a missing key or file stops the start
-        .withMaxTasksPerPlugin(connectionTasks).withHttpTokens(http.tokens()); // a wrong token stops the start
+        .withMaxTasksPerPlugin(connectionTasks).withHttpTokens(http.tokens()) // a wrong token stops the start
+        .withOwnPorts(ownPorts);
     readTlsCredentials(listenerConfig);
     SecurityLabel defaultLabel = SecurityLabel.of(labelPolicy, labelClassification);
     // An admin may run emcc on a Java of their own (M9 C5): which one runs, for the log and support
@@ -112,7 +125,38 @@ class ECoreLifecycle implements SmartLifecycle {
         .allocationSampling(allocationSampling)
         .streams(streams) // SDK 1.8.0 (CR-0044 E1)
         .conversions(conversions) // SDK 1.8.0 (CR-0044 E2, T-211)
-        .computeCap(computeCap)); // SDK 1.9.0 (ADR-0064)
+        .computeCap(computeCap) // SDK 1.9.0 (ADR-0064)
+        .otlp(otlp)); // M10 C6
+  }
+
+  /** M10 C6: the OTLP export's settings, or null while the endpoint is empty. */
+  static OtlpExport.@Nullable Settings otlp(String endpoint, String interval, ReleaseInfo release) {
+    if (endpoint.isBlank()) {
+      return null;
+    }
+    Duration every;
+    try {
+      every = DurationStyle.detectAndParse(interval.strip());
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException("emc2.telemetry.otlp.interval is not a duration such as 30s: " + interval, e);
+    }
+    URI uri;
+    try {
+      uri = new URI(endpoint.strip());
+    } catch (URISyntaxException e) {
+      throw new IllegalStateException("emc2.telemetry.otlp.endpoint is not a URL: " + e.getReason(), e);
+    }
+    Object name = release.version().get("name");
+    try {
+      return new OtlpExport.Settings(uri, every, name == null ? "dev" : name.toString());
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException("emc2.telemetry.otlp.*: " + e.getMessage(), e);
+    }
+  }
+
+  /** Owner AMK A: the server's own ports, opened by {@link OwnPortsGate}. */
+  OwnPorts ownPorts() {
+    return ownPorts;
   }
 
   ECore core() {

@@ -1,10 +1,13 @@
 // The entry module ("web.entry" in plugin.json, built to dist/index.js). The shell imports it and
 // calls activate(ctx) once, with a 10 s timeout. Everything it adds appears in Simulation only
-// (brief function 11): the Cameras panel and the object action "New camera" (function 12).
+// (brief function 11): the Cameras panel, with its own "New camera" (function 15), and the object
+// action "New camera" (function 12). From M10's V4 the cameras' fields of view on the Simulation map
+// (function 18).
 import { Video } from 'lucide-react';
 import { definePlugin, MAP_VIEW } from '@emc2/plugin-sdk';
 import { CamerasModel } from './cameras.ts';
 import { CAMERAS_TITLE, CamerasPanel } from './CamerasPanel.tsx';
+import { FieldOfViewModel } from './fieldOfView.ts';
 import type { Rights } from './CamerasPanel.tsx';
 import { CamerasServer } from './server.ts';
 import './uav-simulation.css';
@@ -24,7 +27,23 @@ export default definePlugin({
       return;
     }
     const rights: Rights = { edit: ctx.user.has(EDIT), run: ctx.user.has(RUN) };
-    const model = new CamerasModel(new CamerasServer(ctx.serverBase));
+    // Function 15: the panel's "New camera" looks the one selected object up by id, and knows Simulation's
+    // layers from a subscription without objects (only layers and their counts come).
+    const server = new CamerasServer(ctx.serverBase);
+    const model = new CamerasModel(server, (id) => ctx.objects.get([id]).then((r) => r.found[0] ?? null));
+    // Function 18: drawn on the map view once it is there; the switch is kept in the setup share.
+    const fieldOfView = new FieldOfViewModel(server, model, ctx.workspace, ctx.setup);
+    ctx.livePicture.subscribe(
+      {
+        snapshot: (snapshot) => {
+          model.layersSnapshot(snapshot.layers);
+        },
+        changes: (batch) => {
+          model.layerChanges(batch);
+        },
+      },
+      { objects: false, workspaces: WORKSPACES },
+    );
     const panel = ctx.ui.addPanel({
       id: 'cameras',
       title: CAMERAS_TITLE,
@@ -32,7 +51,7 @@ export default definePlugin({
       defaultPane: 'right',
       order: 130,
       workspaces: WORKSPACES,
-      component: () => <CamerasPanel model={model} rights={rights} />,
+      component: () => <CamerasPanel model={model} rights={rights} fieldOfView={fieldOfView} />,
     });
     // Function 12: on one core.symbol, in Simulation, for users with edit. The server refuses an
     // object that is not in a Simulation layer, and opens the camera a track already has (U2).
@@ -55,16 +74,15 @@ export default definePlugin({
       },
     });
     ctx.status.set('OK', 'ready');
-    // "Use selection" for Track an object follows the map's selection; without a map view it stays off.
+    // "Use selection" and the panel's "New camera" follow the map's selection, and "Select on map" picks
+    // on it; without a map view they stay off, and "Select on map" is not shown (function 16).
     ctx.services.get(MAP_VIEW).then(
       (map) => {
-        model.setSelection(map.selection.value);
-        map.selection.onChange((ids) => {
-          model.setSelection(ids);
-        });
+        model.setMap(map);
+        fieldOfView.setMap(map);
       },
       (e: unknown) => {
-        ctx.log.info('no map view: "Use selection" stays off', e);
+        ctx.log.info('no map view: "Use selection", "New camera" in the panel, "Select on map" and the fields of view stay off', e);
       },
     );
   },

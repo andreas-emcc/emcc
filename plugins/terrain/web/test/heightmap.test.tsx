@@ -392,6 +392,34 @@ describe('terrain web part: the height map', () => {
     expect(screen.getByText(/Level 1 is used/)).toBeDefined();
   });
 
+  it('function 13: a height map planned at a GeoTIFF file says its source and its files, and partly from coarser data', async () => {
+    stubServer({ heightmap: () => jsonResponse(heightMapAnswer({ level: null, source: 'GeoTIFF 2 m', spacing: 2, cells: 2, partlyFromCoarser: true })) });
+    const { ctx, map } = await activated();
+    renderPanel(ctx);
+    fireEvent.click(screen.getByRole('button', { name: 'Draw a circle' }));
+    await drawCircle(map, SUNDSVALL, RADIUS);
+    const result = await screen.findByLabelText('Height map result');
+    expect(result.textContent).toContain('GeoTIFF 2 m, 2 files read');
+    expect(result.textContent).not.toContain('DTED');
+    expect(screen.getByText(/Partly from coarser data: some ground inside the circle takes its height from a source coarser than GeoTIFF 2 m/)).toBeDefined();
+    expect(screen.queryByText(/Partly without data/)).toBeNull();
+  });
+
+  it('function 13: an answer of an older server, which says only the DTED level, is still shown as DTED', async () => {
+    const old = heightMapAnswer();
+    delete old['source'];
+    delete old['spacing'];
+    delete old['partlyFromCoarser'];
+    stubServer({ heightmap: () => jsonResponse(old) });
+    const { ctx, map } = await activated();
+    renderPanel(ctx);
+    fireEvent.click(screen.getByRole('button', { name: 'Draw a circle' }));
+    await drawCircle(map, SUNDSVALL, RADIUS);
+    const result = await screen.findByLabelText('Height map result');
+    expect(result.textContent).toContain('DTED level 2, 2 cells read');
+    expect(screen.queryByText(/Partly from coarser data/)).toBeNull();
+  });
+
   it('criterion 17: a circle over the admin\'s longest range or under 100 m is refused at the field\'s message, without asking the server', async () => {
     const server = stubServer();
     const { ctx, map } = await activated();
@@ -587,11 +615,14 @@ describe('terrain web part: the height map', () => {
       highestHeight: 15,
       lowest: 0,
       level: 2,
+      source: 'DTED level 2',
+      spacing: 30.9,
       cells: 1,
       heightCells: 1,
       simplified: 0,
       leftOut: 0,
       partlyWithoutData: false,
+      partlyFromCoarser: false,
       millis: 1,
       notes: [],
     };

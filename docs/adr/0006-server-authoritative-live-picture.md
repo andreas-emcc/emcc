@@ -1,6 +1,6 @@
 # ADR-0006: Server-authoritative live picture over WebSocket
 
-- Status: Accepted
+- Status: Accepted. **Note added in place by the owner on 2026-12-06** (in the ACA's session; no new ADR): under the plugin-channels point, that SDK 1.x has no such channels
 - Date: 2026-10-02
 - Deciders: Owner (advised by ACA)
 
@@ -14,6 +14,7 @@ All users share the same live picture. A change by one user must appear for all 
 - Beyond a zoom threshold, the server sends **aggregates** (clusters with counts) instead of individual objects.
 - Edits from the browser are sent as change requests over the same WebSocket.
 - Plugin web parts talk to their server parts through plugin-scoped channels on the same WebSocket, and through plugin-scoped HTTP endpoints.
+  **Note (owner, 2026-12-06):** no SDK has built the plugin-scoped channels on the WebSocket. In SDK 1.x a web part reaches its own server part through its HTTP endpoints and, from SDK 1.8.0, its one-way streams (CR-0044), and polls to follow it. The channels stay an open point, for when a plugin needs them (`docs/plugins/sdk-v1.md`, open points; gap G17 in `docs/architecture/plugin-gap-analysis.md`; overview 4.5).
 - The messages are plain JSON over standard WebSocket (no STOMP or similar sub-protocol), defined jointly by the PDA (plugin channels) and the CDA (core messages).
 
 ## Alternatives considered

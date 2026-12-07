@@ -42,6 +42,20 @@ function showSchema(schema: object, values: Record<string, unknown>, ...answers:
   render(<PluginSettingsView pluginId="simulator" services={settingsServices(doFetch)} />);
 }
 
+/*
+ * STORE_EDIT_WAIT: the form loads from a fetch, outside act(), so React may not yet have run its
+ * effects when findBy… sees the first fields; one of them subscribes the form to the drafts store.
+ * An edit in that gap reaches the store, and the form shows it only when the late subscription
+ * catches up. Under load the gap is wider. So whatever an edit changes is found (findBy…, waitFor),
+ * never got at once. A change kept in a field's own state (the info button) shows at once.
+ */
+/** Clicks Save once it is on: it counts the edits through the drafts store, which the form may join late (STORE_EDIT_WAIT). */
+async function save() {
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+  await waitFor(() => { expect(button.disabled).toBe(false); });
+  fireEvent.click(button);
+}
+
 const group = (label: string) => screen.getByText(label, { selector: '.field-section-label' }).closest('details') as HTMLDetailsElement;
 const cellOf = (label: string) => screen.getByLabelText(label).closest('.field-cell') as HTMLElement;
 
@@ -138,7 +152,7 @@ describe('a generated form in sections (T-203 part E)', () => {
 
     fireEvent.change(select, { target: { value: 'tak' } });
     fireEvent.change(other, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await save();
     await waitFor(() => { expect(sent).toEqual([{ credential: 'tak' }]); });
   });
 
@@ -155,7 +169,7 @@ describe('a generated form in sections (T-203 part E)', () => {
     const refusal = Response.json({ problems: [{ path: '/revisit', problem: 'must be at most 10' }] }, { status: 400 });
     show({ name: 'a' }, refusal);
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'b' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await save();
     await waitFor(() => { expect(group('Sensors').open).toBe(true); });
     expect(within(group('Sensors')).getByText('must be at most 10')).toBeTruthy();
   });
@@ -208,7 +222,7 @@ describe('a generated form in sections (T-203 part E)', () => {
     expect(await screen.findByLabelText('Mode')).toBeTruthy();
     expect(document.querySelector('.field-section-label'), 'all hidden, no problem: left out').toBeNull();
     fireEvent.change(screen.getByLabelText('Other'), { target: { value: 'y' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await save();
     expect(await screen.findByText(/Secret \(shown when Name is shown\): too short/)).toBeTruthy();
     expect(group('Hidden').open).toBe(true);
   });
@@ -220,7 +234,7 @@ describe('a generated form in sections (T-203 part E)', () => {
     const refusal = Response.json({ problems: [{ path: '/revisit', problem: 'must be at most 10' }] }, { status: 400 });
     show({ name: 'a' }, refusal);
     fireEvent.change(await screen.findByLabelText('Name', {}, slow), { target: { value: 'b' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await save();
     await waitFor(() => { expect(group('Sensors').open).toBe(true); }, slow);
     fireEvent.click(within(group('Sensors')).getByText('Sensors'));
     await waitFor(() => { expect(group('Sensors').open, 'closed by the user although the problem is there').toBe(false); }, slow);
@@ -246,7 +260,7 @@ describe('a generated form in sections (T-203 part E)', () => {
     const code = await screen.findByRole('textbox', { name: 'Code' });
     expect(document.body.textContent).not.toContain('Must match');
     fireEvent.change(code, { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await save();
     expect(await screen.findByText('Not in the expected form, for example XN.')).toBeTruthy();
     expect(screen.getByText('Not a colour: write # and six hexadecimal digits, for example #FF0000.')).toBeTruthy();
     expect(document.body.textContent, 'not even in the list of the refusal').not.toMatch(/regex|\^\[/);
@@ -257,11 +271,12 @@ describe('a generated form in sections (T-203 part E)', () => {
     show({ name: 'a' });
     await screen.findByLabelText('Name');
     expect(screen.getByText('Origin: the plugin\'s default.')).toBeTruthy();
+    // An edit goes to the drafts store; found, not got, after it (see STORE_EDIT_WAIT)
     fireEvent.click(screen.getByRole('button', { name: 'Set Origin' }));
-    const back = screen.getByRole('button', { name: 'Use the default for Origin' });
+    const back = await screen.findByRole('button', { name: 'Use the default for Origin' });
     expect(back.className).toBe('emc2-button');
     fireEvent.click(back);
-    expect(screen.getByRole('button', { name: 'Set Origin' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Set Origin' })).toBeTruthy();
   });
 
   it('leaves out a group whose fields are all hidden, and keeps one with a shown field', async () => {
@@ -271,6 +286,6 @@ describe('a generated form in sections (T-203 part E)', () => {
     await screen.findByLabelText('Name');
     expect(document.querySelector('.field-section-label')).toBeNull();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'shown' } });
-    expect(screen.getByText('Hidden', { selector: '.field-section-label' })).toBeTruthy();
+    expect(await screen.findByText('Hidden', { selector: '.field-section-label' })).toBeTruthy();
   });
 });

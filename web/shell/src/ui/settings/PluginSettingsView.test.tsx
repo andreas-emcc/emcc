@@ -7,6 +7,9 @@ import { PluginSettingsView } from './PluginSettingsView.tsx';
 const marked = (label: string) => new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\*?$`);
 import type { ViewServices } from '../services.ts';
 
+/** The status line: a live region named by its hidden "Plugin state:" prefix. */
+const stateLine = () => screen.queryAllByRole('status').find((e) => e.textContent.startsWith('Plugin state: ')) ?? null;
+
 /** Like coordinates' settings. */
 const SCHEMA = {
   type: 'object',
@@ -26,6 +29,8 @@ function server(schema: unknown = SCHEMA, values: unknown = VALUES, ...answers: 
   const calls: Call[] = [];
   let stored = values;
   const doFetch = vi.fn<typeof fetch>((input, init) => {
+    // The status line's poll (M10) is not one of the settings' calls, and takes none of their answers.
+    if (pathOf(input) === '/api/plugins') return Promise.resolve(Response.json([]));
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ method, path: pathOf(input), body });
@@ -493,5 +498,26 @@ describe('a plugin\'s settings tab', () => {
     cleanup();
     show(server(SCHEMA, VALUES, new Response('', { status: 403 })).services);
     expect((await screen.findByRole('alert')).textContent).toBe('This needs the settings.admin permission.');
+  });
+});
+
+describe('the plugin\'s state on its entry (M10, owner AJO A)', () => {
+  afterEach(cleanup);
+
+  it('stands first, above the form, while the server part is not OK', async () => {
+    const { services } = server();
+    const view = render(<PluginSettingsView pluginId="coordinates" services={services}
+      server={{ active: true, state: 'DEGRADED', detail: 'No encoder installed (ffmpeg not found)' }} />);
+    await screen.findByRole('button', { name: 'Save' });
+    const line = stateLine();
+    expect(line?.textContent).toBe('Plugin state: DegradedNo encoder installed (ffmpeg not found)');
+    expect(view.container.firstElementChild).toBe(line);
+  });
+
+  it('is not there while it is OK', async () => {
+    const { services } = server();
+    render(<PluginSettingsView pluginId="coordinates" services={services} server={{ active: true, state: 'OK', detail: '' }} />);
+    await screen.findByRole('button', { name: 'Save' });
+    expect(stateLine()).toBeNull();
   });
 });

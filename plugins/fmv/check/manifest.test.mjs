@@ -31,12 +31,12 @@ const validator = () => {
   return { ajv, validate };
 };
 
-test('the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.9.0 (part P: the declared kind, compute tasks)', () => {
+test('the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.11.0 (the models in the compute task, CR-0059; before: the GeoTIFF calls and the drawn fields, 1.10.0)', () => {
   const { validate } = validator();
   assert.ok(validate(manifest), JSON.stringify(validate.errors, null, 1));
-  assert.equal(manifest.sdkVersion, '^1.9.0');
+  assert.equal(manifest.sdkVersion, '^1.11.0');
   const [major, minor] = sdkVersion.split('.').map(Number);
-  assert.ok(major === 1 && minor >= 9, `^1.9.0 accepts the SDK ${sdkVersion}`);
+  assert.ok(major === 1 && minor >= 11, `^1.11.0 accepts the SDK ${sdkVersion}`);
   assert.equal(manifest.category, 'data-links');
   assert.deepEqual(manifest.permissions, ['plugin.fmv.view']);
 });
@@ -62,7 +62,7 @@ test('the relation kind fmv.view is a dotted 1 px line in #FFD400, off until a u
   ]);
 });
 
-test('criterion 1: the link form has Connection, Video, Picture, Classification and Advanced (folded), and a multicast link needs its group and interface', async () => {
+test('criterion 1: the link form has Connection, Quality (M10 F10), Video, Picture, Classification and Advanced (folded), and a multicast link needs its group and interface', async () => {
   const { settingsHintsProblem, settingsTextProblem, formSections, itemName, itemColumns, itemWords, pluginIcon, PLUGIN_ICONS } = await import(
     pathToFileURL(join(webSdk, 'src', 'settings-form.ts')).href
   );
@@ -76,7 +76,7 @@ test('criterion 1: the link form has Connection, Video, Picture, Classification 
   assert.deepEqual(itemColumns(links), ['direction', 'mode', 'port']);
   assert.equal(itemWords(links).noun, 'link');
   assert.deepEqual(formSections(links.items).map((s) => [s.label, s.folded === true]),
-    [[null, false], ['Connection', false], ['Video', false], ['Picture', false], ['Classification', false], ['Advanced', true]]);
+    [[null, false], ['Connection', false], ['Quality', false], ['Video', false], ['Picture', false], ['Classification', false], ['Advanced', true]]);
   assert.deepEqual(links.items.properties.cameraSymbol['x-emc2'], { hint: 'A 20-digit APP-6D code', visibleWhen: { property: 'direction', in: ['in'] } });
 
   const { ajv } = validator();
@@ -103,6 +103,9 @@ test('criterion 24 and O1: an output link needs only a name, so a new one has no
   const validate = ajv.compile({ ...manifest.settings.properties.links.items, $schema: undefined });
   assert.ok(validate({ name: 'UAV North', direction: 'out' }), 'no address, no port: no destination');
   assert.ok(validate({ name: 'UAV North', direction: 'out', mode: 'udp', address: '127.0.0.1', port: 15200, bitrate: 6, metadataEvery: 5 }));
+  // M10 function 30: an emptied address is left out (the form omits an empty field; "" itself is refused), so the link sends to 127.0.0.1
+  assert.ok(validate({ name: 'UAV North', direction: 'out', mode: 'udp', port: 15200 }), 'a port and no address');
+  assert.ok(!validate({ name: 'UAV North', direction: 'out', mode: 'udp', address: '', port: 15200 }), 'an empty string is no address');
   assert.ok(!validate({ name: 'UAV North', direction: 'out', mode: 'multicast', group: '239.1.2.3', port: 15200 }), 'a group without its interface');
   assert.ok(validate({ name: 'UAV North', direction: 'out', mode: 'multicast', group: '239.1.2.3', interface: 'eth0', port: 15200, ttl: 4 }));
   assert.ok(!validate({ name: 'UAV North', direction: 'out', ttl: 33 }) && !validate({ name: 'UAV North', direction: 'out', bitrate: 21 }));
@@ -155,6 +158,44 @@ test('criterion 22: the manifest declares camera-pose; uav-simulation\'s example
   assert.ok(!manifest.channelKinds[0].payload.required.includes('overlay'), 'overlay is optional');
 });
 
+test("criterion 57 (CR-0059 part 3, function 39): the pose's optional objects, 0 to 32 tracks, each with its id, symbol, position, heading and label", () => {
+  const { ajv } = validator();
+  const validate = ajv.compile(manifest.channelKinds[0].payload);
+  const pose = {
+    camera: '0193a1f2-7c4e-7d10-9a3b-2f6e8c1d4b57',
+    time: '2026-11-16T10:15:30.040Z',
+    platform: { position: [17.3, 62.4, 1000], heading: 45, pitch: 0, roll: 0 },
+    pointing: { azimuth: 90, depression: 30, roll: 0 },
+    fieldOfView: { horizontal: 20, vertical: 11.33 },
+    frame: { width: 1280, height: 720, rate: 25 },
+  };
+  const ground = { id: '0193a1f2-7c4e-7d10-9a3b-2f6e8c1d4b60', symbol: { standard: 'APP-6D', sidc: '10061500001202000000' },
+    position: [17.31, 62.38], heading: 270, label: { policy: 'NATO', classification: 'UNCLASSIFIED' } };
+  const air = { id: '0193a1f2-7c4e-7d10-9a3b-2f6e8c1d4b61', symbol: { standard: 'APP-6E', sidc: '100601000011020000000000000000' },
+    position: [17.32, 62.39, 300], heading: 0, label: { policy: 'NATO', classification: 'RESTRICTED' } };
+  assert.ok(validate({ ...pose, objects: [ground, air] }), JSON.stringify(validate.errors));
+  assert.ok(validate({ ...pose, objects: [] }), 'an empty list: the checkbox on, no track kept');
+  assert.ok(!manifest.channelKinds[0].payload.required.includes('objects'), 'objects is optional: the checkbox off sends none');
+  const wrong = (track) => !validate(structuredClone({ ...pose, objects: [track] }));
+  assert.ok(!validate({ ...pose, objects: Array.from({ length: 33 }, () => ground) }), '33 tracks');
+  assert.ok(validate({ ...pose, objects: Array.from({ length: 32 }, () => ground) }), '32 tracks');
+  assert.ok(wrong({ ...ground, name: 'T-72' }), 'an unknown member');
+  assert.ok(wrong({ ...ground, symbol: { ...ground.symbol, colour: 'red' } }) && wrong({ ...ground, label: { ...ground.label, categories: [] } }), 'an unknown member inside');
+  assert.ok(wrong({ ...ground, symbol: { standard: 'APP-6B', sidc: '10061500001202000000' } }), 'APP-6B');
+  assert.ok(wrong({ ...ground, symbol: { standard: 'APP-6D', sidc: '100615000012020' } }), 'a SIDC of 15 digits');
+  assert.ok(wrong({ ...ground, symbol: { standard: 'APP-6D', sidc: '100615000012020000001' } }), 'a SIDC of 21 digits');
+  assert.ok(wrong({ ...ground, symbol: { standard: 'APP-6D', sidc: '1006150000120200000X' } }), 'a SIDC with a letter');
+  assert.ok(wrong({ ...ground, id: 'not-a-uuid-not-a-uuid-not-a-uuid-123' }), 'an id that is not a UUID');
+  assert.ok(wrong({ ...ground, position: [17.31, 62.38, 0, 1] }) && wrong({ ...ground, position: [17.31] }), 'four numbers, or one');
+  assert.ok(wrong({ ...ground, position: [200, 62.38] }) && wrong({ ...ground, position: [17.31, 91] }) && wrong({ ...ground, position: [17.31, 62.38, 20001] }));
+  assert.ok(wrong({ ...ground, heading: 360 }) && wrong({ ...ground, heading: -1 }), 'heading 0 to below 360');
+  assert.ok(wrong({ ...ground, label: { policy: 'NATO', classification: '' } }) && wrong({ ...ground, label: { policy: 'NATO' } }), "the label's policy and classification");
+  for (const key of ['id', 'symbol', 'position', 'heading', 'label']) {
+    const { [key]: _, ...without } = ground;
+    assert.ok(wrong(without), `${key} is required`);
+  }
+});
+
 test('criterion 19 and 10.2 point 8: internet with no default host (the WMS, owner AAA A), and connections both ways', () => {
   assert.deepEqual(manifest.internet.hosts, [], 'no host is contacted by default (CR-0022)');
   assert.match(manifest.internet.reason, /WMS/);
@@ -182,4 +223,13 @@ test('10.5 point 17: the plugin-wide wms settings, off by default, with the brie
   assert.ok(wrong({ metresPerPixel: 0.2 }) && wrong({ metresPerPixel: 11 }), '0.25 to 10');
   assert.ok(wrong({ token: 'Bearer abc def' }), 'a credential\'s name, never a token');
   assert.ok(wrong({ zoom: 2 }), 'no other member');
+  // M10's F2 (function 31): a source and a licence may be empty
+  assert.ok(validate({ ...ok, source: '', licence: '' }), JSON.stringify(validate.errors));
+  assert.ok(wrong({ source: 'x'.repeat(257) }) && wrong({ licence: 'x'.repeat(257) }), 'at most 256 characters');
+});
+
+test('M10 function 30: an output link\'s empty address is this machine, and the hint says so', () => {
+  const address = manifest.settings.properties.links.items.properties.address;
+  assert.equal(address['x-emc2'].hint, 'Empty: this machine (127.0.0.1)');
+  assert.match(address.description, /udp out: where to send; empty, 127\.0\.0\.1 at the port/);
 });

@@ -17,7 +17,8 @@ import org.jspecify.annotations.Nullable;
  *   <li>A job area of more or fewer corners, or not convex, goes as the box round it, clockwise from
  *       north-west, and is marked {@link Corners#boxed()} (owner, 2026-11-10: counted {@code not held:
  *       J6} once per sensor).
- *   <li>Without a job area, the box round the dwell area, as in M5.
+ *   <li>Without a job area, the box round the dwell area given. The sender itself takes what the sensor
+ *       scanned instead ({@link ScannedArea}, M10): one dwell's box left most dwells outside their job's area.
  * </ul>
  */
 final class JobArea {

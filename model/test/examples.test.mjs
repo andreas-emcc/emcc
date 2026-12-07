@@ -325,6 +325,63 @@ test('visibleWhen in the settings example names a sibling and leaves validation 
   assert.equal(validate({ links: [{ name: 'srv', mode: 'tcp-server', listen: { port: 8120 }, host: '' }] }), false, 'a hidden field\'s value is still validated');
 });
 
+// CR-0060 (1.11.0, reopened; owner ALQ A, ALM A): a condition may be allOf or
+// anyOf of 2 to 8 conditions, at most three levels deep, every leaf today's
+// {property, in} naming a sibling; a column of item.columns may be
+// {label, show: [JSON Pointers]}, a property of the items or one inside an
+// object property, no path shown twice. Annotations: validation does not change.
+test('conditions on several fields and a column object in the settings example keep their shape', () => {
+  const conditionProblem = (c, siblings, level = 1) => {
+    if (c === null || typeof c !== 'object' || Array.isArray(c)) return 'not an object';
+    const compound = ['allOf', 'anyOf'].find((k) => Object.hasOwn(c, k));
+    if (compound !== undefined) {
+      if (Object.keys(c).length !== 1) return `a key beside ${compound}`;
+      if (level >= 3) return 'deeper than three levels';
+      if (!Array.isArray(c[compound]) || c[compound].length < 2 || c[compound].length > 8) return '2 to 8 entries';
+      return c[compound].map((e) => conditionProblem(e, siblings, level + 1)).find((p) => p !== null) ?? null;
+    }
+    if (Object.keys(c).sort().join() !== 'in,property') return 'not {property, in}';
+    if (!siblings.includes(c.property)) return `${c.property} is not a sibling`;
+    if (!Array.isArray(c.in) || c.in.length < 1 || c.in.length > 32) return '1 to 32 values';
+    return null;
+  };
+  const { settings } = read(join(root, 'examples/valid/manifest-settings-conditions.json'));
+  const links = settings.properties.links;
+  const properties = links.items.properties;
+  const siblings = Object.keys(properties);
+  const compound = [];
+  for (const [name, property] of Object.entries(properties)) {
+    for (const key of ['enabledWhen', 'visibleWhen']) {
+      const c = property['x-emc2']?.[key];
+      if (c === undefined) continue;
+      assert.equal(conditionProblem(c, siblings), null, `${name}.${key}`);
+      if (c.property === undefined) compound.push(`${name}.${key}`);
+    }
+  }
+  assert.deepEqual(compound.sort(), ['host.visibleWhen', 'listen.visibleWhen', 'port.visibleWhen']);
+
+  const columns = links['x-emc2'].item.columns;
+  const paths = columns.flatMap((c) => (typeof c === 'string' ? [`/${c}`] : c.show));
+  assert.equal(new Set(paths).size, paths.length, 'no path is shown by two columns');
+  for (const c of columns.filter((c) => typeof c !== 'string')) {
+    assert.deepEqual(Object.keys(c).sort(), ['label', 'show']);
+    assert.ok(c.label.length >= 1 && c.label.length <= 32 && c.show.length >= 1 && c.show.length <= 4);
+    for (const path of c.show) {
+      const [first, second, ...more] = path.slice(1).split('/');
+      assert.ok(path.startsWith('/') && more.length === 0 && first in properties, path);
+      if (second !== undefined) assert.ok(second in properties[first].properties, path);
+    }
+  }
+
+  const settingsAjv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true });
+  addFormats(settingsAjv);
+  settingsAjv.addKeyword({ keyword: 'x-emc2', schemaType: 'object' });
+  const validate = settingsAjv.compile(settings);
+  assert.ok(validate({ links: [{ name: 'vista-in', mode: 'udp', direction: 'in', listen: { port: 64395 }, port: 59786 }] }),
+    `a hidden port stored on a udp in link stays valid (ALR A: not dropped in 1.11.0): ${JSON.stringify(validate.errors)}`);
+  assert.equal(validate({ links: [{ name: 'vista-in', mode: 'udp', direction: 'in' }] }), false, 'the if/then still requires the listen port');
+});
+
 // CR-0041 part F (1.6.0; owner Q60 A): "x-emc2" may carry kind "colour" on a
 // string with the colour pattern, alone or with visibleWhen and enabledWhen. An
 // annotation: validation does not change, and the pattern still refuses a value
@@ -441,4 +498,52 @@ test('the settings form hints have their documented shape and leave validation u
   assert.ok(validate({ links: [{ id, name: '', mode: 'tcp-server', port: 1 }] }), 'a hidden or disabled field keeps a valid value; an empty name is valid');
   assert.equal(validate({ links: [{ id, name: 'n', port: 0 }] }), false, 'a hinted field is still validated');
   assert.equal(validate({ links: [{ name: 'north' }] }), false, 'the id is required: ECore fills it in before it validates (part F)');
+});
+
+// CR-0056 parts 1 and 2 (1.10.0; owner AFS A): a group may carry presets, and a
+// property x-emc2.field, the name of a field the plugin draws. Every preset sets
+// properties of its own group only, each value valid against that property's
+// schema (checked here in full, with Ajv), the ids are unique in the group, and
+// validation does not change: they are annotations.
+test('the presets and the drawn field have their documented shape and leave validation unchanged', () => {
+  const manifest = read(join(root, 'examples/valid/manifest-settings-presets-and-field.json'));
+  assert.equal(manifest.sdkVersion, '^1.10.0', 'a plugin that uses presets or a drawn field declares ^1.10.0');
+  const settingsAjv = new Ajv2020({ strict: true, allErrors: true });
+  settingsAjv.addKeyword({ keyword: 'x-emc2', schemaType: 'object' });
+  const found = [];
+  const walk = (schema, name) => {
+    if (schema === null || typeof schema !== 'object') return;
+    const annotation = schema['x-emc2'] ?? {};
+    for (const g of annotation.groups ?? []) {
+      if (g.presets === undefined) continue;
+      assert.ok(g.presets.length >= 1 && g.presets.length <= 16, `${name}: 1 to 16 presets`);
+      assert.equal(new Set(g.presets.map((p) => p.id)).size, g.presets.length, `${name}: preset ids unique in the group`);
+      for (const p of g.presets) {
+        assert.match(p.id, /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/);
+        assert.ok(p.id.length <= 32 && p.label.length >= 1 && p.label.length <= 32, `${name}: ${p.id}'s id and label`);
+        assert.ok(Object.keys(p.values).length >= 1, `${name}: ${p.id} sets a field`);
+        for (const [key, value] of Object.entries(p.values)) {
+          assert.ok(g.properties.includes(key), `${name}: ${p.id} sets ${key} of its own group`);
+          const validate = settingsAjv.compile(schema.properties[key]);
+          assert.ok(validate(value), `${name}: ${p.id}.${key}: ${JSON.stringify(validate.errors)}`);
+        }
+        found.push(`${name}.${g.id}.${p.id}`);
+      }
+    }
+    if (annotation.field !== undefined) {
+      assert.match(annotation.field, /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/);
+      assert.equal(annotation.enabledWhen, undefined, `${name}: a drawn field has no enabledWhen`);
+      found.push(`${name}.field`);
+    }
+    for (const [key, sub] of Object.entries(schema.properties ?? {})) walk(sub, key);
+    if (schema.items !== undefined) walk(schema.items, `${name}[]`);
+  };
+  walk(manifest.settings, 'settings');
+  assert.deepEqual(found.sort(), ['outputs[].picture.hd', 'outputs[].picture.low-bandwidth', 'source.field']);
+
+  const validate = settingsAjv.compile(manifest.settings);
+  const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  assert.ok(validate({ source: { url: 'https://wms.example/wms', layer: 'ortho' }, outputs: [{ id, name: 'down', width: 640, height: 360, rate: 10, bitrate: 500 }] }), JSON.stringify(validate.errors));
+  assert.equal(validate({ source: { layer: 'ortho' } }), false, 'a drawn field is still validated');
+  assert.equal(validate({ outputs: [{ id, name: 'down', width: 100 }] }), false, 'a field a preset sets is still validated');
 });

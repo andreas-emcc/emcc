@@ -7,7 +7,7 @@
  */
 
 /** The version of this SDK. */
-export const SDK_VERSION = '1.9.0';
+export const SDK_VERSION = '1.11.0';
 
 /**
  * The libraries the shell shares with plugins through the import map, with their exact versions

@@ -1,5 +1,5 @@
 /**
- * TypeScript types of the common data model 1.9.0 (`model/`, ADR-0007). Written by hand and checked
+ * TypeScript types of the common data model 1.11.0 (`model/`, ADR-0007). Written by hand and checked
  * against `model/examples/` by the SDK's contract test. Coordinates are always
  * **longitude, latitude**.
  *

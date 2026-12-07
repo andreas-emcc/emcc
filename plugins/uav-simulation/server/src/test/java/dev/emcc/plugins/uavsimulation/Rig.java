@@ -51,7 +51,9 @@ final class Rig {
 
   /** With {@code documents} seeded, as after a restart (criterion 5). */
   Rig(@Nullable Map<String, JsonObject> documents) {
-    ctx = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).workspaces(SIMULATION).build();
+    // SDK 1.11.0: the plugin's own version, as ECore gives it from the manifest (CR-0059 part 6).
+    ctx = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).workspaces(SIMULATION)
+        .pluginVersion(Manifest.read().getString("version")).build();
     if (documents != null) {
       documents.forEach(ctx.documents()::seed);
     }
@@ -70,6 +72,14 @@ final class Rig {
     return this;
   }
 
+  /** Started with {@code spy} on the store (criterion 34). */
+  Rig started(StoreSpy spy) {
+    plugin.init(spy.around(ctx));
+    plugin.start();
+    ctx.runUntilIdle();
+    return this;
+  }
+
   /** A track in {@code in}, as draw-symbols places it. */
   UUID track(Layer in, Position at, @Nullable Double direction, @Nullable Double speed, @Nullable String name) {
     UUID id = UUID.randomUUID();
@@ -82,12 +92,23 @@ final class Rig {
     return track(layer, at, null, null, "Hawk 1");
   }
 
+  /** A track in Simulation with the APP-6D symbol {@code sidc} and {@code label} (the 3D models, CR-0059). */
+  UUID symbol(Position at, String sidc, @Nullable Double direction, @Nullable Double speed, String name, SecurityLabel label) {
+    UUID id = UUID.randomUUID();
+    Modifiers m = direction == null && speed == null ? null : new Modifiers(Map.of(), direction, speed);
+    applied(ctx.store().applyAs(Actor.plugin("draw-symbols"), Change.createObject(id, new MapObjectContent(MapObjectContent.SYMBOL, DataType.GENERAL,
+        MapObjectContent.MANUAL, null, layer.id(), new Geometry.Point(at), new Symbol(SymbolStandard.APP_6D, sidc, m), null,
+        new ObjectProperties(name, null), label, Extensions.empty()))));
+    ctx.runUntilIdle();
+    return id;
+  }
+
   /** The simulator's move of a track: position, direction and speed. */
   void move(UUID id, Position at, @Nullable Double direction, @Nullable Double speed) {
     MapObject o = object(id);
     MapObjectContent c = o.content();
     String name = c.properties() == null ? null : c.properties().name();
-    applied(ctx.store().applyAs(Actor.plugin("simulator"), Change.updateObject(o, content(in(c), at, direction, speed, name, c.label()))));
+    applied(ctx.store().applyAs(Actor.plugin("simulator"), Change.updateObject(o, content(in(c), at, direction, speed, name, c.label(), c.symbol() == null ? UAV : c.symbol().sidc()))));
     ctx.runUntilIdle();
   }
 
@@ -117,9 +138,15 @@ final class Rig {
   }
 
   static MapObjectContent content(Layer in, Position at, @Nullable Double direction, @Nullable Double speed, @Nullable String name, SecurityLabel label) {
+    return content(in, at, direction, speed, name, label, UAV);
+  }
+
+  /** With the APP-6D symbol {@code sidc}: a move keeps the track's own (a tank stays a tank). */
+  static MapObjectContent content(Layer in, Position at, @Nullable Double direction, @Nullable Double speed, @Nullable String name, SecurityLabel label,
+      String sidc) {
     Modifiers m = direction == null && speed == null ? null : new Modifiers(Map.of(), direction, speed);
     return new MapObjectContent(MapObjectContent.SYMBOL, DataType.GENERAL, MapObjectContent.MANUAL, null, in.id(), new Geometry.Point(at),
-        new Symbol(SymbolStandard.APP_6D, UAV, m), null, name == null ? null : new ObjectProperties(name, null), label, Extensions.empty());
+        new Symbol(SymbolStandard.APP_6D, sidc, m), null, name == null ? null : new ObjectProperties(name, null), label, Extensions.empty());
   }
 
   private static void applied(ChangeOutcome outcome) {

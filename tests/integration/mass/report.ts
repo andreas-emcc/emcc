@@ -34,6 +34,7 @@ export type Report = {
   echoes: string[];
   loops: string[];
   phase3: Record<string, unknown>;
+  phase4: Record<string, unknown>;
   notes: string[];
   logs: Record<string, string[]>;
   load: Load[];
@@ -41,7 +42,7 @@ export type Report = {
 };
 
 export function newReport(run: Record<string, unknown>): Report {
-  return { run, skippedParts: [], rows: [], propagation: [], echoes: [], loops: [], phase3: {}, notes: [], logs: {}, load: [], problems: [] };
+  return { run, skippedParts: [], rows: [], propagation: [], echoes: [], loops: [], phase3: {}, phase4: {}, notes: [], logs: {}, load: [], problems: [] };
 }
 
 export function stats(values: number[]) {
@@ -100,6 +101,10 @@ export function writeReport(folder: string, report: Report) {
   if (Object.keys(report.phase3).length > 0) {
     md.push('', '## Simulation (phase 3)', '');
     for (const [k, v] of Object.entries(report.phase3)) md.push(`- ${k}: ${cell(v)}`);
+  }
+  if (Object.keys(report.phase4).length > 0) {
+    md.push('', '## Video (phase 4)', '');
+    for (const [k, v] of Object.entries(report.phase4)) md.push(`- ${k}: ${cell(v)}`);
   }
   if (report.notes.length > 0) {
     md.push('', '## Notes', '');

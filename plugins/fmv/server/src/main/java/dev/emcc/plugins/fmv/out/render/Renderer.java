@@ -4,6 +4,7 @@ import dev.emcc.plugins.fmv.out.Pose;
 import dev.emcc.plugins.fmv.out.geo.LocalFrame;
 import dev.emcc.plugins.fmv.out.imagery.Imagery;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -459,12 +460,24 @@ public final class Renderer {
    * when it does not meet the ground within {@link #MAX_RANGE}.
    */
   public static @Nullable FrameCentre centre(Pose pose, Terrain terrain, GroundFallback fallback) {
+    return groundAt(pose, terrain, fallback, 0, 0);
+  }
+
+  /**
+   * Where the ray through a point of the picture meets the ground, with the same search as {@link
+   * #centre} (ST 0601's corners, tags 26 to 33 and 82 to 89; brief section 12 function 43); {@code
+   * null} when it does not meet the ground within {@link #MAX_RANGE} (at or above the horizon).
+   *
+   * @param sx −1 at the picture's left edge to 1 at its right
+   * @param sy −1 at its bottom edge to 1 at its top
+   */
+  public static @Nullable FrameCentre groundAt(Pose pose, Terrain terrain, GroundFallback fallback, double sx, double sy) {
     Pose.Platform p = pose.platform();
     LocalFrame frame = new LocalFrame(p.lon(), p.lat(), p.height());
     Camera camera = new Camera(pose);
     double flat = fallback.height();
     double[] d = new double[3];
-    camera.ray(0, 0, d);
+    camera.ray(sx, sy, d);
     double norm = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     double below = frame.upOfHeight(ground(terrain, flat, p.lon(), p.lat()), 0);
     double t = search(frame, terrain, flat, d, norm, below, 16);
@@ -491,6 +504,25 @@ public final class Renderer {
 
   /** The point the frame's centre looks at: longitude, latitude, its ground height (m HAE) and the slant range (m). */
   public record FrameCentre(double lon, double lat, double height, double slantRange) {}
+
+  /**
+   * Where the frame's four corners meet the ground, as ST 0601.14 numbers them (brief section 12
+   * function 43): 1 upper left, 2 upper right, 3 lower right, 4 lower left; each {@code null} when its
+   * ray misses the ground (off the earth).
+   */
+  public record Corners(@Nullable FrameCentre upperLeft, @Nullable FrameCentre upperRight, @Nullable FrameCentre lowerRight, @Nullable FrameCentre lowerLeft) {
+
+    /** In ST 0601's order, 1 to 4. */
+    public List<@Nullable FrameCentre> inOrder() {
+      return java.util.Arrays.asList(upperLeft, upperRight, lowerRight, lowerLeft);
+    }
+  }
+
+  /** The frame's corners on the ground, with the same search as the frame centre ({@link #groundAt}). */
+  public static Corners corners(Pose pose, Terrain terrain, GroundFallback fallback) {
+    return new Corners(groundAt(pose, terrain, fallback, -1, 1), groundAt(pose, terrain, fallback, 1, 1), groundAt(pose, terrain, fallback, 1, -1),
+        groundAt(pose, terrain, fallback, -1, -1));
+  }
 
   /** {@code a} moved a share {@code s} of the way to {@code b}, rounded. */
   private static int blend(int a, int b, double s) {

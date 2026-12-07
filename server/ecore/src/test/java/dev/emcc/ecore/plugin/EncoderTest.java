@@ -137,7 +137,7 @@ class EncoderTest {
         "-max_alloc", "67108864", "-threads", "1",
         "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "160x120", "-framerate", "25",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "pipe:0",
-        "-an", "-fps_mode", "passthrough", "-c:v", "h264_mf", "-b:v", "6000000", "-force_key_frames", "expr:gte(t,n_forced*2.0)", "-bf", "0", "-threads", "1",
+        "-an", "-fps_mode", "passthrough", "-c:v", "h264_mf", "-b:v", "6000000", "-g", "50", "-force_key_frames", "expr:eq(mod(n,50),0)", "-bf", "0", "-threads", "1",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         "-bsf:v", "h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
         "-flush_packets", "1", "-f", "h264", "pipe:1");
@@ -227,22 +227,30 @@ class EncoderTest {
   }
 
   /**
-   * The MCA's B4 build, live (EMC2_TEST_FFMPEG): 50 I420 pictures at 640x360 and 25/s give 50 access units in order,
-   * each with its picture's time and one delimiter, an IDR each second, and the SPS tagged BT.709 limited range.
+   * The MCA's B4 build, live (EMC2_TEST_FFMPEG): 100 I420 pictures at 1280x720 and 25/s, a keyframe each 2 s, give 100
+   * access units in order, each with its picture's time and one delimiter, an IDR exactly every 50 pictures and none
+   * between (h264_mf at this size kept its own 25 without {@code -g}: the ITA's T4), and the SPS tagged BT.709 limited
+   * range. After the stop the process's working folder is gone (T4: it stayed in the user's Temp).
    */
   @Test
   void encodesWithARealFfmpegWhenOneIsGiven() throws Exception {
     String ffmpeg = System.getenv("EMC2_TEST_FFMPEG");
     org.junit.jupiter.api.Assumptions.assumeTrue(ffmpeg != null, "EMC2_TEST_FFMPEG not set");
-    hub = new ConversionHub(runtime, new ConversionLimits(2, 2L * 1024 * 1024, Path.of(ffmpeg), ConversionLimits.DEFAULT_MAX_PIXELS));
-    EncoderSpec spec = EncoderSpec.of("live", 640, 360, 25);
+    java.util.concurrent.atomic.AtomicReference<Path> own = new java.util.concurrent.atomic.AtomicReference<>();
+    hub = new ConversionHub(runtime, new ConversionLimits(2, 8L * 1024 * 1024, Path.of(ffmpeg), ConversionLimits.DEFAULT_MAX_PIXELS),
+        (command, folder) -> {
+          own.set(folder);
+          return ConversionHub.launch(command, folder);
+        }, ConverterCheck::run, Clock.systemUTC(), System::nanoTime, true);
+    final int count = 100;
+    EncoderSpec spec = EncoderSpec.of("live", 1280, 720, 25).keyframeSeconds(2);
     EncoderRef encoder = hub.member(PLUGIN).encode(spec, task(PLUGIN), Picture::new, worker, e -> e);
     assertThat(nextEvent()).isInstanceOf(ConversionEvent.Running.class);
     Instant t0 = Instant.parse("2026-11-17T12:00:00Z");
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < count; i++) {
       byte[] data = new byte[spec.pictureBytes()];
-      Arrays.fill(data, 0, 640 * 360, (byte) (16 + i * 4)); // luma ramps, chroma grey: a different picture each time
-      Arrays.fill(data, 640 * 360, data.length, (byte) 128);
+      Arrays.fill(data, 0, 1280 * 720, (byte) (16 + i * 2)); // luma ramps, chroma grey: a different picture each time
+      Arrays.fill(data, 1280 * 720, data.length, (byte) 128);
       RawPicture picture = new RawPicture(t0.plusMillis(40L * i), Bytes.of(data));
       long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
       while (encoder.write(picture) != SendResult.ACCEPTED) { // at most 2 wait: the test waits instead of dropping
@@ -251,33 +259,50 @@ class EncoderTest {
       }
     }
     // every picture handed to ffmpeg first: a stop drops what still waits
-    waitFor(() -> hub.stats(PLUGIN).getFirst().bytesIn() == 50L * spec.pictureBytes());
+    waitFor(() -> hub.stats(PLUGIN).getFirst().bytesIn() == (long) count * spec.pictureBytes());
     // The input closes: ffmpeg flushes the rest within Conversions.STOP_GRACE (2 s, then killed), and the last unit comes at
-    // the end. Ample at 640x360; if it ever flakes on a loaded machine, wait for 49 units before the stop (review).
-    encoder.stop();
+    // the end. Wait for most units first, so that the flush is short on a loaded machine (review).
     List<EncodedPicture> units = new java.util.ArrayList<>();
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < count - 30; i++) {
+      EncodedPicture next = pictures.poll(20, TimeUnit.SECONDS);
+      if (next == null) {
+        throw new AssertionError("unit " + i + " of " + count + " within 20 s; " + hub.stats(PLUGIN));
+      }
+      units.add(next);
+    }
+    encoder.stop();
+    for (int i = count - 30; i < count; i++) {
       EncodedPicture next = pictures.poll(20, TimeUnit.SECONDS);
       if (next == null) {
         List<ConversionEvent> seen = new java.util.ArrayList<>();
         events.drainTo(seen);
-        throw new AssertionError("unit " + i + " of 50 within 20 s; events " + seen + "; " + hub.stats(PLUGIN));
+        throw new AssertionError("unit " + i + " of " + count + " within 20 s; events " + seen + "; " + hub.stats(PLUGIN));
       }
       units.add(next);
     }
     assertThat(pictures.poll(500, TimeUnit.MILLISECONDS)).as("one unit per picture, no more").isNull();
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < count; i++) {
       EncodedPicture u = units.get(i);
       assertThat(u.sequence()).isEqualTo(i);
       assertThat(u.time()).isEqualTo(t0.plusMillis(40L * i));
       byte[] au = u.accessUnit().toArray();
       assertThat(nalTypes(au)).as("unit %d", i).startsWith(9).containsOnlyOnce(9);
     }
-    assertThat(units.stream().filter(EncodedPicture::keyframe).map(EncodedPicture::sequence).toList()).as("an IDR each second")
-        .containsExactly(0L, 25L);
+    assertThat(units.stream().filter(EncodedPicture::keyframe).map(EncodedPicture::sequence).toList()).as("an IDR each 2 s, none between")
+        .containsExactly(0L, 50L);
+    for (EncodedPicture u : units) {
+      assertThat(nalTypes(u.accessUnit().toArray()).contains(5)).as("unit %d an IDR exactly when a keyframe", u.sequence()).isEqualTo(u.keyframe());
+    }
     byte[] sps = sps(units.getFirst().accessUnit().toArray());
     assertThat(bt709Limited(sps)).as("the SPS's VUI: limited range, BT.709 primaries, transfer and matrix").isTrue();
     assertThat(hub.stats(PLUGIN)).singleElement().satisfies(s -> assertThat(s.lostOutputs()).isZero()); // its drops are this test's retries
+    ConversionEvent last;
+    do {
+      last = events.poll(20, TimeUnit.SECONDS);
+      assertThat(last).as("its end within 20 s").isNotNull();
+    } while (!(last instanceof ConversionEvent.Stopped) && !(last instanceof ConversionEvent.Failed));
+    assertThat(last).isInstanceOf(ConversionEvent.Stopped.class);
+    assertThat(own.get()).as("its working folder, removed at its end").isNotNull().doesNotExist();
   }
 
   /** The NAL unit types in an Annex B access unit, in order. */
@@ -395,6 +420,17 @@ class EncoderTest {
     return fullRange == 0 && u.applyAsInt(8) == 1 && u.applyAsInt(8) == 1 && u.applyAsInt(8) == 1;
   }
 
+  /** The ITA's T4: an IDR exactly every rate × keyframeSeconds pictures, none between: the GOP and the forced keyframes. */
+  @Test
+  void givesTheEncoderItsKeyframeIntervalAsAGopInPictures() throws Exception {
+    hub(2);
+    List<String> command = hub.encoderCommand(EncoderSpec.of("c", 1280, 720, 25).keyframeSeconds(2));
+    assertThat(command).containsSequence("-g", "50", "-force_key_frames", "expr:eq(mod(n,50),0)").doesNotContain("expr:gte(t,n_forced*2.0)");
+    assertThat(ConversionHub.gopOf(EncoderSpec.of("c", 160, 120, 30).keyframeSeconds(1.5))).isEqualTo(45);
+    assertThat(ConversionHub.gopOf(EncoderSpec.of("c", 160, 120, 25).keyframeSeconds(0.5))).as("rounded").isEqualTo(13);
+    assertThat(ConversionHub.gopOf(EncoderSpec.of("c", 160, 120, 1).keyframeSeconds(0.5))).as("at least one picture").isEqualTo(1);
+  }
+
   @Test
   void refusesAnotherPluginsTaskAndADuplicateNameAndStopsWhenItsTaskEnds() throws Exception {
     hub(2);
@@ -419,6 +455,6 @@ class EncoderTest {
     assertThat(stopped).isInstanceOf(ConversionEvent.Stopped.class);
     assertThat(((ConversionEvent.Stopped) stopped).reason()).isEqualTo("output task ended");
     assertThat(hub.stats(PLUGIN)).filteredOn(s -> s.stream().equals("camera-1")).singleElement()
-        .satisfies(s -> assertThat(s.lostOutputs()).as("the unit refused, and the last one at the end").isEqualTo(2));
+        .satisfies(s -> assertThat(s.lostOutputs()).as("posted after its task had ended: not lost (C7)").isZero());
   }
 }

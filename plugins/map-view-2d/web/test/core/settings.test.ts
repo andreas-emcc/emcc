@@ -31,10 +31,23 @@ describe('settings', () => {
     expect(problems[0]).toContain('initialCenter');
   });
 
-  it('has the M1 defaults: EPSG:3031, the preferred backgrounds and both object budgets', () => {
-    expect(DEFAULT_SETTINGS.projections.map((p) => p.code)).toEqual(['EPSG:3857', 'EPSG:3413', 'EPSG:3031']);
+  it('has the defaults: EPSG:4326 second (M10), EPSG:3031, the preferred backgrounds and both object budgets', () => {
+    expect(DEFAULT_SETTINGS.projections.map((p) => p.code)).toEqual(['EPSG:3857', 'EPSG:4326', 'EPSG:3413', 'EPSG:3031']);
     expect(DEFAULT_SETTINGS.preferredBackgrounds).toEqual(['OpenStreetMap', 'Natural Earth']);
     expect([DEFAULT_SETTINGS.softwareBudget, DEFAULT_SETTINGS.hardwareBudget]).toEqual([10_000, 100_000]);
+  });
+
+  it('criterion 109 (M10, Q14 B): with no saved list the four defaults are offered in order; a list an admin saved stays as it is, and 4326 is never added to it', () => {
+    expect(readSettings({}).settings.projections.map((p) => p.code)).toEqual(['EPSG:3857', 'EPSG:4326', 'EPSG:3413', 'EPSG:3031']);
+    const saved = DEFAULT_SETTINGS.projections.filter((p) => p.code !== 'EPSG:4326') as unknown as JsonValue; // what an installation saved before M10
+    const { settings, problems } = readSettings({ projections: saved });
+    expect(problems).toEqual([]);
+    expect(settings.projections.map((p) => p.code)).toEqual(['EPSG:3857', 'EPSG:3413', 'EPSG:3031']);
+    expect(readSettings({ projections: [DEFAULT_SETTINGS.projections[0]] as unknown as JsonValue }).settings.projections.map((p) => p.code)).toEqual(['EPSG:3857']);
+    // The entry an admin copies to add it by hand (the manual): proj4 text and both extents.
+    const wgs84 = DEFAULT_SETTINGS.projections.find((p) => p.code === 'EPSG:4326');
+    expect(wgs84).toEqual({ code: 'EPSG:4326', proj4: '+proj=longlat +datum=WGS84 +no_defs', extent: [-180, -90, 180, 90], worldExtent: [-180, -90, 180, 90] });
+    expect(readSettings({ projections: [DEFAULT_SETTINGS.projections[0], wgs84] as unknown as JsonValue }).settings.projections.map((p) => p.code)).toEqual(['EPSG:3857', 'EPSG:4326']);
   });
 
   it('reads the preferred backgrounds, and refuses a list that is not names', () => {

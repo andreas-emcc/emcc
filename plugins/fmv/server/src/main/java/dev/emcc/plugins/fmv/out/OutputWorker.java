@@ -3,11 +3,13 @@ package dev.emcc.plugins.fmv.out;
 import dev.emcc.plugins.fmv.out.imagery.ImageryReader;
 import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.plugins.fmv.out.render.GroundFallback;
+import dev.emcc.plugins.fmv.out.render.ModelPlace;
 import dev.emcc.plugins.fmv.out.render.Renderer;
 import dev.emcc.plugins.fmv.out.terrain.CellKey;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
 import dev.emcc.plugins.fmv.out.terrain.TerrainReader;
 import dev.emcc.plugins.fmv.out.wms.WmsCache;
+import dev.emcc.plugins.fmv.out.wms.WmsCapabilities;
 import dev.emcc.plugins.fmv.out.wms.WmsGrid;
 import dev.emcc.plugins.fmv.out.wms.WmsSettings;
 import dev.emcc.plugins.fmv.out.wms.WmsView;
@@ -15,6 +17,7 @@ import dev.emcc.plugins.fmv.transport.Rate;
 import dev.emcc.plugins.fmv.transport.TransportMsg;
 import dev.emcc.sdk.Cancellable;
 import dev.emcc.sdk.ClassificationLimit;
+import dev.emcc.sdk.Classifications;
 import dev.emcc.sdk.PluginContext;
 import dev.emcc.sdk.channel.ChannelInfo;
 import dev.emcc.sdk.channel.ChannelRef;
@@ -30,10 +33,21 @@ import dev.emcc.sdk.connection.ConnectionRef;
 import dev.emcc.sdk.connection.ConnectionSpec;
 import dev.emcc.sdk.connection.Restart;
 import dev.emcc.sdk.document.DocumentResult;
+import dev.emcc.sdk.http.EndpointRequest;
+import dev.emcc.sdk.http.HttpCall;
+import dev.emcc.sdk.http.HttpReply;
 import dev.emcc.sdk.http.HttpResult;
 import dev.emcc.sdk.json.JsonArray;
+import dev.emcc.sdk.json.JsonNull;
+import dev.emcc.sdk.json.JsonNumber;
 import dev.emcc.sdk.json.JsonObject;
+import dev.emcc.sdk.json.JsonString;
 import dev.emcc.sdk.json.JsonValue;
+import dev.emcc.sdk.model.SecurityLabel;
+import dev.emcc.sdk.model.Symbol;
+import dev.emcc.sdk.model.SymbolStandard;
+import dev.emcc.sdk.model3d.Model3d;
+import dev.emcc.sdk.model3d.ModelTable;
 import dev.emcc.sdk.stream.ConversionEvent;
 import dev.emcc.sdk.stream.Conversions;
 import dev.emcc.sdk.stream.EncoderRef;
@@ -46,6 +60,7 @@ import dev.emcc.sdk.worker.WorkerSpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,8 +75,9 @@ import org.jspecify.annotations.Nullable;
  * each enabled output link it offers a channel that takes {@code fmv.camera-pose}; for each pose it
  * checks the release limit and the link's one camera (O2), starts the link's pipeline on the first
  * one (a compute task that renders and muxes, ECore's encoder, a connection task that sends),
- * reads the terrain and imagery round the camera through the declared folders, and stops it all
- * 2 s after the camera's last pose. With the WMS (F2) it also wants the WMS tiles round where
+ * reads the terrain and imagery round the camera through the declared folders, and stops the
+ * encoder and sender 2 s after the camera's last pose, the task 60 s later unless a camera comes
+ * back ({@link #IDLE}; owner AJG A). With the WMS (F2) it also wants the WMS tiles round where
  * each camera looks, from {@code fmv}'s tile cache or the admin's server ({@link WmsCache}).
  * Its status lines go to the links' worker, which owns the
  * plugin's status. A handler handles one message at a time; it never blocks.
@@ -73,6 +89,14 @@ public final class OutputWorker implements Handler<OutputMsg> {
 
   /** A link frees its camera this long after the camera's last pose (O2). */
   static final Duration HOLD = Duration.ofSeconds(2);
+
+  /**
+   * A freed link's render task waits this long with its terrain and imagery, its encoder and sender
+   * stopped (the conversion slot free), so that a camera back within it renders at once (owner AJG
+   * A; 60 s, the owner, 2026-11-25, in PCA-fmv's session). It gives its thread up at once to a link
+   * that waits for one.
+   */
+  static final Duration IDLE = Duration.ofSeconds(60);
 
   /** A refused compute task is tried again this long after the refusal, while poses arrive (section 10.3 point 9). */
   static final Duration RETRY = Duration.ofSeconds(10);
@@ -128,6 +152,8 @@ public final class OutputWorker implements Handler<OutputMsg> {
     @Nullable UUID holder;
     Instant lastPose = Instant.EPOCH;
     @Nullable ComputeRef<TaskItem> task;
+    /** Since when the task waits without a camera, its encoder and sender stopped ({@link #IDLE}); {@code null} otherwise. */
+    @Nullable Instant idleSince;
     @Nullable ConnectionRef<SendItem> sender;
     /** The frame the pipeline runs for: size, rate and the link's bit rate and keyframe interval. */
     @Nullable EncoderSpec frame;
@@ -146,6 +172,17 @@ public final class OutputWorker implements Handler<OutputMsg> {
     /** The times the folders were read again after a pause (F1). */
     long rereads;
     @Nullable WmsView wmsView;
+    /** Where the view's centre was at the last pose, and when: for its speed (owner, 2026-11-26: fetch ahead of the camera). */
+    double viewLon = Double.NaN;
+    double viewLat;
+    @Nullable Instant viewAt;
+    /** The view centre's speed east and north, in metres a second, smoothed. */
+    double viewEast;
+    double viewNorth;
+    /** When the link's queued WMS tiles were last put in the order its movement asks for. */
+    Instant prioritised = Instant.EPOCH;
+    /** The view's WMS tiles the task has drawn, by key: whether each is one colour (M10's F3). */
+    final Map<String, Boolean> wmsLooks = new HashMap<>();
     boolean restarting;
     @Nullable Instant refusedAt;
     @Nullable String refusal;
@@ -157,6 +194,9 @@ public final class OutputWorker implements Handler<OutputMsg> {
     long poses;
     long otherCamera;
     long aboveLimit;
+    long tracksAbove;
+    long tracksOutside;
+    long tracksNoModel;
     long badPoses;
     long unmapped;
     long terrainFailed;
@@ -187,6 +227,88 @@ public final class OutputWorker implements Handler<OutputMsg> {
         .mailbox(MAILBOX, Overflow.dropNewest()));
   }
 
+  /** {@code POST /wms/capabilities} (M10 F9): the plugin registers it, with {@code settings.admin}. */
+  public static OutputMsg capabilities(EndpointRequest request) {
+    return new OutputMsg.WmsCapabilitiesAsked(request);
+  }
+
+  /** {@code GET /wms/source} (M10 F9): the plugin registers it, with {@code settings.admin}. */
+  public static OutputMsg source(EndpointRequest request) {
+    return new OutputMsg.WmsSourceAsked(request);
+  }
+
+  /** The GetCapabilities call's timeout; the endpoint waits a little longer. */
+  public static final Duration CAPABILITIES_TIMEOUT = Duration.ofSeconds(20);
+
+  // The WMS source's capabilities (M10 F9): the last answer, or why there is none, and the requests waiting for one
+  private WmsCapabilities.@Nullable Offer offer;
+  private @Nullable String offerReason;
+  private final List<EndpointRequest> capabilitiesWaiting = new ArrayList<>();
+  private Instant capabilitiesAskedAt = Instant.EPOCH;
+
+  /** Asks the <b>saved</b> server's capabilities (ADR-0030: never a host from the request), once for all who wait. */
+  private void askCapabilities(EndpointRequest request) {
+    WmsSettings s = cache().settings();
+    String url = s.url();
+    if (url == null) {
+      request.response().respond(HttpReply.json(409, JsonObject.builder().put("reason", JsonString.of("no WMS server saved: save its address first")).build()));
+      return;
+    }
+    Instant t = now.get();
+    if (!capabilitiesWaiting.isEmpty() && Duration.between(capabilitiesAskedAt, t).compareTo(CAPABILITIES_TIMEOUT.plusSeconds(5)) > 0) {
+      capabilitiesWaiting.clear(); // its answer never came (a full mailbox drops it): their endpoints have answered 504; ask again
+    }
+    capabilitiesWaiting.add(request);
+    if (capabilitiesWaiting.size() > 1) {
+      return; // a call is under way
+    }
+    capabilitiesAskedAt = t;
+    HttpCall call = HttpCall.get(WmsCapabilities.request(url)).header("User-Agent", "emcc-fmv").maxResponseBytes(WmsCapabilities.MAX_BYTES);
+    String token = s.token();
+    if (token != null) {
+      call = call.credential(token);
+    }
+    context.http().send(call, CAPABILITIES_TIMEOUT, Objects.requireNonNull(self), r -> new OutputMsg.WmsCapabilitiesFetched(url, r));
+  }
+
+  private void onCapabilities(OutputMsg.WmsCapabilitiesFetched m) {
+    switch (WmsCapabilities.read(m.result(), m.url(), cache().settings().token(), now.get())) {
+      case WmsCapabilities.Result.Ok ok -> {
+        offer = ok.offer();
+        offerReason = null;
+      }
+      case WmsCapabilities.Result.Failed f -> {
+        offerReason = f.reason();
+        context.log().warn("WMS: the capabilities of {} could not be read: {}", cache().settings().host(), f.reason());
+      }
+    }
+    JsonObject answer = sourceJson();
+    for (EndpointRequest r : capabilitiesWaiting) {
+      r.response().respond(HttpReply.json(200, answer));
+    }
+    capabilitiesWaiting.clear();
+  }
+
+  /**
+   * The source for the drawn fields: the saved address, the last capabilities (with the address they
+   * came from) or why there are none, the tiles kept, their megabytes and those fetched since the
+   * start, and F3's reason.
+   */
+  private JsonObject sourceJson() {
+    WmsCache<OutputMsg> c = cache();
+    WmsSettings s = c.settings();
+    JsonObject.Builder b = JsonObject.builder();
+    b.put("url", s.url() == null ? JsonNull.INSTANCE : JsonString.of(Objects.requireNonNull(s.url())));
+    b.put("capabilities", offer == null ? JsonNull.INSTANCE : Objects.requireNonNull(offer).json());
+    b.put("capabilitiesReason", offerReason == null ? JsonNull.INSTANCE : JsonString.of(Objects.requireNonNull(offerReason)));
+    b.put("tiles", JsonObject.builder().put("kept", JsonNumber.of(c.kept())).put("bytes", JsonNumber.of(c.keptBytes()))
+        .put("fetched", JsonNumber.of(c.fetchedTotal())).build());
+    WmsCache.Reason reason = c.reason();
+    b.put("reason", reason == null ? JsonNull.INSTANCE
+        : JsonObject.builder().put("text", JsonString.of(reason.text())).put("since", JsonString.of(reason.sinceText())).build());
+    return b.build();
+  }
+
   @Override
   public void handle(OutputMsg message, WorkerContext<OutputMsg> ctx) {
     self = ctx.self();
@@ -207,6 +329,13 @@ public final class OutputWorker implements Handler<OutputMsg> {
       case OutputMsg.Sender m -> onSender(m.link(), m.event());
       case OutputMsg.Encoder m -> onEncoder(m.link(), m.generation(), m.event());
       case OutputMsg.Folder m -> onFolder(m);
+      case OutputMsg.GeoTiff m -> {
+        Out out = outs.get(m.link());
+        ImageryReader<OutputMsg> imagery = out == null ? null : out.imagery;
+        if (out != null && imagery != null && m.readers() == out.readers) { // an answer to readers since replaced is dropped (F1)
+          imageryOutcomes(out, imagery.onGeoTiff(m.result()));
+        }
+      }
       case OutputMsg.Rendered m -> {
         Out out = outs.get(m.link());
         if (out != null) {
@@ -221,6 +350,10 @@ public final class OutputWorker implements Handler<OutputMsg> {
       }
       case OutputMsg.WmsDocument m -> wmsOutcomes(cache().onDocument(m.op(), m.key(), m.result()));
       case OutputMsg.WmsFetched m -> wmsOutcomes(cache().onFetched(m.key(), m.result()));
+      case OutputMsg.WmsLooked m -> onWmsLooked(m);
+      case OutputMsg.WmsCapabilitiesAsked m -> askCapabilities(m.request());
+      case OutputMsg.WmsCapabilitiesFetched m -> onCapabilities(m);
+      case OutputMsg.WmsSourceAsked m -> m.request().response().respond(HttpReply.json(200, sourceJson()));
       case OutputMsg.Tick m -> {
         onTick();
         publish();
@@ -265,13 +398,18 @@ public final class OutputWorker implements Handler<OutputMsg> {
       if (!out.link.equals(link)) {
         out.noEncoder = false; // a change of the link's own settings tries the encoder again (owner, 2026-11-17)
         renamed = !out.link.name().equals(link.name());
-        boolean other = !link.withLookOf(out.link).equals(out.link);
+        OutLink before = out.link;
+        boolean encoder = !link.withLookOf(before).equals(before);
+        boolean other = !link.withLookOf(before).withEncoderOf(before).equals(before);
         out.link = link;
         if (other) {
           stopPipeline(out); // the next pose starts it with the new settings
           out.refusedAt = null;
         } else {
           post(out, new TaskItem.Look(link)); // the name or the look: from the next frame, the stream goes on (owner, M9.2)
+          if (encoder) {
+            newEncoder(out); // the bit rate or keyframe interval: a new encoder; the task keeps its imagery (owner AJG A)
+          }
         }
       }
       if (!link.enabled()) {
@@ -302,6 +440,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       for (Out out : outs.values()) {
         if (out.wmsView != null) {
           out.wmsView = new WmsView(c.grid());
+          out.wmsLooks.clear(); // the same keys may come from another layer or server now: what was drawn says nothing of them
           post(out, new TaskItem.UseWms(c.grid().crs()));
         }
       }
@@ -347,9 +486,13 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     Pose pose;
     boolean overlay;
+    List<Track> tracks;
+    int softness;
     try {
       pose = PoseJson.read(item.payload());
       overlay = PoseJson.overlay(item.payload());
+      softness = PoseJson.modelSoftness(item.payload());
+      tracks = PoseJson.objects(item.payload());
     } catch (IllegalArgumentException e) {
       out.badPoses++;
       context.log().warn("{}: a pose is refused: {}", out.link.name(), e.getMessage());
@@ -389,6 +532,11 @@ public final class OutputWorker implements Handler<OutputMsg> {
       if (out.task == null) {
         return;
       }
+    } else if (out.idleSince != null) {
+      resume(out);
+      if (out.task == null) {
+        return;
+      }
     }
     if (resumed && out.task == taskBefore) {
       reread(out); // a pipeline started anew just now has fresh readers already
@@ -400,14 +548,18 @@ public final class OutputWorker implements Handler<OutputMsg> {
       out.unmapped++;
     }
     String platform = pose.platform().name() != null ? pose.platform().name() : out.link.name();
-    Objects.requireNonNull(out.task).post(new TaskItem.Frame(pose, c.value(), Objects.requireNonNull(platform), overlay));
+    List<String> order = context.classifications().order(limit.policy());
+    int rank = Math.max(0, order.indexOf(item.label().classification()));
+    List<ModelPlace> models = tracks == null ? List.of() : keep(out, tracks, limit, order);
+    Objects.requireNonNull(out.task).post(new TaskItem.Frame(pose, c.value(), Objects.requireNonNull(platform), overlay, rank, models, softness));
     if (out.encoderWaiting) {
       say(out, "Waiting for a conversion slot", true); // ECore drops the pictures until Running (section 10.4)
     } else if (out.encoder == null) {
       say(out, "Encoder failed, started again after " + Conversions.RETRY_AFTER.toSeconds() + " s", true);
     } else {
-      say(out, "Rendering " + platform + " " + pose.width() + "×" + pose.height() + " " + pose.rate() + (out.link.degraded() != null ? ", degraded" : "")
-          + (overlay ? ", overlay" : ""), false); // the overlay last, as the brief's 10.7 point 22 writes it
+      // where it sends (M10's F2: "to 127.0.0.1:15000 (no address set)"), and the overlay last, as the brief's 10.7 point 22 writes it
+      say(out, "Rendering " + platform + " " + pose.width() + "×" + pose.height() + " " + pose.rate() + " to " + Objects.requireNonNull(out.link.destination()).to()
+          + (out.link.degraded() != null ? ", degraded" : "") + (overlay ? ", overlay" : ""), false);
     }
   }
 
@@ -417,6 +569,51 @@ public final class OutputWorker implements Handler<OutputMsg> {
    */
   static Duration pause(Pose pose) {
     return Duration.ofMillis(Math.max(500, 2000L / pose.rate()));
+  }
+
+  /**
+   * The tracks of a pose that may be drawn (CR-0059 part 3 points 4 and 5; brief section 12 function
+   * 40), in the pose's order, each counted when it is left out: above the link's limit, outside the
+   * limit's order (another policy than the camera's, or a classification the order lacks), or with
+   * no model. This is the only guard for the tracks' labels: neither ECore nor the item's label looks
+   * at them, so no track above the limit reaches the compute task.
+   */
+  private List<ModelPlace> keep(Out out, List<Track> tracks, ClassificationLimit limit, List<String> order) {
+    List<ModelPlace> kept = new ArrayList<>(tracks.size());
+    for (Track t : tracks) {
+      SecurityLabel label;
+      Classifications.Comparison compared;
+      try {
+        label = SecurityLabel.of(t.policy(), t.classification());
+        compared = context.classifications().compare(label, limit);
+      } catch (IllegalArgumentException e) {
+        out.tracksOutside++; // a label ECore's labels cannot be: outside the order, on the safe side
+        continue;
+      }
+      if (compared == Classifications.Comparison.HIGHER) {
+        out.tracksAbove++;
+        continue;
+      }
+      if (compared == Classifications.Comparison.OUTSIDE) {
+        out.tracksOutside++;
+        continue;
+      }
+      Model3d model;
+      try {
+        model = context.models().forSymbol(new Symbol(SymbolStandard.fromJson(t.standard()), t.sidc(), null));
+      } catch (IllegalArgumentException e) {
+        model = null;
+      }
+      if (model == null) {
+        out.tracksNoModel++; // uav-simulation sends none such: it asks the same library
+        continue;
+      }
+      // a ground track: the tank or the truck, or no height (CR-0059 part 3 point 2)
+      boolean ground = t.height() == null || model.id().equals(ModelTable.TANK) || model.id().equals(ModelTable.TRUCK);
+      kept.add(new ModelPlace(t.id(), model.id(), t.lon(), t.lat(), ground ? Double.NaN : Objects.requireNonNull(t.height()), t.heading(),
+          Math.max(0, order.indexOf(t.classification())), out.link.classification(label, limit).value()));
+    }
+    return kept;
   }
 
   /** The link's release limit; absent, the classification of the server's default label (ADR-0037 point 8). */
@@ -429,9 +626,26 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.cannotRender = cannotRender;
     ChannelRef channel = out.channel;
     if (channel != null) { // for the senders, e.g. uav-simulation's panel (part U, CR-0050 point 2); the same state again changes nothing
-      String detail = state.length() > ChannelInfo.MAX_STATE_DETAIL ? state.substring(0, ChannelInfo.MAX_STATE_DETAIL - 1) + "…" : state;
-      channel.state(cannotRender ? ChannelState.NOT_SENDING : ChannelState.READY, cannotRender ? detail.replaceAll("\\p{Cntrl}", " ") : "");
+      // why there is no encoder, as ECore says it (owner AJI A: e.g. "Windows blocked tools\ffmpeg\ffmpeg.exe (Smart App Control …)"), as in the status
+      String text = cannotRender ? state + (out.noEncoder && out.failure != null ? " (" + out.failure + ")" : "") : wmsDetail(out);
+      String detail = text.length() > ChannelInfo.MAX_STATE_DETAIL ? text.substring(0, ChannelInfo.MAX_STATE_DETAIL - 1) + "…" : text;
+      channel.state(cannotRender ? ChannelState.NOT_SENDING : ChannelState.READY, detail.replaceAll("\\p{Cntrl}", " "));
     }
+  }
+
+  /**
+   * While a link renders with the WMS and the source does not work, why (M10's F3, function 33):
+   * "WMS: unknown layer ortho_2024", the state staying READY (the camera still renders, grey where it
+   * has no imagery). Empty otherwise.
+   */
+  private String wmsDetail(Out out) {
+    WmsCache<OutputMsg> c = wms;
+    WmsView view = out.wmsView;
+    WmsCache.Reason reason = c == null ? null : c.reason();
+    if (reason == null || view == null || view.wanted().isEmpty()) {
+      return "";
+    }
+    return "WMS: " + reason.text();
   }
 
   // ------------------------------------------------------------------- the pipeline
@@ -459,6 +673,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       out.refusedAt = now.get();
       out.refusal = e.getMessage();
       say(out, "No render thread (" + e.getMessage() + ")", true);
+      freeIdle(out);
       return;
     }
     out.task = task;
@@ -477,6 +692,79 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     setup(out);
     startEncoder(out);
+  }
+
+  /**
+   * A camera came to a link whose task waits idle ({@link #IDLE}; owner AJG A): a new sender and
+   * encoder for the task, which still holds its terrain and imagery, so the first picture has them.
+   * The pose's frame is checked before (a new size or rate starts a new pipeline, O10); the folders
+   * are looked at again as after a pause (F1). The link's bit rate and keyframe interval may have
+   * changed meanwhile: the encoder takes them.
+   */
+  private void resume(Out out) {
+    EncoderSpec frame = out.frame;
+    ComputeRef<TaskItem> task = out.task;
+    OutLink link = out.link;
+    OutLink.Destination destination = link.destination();
+    if (task == null || frame == null || destination == null) {
+      stopPipeline(out);
+      return;
+    }
+    out.idleSince = null;
+    String id = link.id();
+    WorkerRef<OutputMsg> worker = Objects.requireNonNull(self);
+    try {
+      out.frame = EncoderSpec.of(link.renderTask(), frame.width(), frame.height(), frame.frameRate())
+          .bitrate(Math.round(link.bitrateMbps() * 1_000_000)).keyframeSeconds(link.keyframeSeconds());
+      out.sender = context.connections().start(ConnectionSpec.of(link.sendTask(), SendItem.class).inbox(SEND_INBOX, Overflow.dropOldest()).restart(Restart.always(BACKOFF)),
+          () -> new UdpSendTask(id, destination, link.maxRateMbps(), worker), worker, e -> new OutputMsg.Sender(id, e));
+    } catch (RuntimeException e) {
+      out.failure = "cannot start: " + e.getMessage();
+      stopPipeline(out);
+      say(out, "Cannot start: " + e.getMessage(), true);
+      return;
+    }
+    out.failure = null;
+    out.sendError = null;
+    task.post(new TaskItem.Setup(Objects.requireNonNull(out.frame), Objects.requireNonNull(out.sender), link)); // a new sender: a new stream
+    startEncoder(out);
+  }
+
+  /**
+   * The camera's poses stopped (O2): the encoder and the sender stop, which frees the conversion
+   * slot; the task waits idle with its terrain and imagery ({@link #IDLE}), unless another link
+   * waits for a thread: then it stops too.
+   */
+  private void release(Out out) {
+    ComputeRef<TaskItem> task = out.task;
+    Instant t = now.get();
+    boolean wanted = outs.values().stream() // a link refused a thread whose camera still sends
+        .anyMatch(o -> o != out && o.task == null && o.refusedAt != null && o.link.enabled() && Duration.between(o.lastPose, t).compareTo(HOLD) < 0);
+    if (task == null || out.idleSince != null || wanted) {
+      stopPipeline(out);
+      return;
+    }
+    if (out.encoder != null) {
+      out.encoder.stop(); // its Stopped event finds no encoder: ignored; its last pictures are not muxed
+      out.encoder = null;
+    }
+    task.post(new TaskItem.UseEncoder(null, out.generation));
+    if (out.sender != null) {
+      out.sender.stop();
+      out.sender = null;
+    }
+    out.encoderWaiting = false;
+    out.encoderFailedAt = null;
+    out.idleSince = t;
+  }
+
+  /** A link was refused a thread: the idle tasks of the others give theirs up, so that its next try finds one. */
+  private void freeIdle(Out refused) {
+    for (Out o : outs.values()) {
+      if (o != refused && o.idleSince != null) {
+        stopPipeline(o);
+      }
+    }
   }
 
   /**
@@ -506,7 +794,36 @@ public final class OutputWorker implements Handler<OutputMsg> {
       encoderFailed(out, "cannot start the encoder: " + e.getMessage());
       return;
     }
-    task.post(new TaskItem.UseEncoder(out.encoder));
+    task.post(new TaskItem.UseEncoder(out.encoder, generation));
+  }
+
+  /**
+   * A new bit rate or keyframe interval while the pipeline runs (owner AJG A): the old encoder stops,
+   * and the running task gets a new one for the same frame, so it keeps its terrain and imagery and
+   * renders the next pose at once; the sender and the transport stream go on. Without a running
+   * pipeline the next pose starts one with the new settings.
+   */
+  private void newEncoder(Out out) {
+    EncoderSpec frame = out.frame;
+    if (out.task == null || out.sender == null || frame == null) {
+      return;
+    }
+    EncoderSpec next;
+    try {
+      next = EncoderSpec.of(out.link.renderTask(), frame.width(), frame.height(), frame.frameRate())
+          .bitrate(Math.round(out.link.bitrateMbps() * 1_000_000)).keyframeSeconds(out.link.keyframeSeconds());
+    } catch (IllegalArgumentException e) {
+      stopPipeline(out); // the next pose says why
+      return;
+    }
+    if (out.encoder != null) {
+      out.encoder.stop(); // its Stopped event and its last pictures are of an older generation now
+      out.encoder = null;
+    }
+    out.frame = next;
+    out.failure = null; // an earlier encoder's failure no longer applies
+    Objects.requireNonNull(out.task).post(new TaskItem.Setup(next, Objects.requireNonNull(out.sender), out.link));
+    startEncoder(out);
   }
 
   /** ECore has no converter: the pipeline stops, and nothing starts until the settings change (owner, 2026-11-17). */
@@ -523,7 +840,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.encoderWaiting = false;
     out.encoderFailedAt = now.get();
     out.failure = detail;
-    post(out, new TaskItem.UseEncoder(null));
+    post(out, new TaskItem.UseEncoder(null, out.generation));
   }
 
   /** The setup and fresh readers: after a start, and after ECore restarted the task (its state starts clean). */
@@ -533,25 +850,28 @@ public final class OutputWorker implements Handler<OutputMsg> {
       return;
     }
     task.post(new TaskItem.Setup(out.frame, out.sender, out.link));
-    task.post(new TaskItem.UseEncoder(out.encoder));
+    task.post(new TaskItem.UseEncoder(out.encoder, out.generation));
     readers(out);
   }
 
   /**
-   * The camera came back after a pause while the pipeline ran on (F1; the UDA's finding 2, owner ACW
-   * A; owner, M9.2: read the folders again): the task drops the terrain and imagery it holds, and
-   * fresh readers read the folders as at a start. The encoder and the stream go on.
+   * The camera came back after a pause while the pipeline ran on, or to a task waiting idle (F1; the
+   * UDA's finding 2, owner ACW A; owner, M9.2: read the folders again; owner AJG A: keep what is
+   * loaded): the readers look at the folders again, and the task keeps its terrain and imagery but
+   * for the files that changed or went, which are read again; new files and sets are taken. The
+   * encoder and the stream go on; the WMS view stays (its tiles come from the cache).
    */
   private void reread(Out out) {
     TerrainReader<OutputMsg> terrain = out.terrain;
     if (terrain != null) {
-      for (CellKey key : terrain.wanted()) {
-        post(out, new TaskItem.DropCell(key));
-      }
+      terrain.refresh();
     }
-    post(out, new TaskItem.UseSet(null));
+    ImageryReader<OutputMsg> imagery = out.imagery;
+    if (imagery != null) {
+      out.imageryRefused.clear(); // named again if still refused
+      imagery.refresh();
+    }
     out.rereads++;
-    readers(out);
   }
 
   /** Fresh terrain and imagery readers, of a new generation, and a fresh WMS view. */
@@ -565,7 +885,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.terrain = new TerrainReader<>(context.folders().folder("terrain"), Objects.requireNonNull(self), r -> new OutputMsg.Folder(id, "terrain", r, generation),
         FOLDER_TIMEOUT);
     out.imagery = new ImageryReader<>(context.folders().folder("imagery"), Objects.requireNonNull(self), r -> new OutputMsg.Folder(id, "imagery", r, generation),
-        FOLDER_TIMEOUT, out.link.imagerySet());
+        r -> new OutputMsg.GeoTiff(id, r, generation), FOLDER_TIMEOUT, out.link.imagerySet());
     out.imageryRefused.clear();
     WmsCache<OutputMsg> c = cache();
     WmsView old = out.wmsView;
@@ -575,6 +895,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       }
     }
     out.wmsView = new WmsView(c.grid());
+    out.wmsLooks.clear();
     task.post(new TaskItem.UseWms(c.grid().crs()));
   }
 
@@ -583,6 +904,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       out.task.stop();
       out.task = null;
     }
+    out.idleSince = null;
     if (out.sender != null) {
       out.sender.stop();
       out.sender = null;
@@ -603,6 +925,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       }
     }
     out.wmsView = null;
+    out.wmsLooks.clear();
     out.restarting = false;
   }
 
@@ -638,20 +961,82 @@ public final class OutputWorker implements Handler<OutputMsg> {
       return;
     }
     double[] at = viewCentre(pose, flat);
+    moved(out, at);
+    Instant time = now.get();
     if (!view.shouldAim(at[0], at[1])) {
+      if (Duration.between(out.prioritised, time).compareTo(PRIORITISE_EVERY) >= 0 && Math.hypot(out.viewEast, out.viewNorth) >= MOVING_METRES_PER_SECOND) {
+        double[] ahead = ahead(out, at, c.fetchTime());
+        c.prioritise(view.order(ahead[0], ahead[1]).stream().map(WmsGrid.Tile::key).toList()); // between plans, the queue follows the camera
+        out.prioritised = time;
+      }
       return;
     }
     long left = ImageryReader.CAP_PIXELS - (imagery == null ? 0 : imagery.plannedPixels());
-    WmsView.Plan plan = view.aim(at[0], at[1], imagery == null ? null : imagery.chosen(), Math.max(0, Math.min(WMS_CAP_PIXELS, left)));
+    double[] ahead = ahead(out, at, c.fetchTime());
+    WmsView.Plan plan = view.aim(at[0], at[1], ahead[0], ahead[1], imagery == null ? null : imagery.coverage(), Math.max(0, Math.min(WMS_CAP_PIXELS, left))); // its GeoTIFFs too (M10 F8)
     String id = out.link.id();
     for (WmsGrid.Tile t : plan.drop()) {
       c.unwant(id, t.key());
+      out.wmsLooks.remove(t.key());
       post(out, new TaskItem.DropWmsTile(t.key(), t.spec()));
     }
     for (WmsGrid.Tile t : plan.add()) {
       wmsOutcomes(c.want(id, t));
     }
+    c.prioritise(plan.order().stream().map(WmsGrid.Tile::key).toList()); // this plan first: what older ones queued may be behind the camera now
+    out.prioritised = time;
   }
+
+  /** Slower than this a view counts as still: its speed only decays towards 0 while it hovers. */
+  static final double MOVING_METRES_PER_SECOND = 1;
+
+  /** How often (at least) a moving view's queued tiles are put in order again between plans. */
+  static final Duration PRIORITISE_EVERY = Duration.ofMillis(500);
+
+  /** The view centre's speed, smoothed over the poses; nothing known after a gap of more than {@link #HOLD}. */
+  private void moved(Out out, double[] at) {
+    Instant t = now.get();
+    Instant before = out.viewAt;
+    double seconds = before == null ? 0 : Duration.between(before, t).toMillis() / 1000.0;
+    if (before == null || Double.isNaN(out.viewLon) || seconds > HOLD.toSeconds()) {
+      out.viewEast = 0;
+      out.viewNorth = 0;
+    } else if (seconds >= 0.02) {
+      double east = Math.toRadians(at[0] - out.viewLon) * Math.cos(Math.toRadians(at[1])) * 6_371_009 / seconds;
+      double north = Math.toRadians(at[1] - out.viewLat) * 6_371_009 / seconds;
+      out.viewEast = out.viewEast * (1 - SPEED_SMOOTHING) + east * SPEED_SMOOTHING;
+      out.viewNorth = out.viewNorth * (1 - SPEED_SMOOTHING) + north * SPEED_SMOOTHING;
+    } else {
+      return; // poses closer than 20 ms: kept for the next
+    }
+    out.viewLon = at[0];
+    out.viewLat = at[1];
+    out.viewAt = t;
+  }
+
+  /**
+   * Where the view's centre will be when a tile asked for now comes: its speed times the server's
+   * time for a tile, at least {@link #LEAD_MIN} and at most {@link #LEAD_MAX} (owner, 2026-11-26).
+   */
+  static double[] ahead(Out out, double[] at, Duration fetchTime) {
+    double lead = Math.max(LEAD_MIN.toMillis(), Math.min(LEAD_MAX.toMillis(), fetchTime.toMillis())) / 1000.0;
+    double east = out.viewEast * lead;
+    double north = out.viewNorth * lead;
+    double far = Math.hypot(east, north);
+    if (far > WmsView.RADIUS_METRES) { // a jump of the line of sight (a sweep, the fallback point) gives no point outside the round
+      east *= WmsView.RADIUS_METRES / far;
+      north *= WmsView.RADIUS_METRES / far;
+    }
+    return new double[] {at[0] + Math.toDegrees(east / (6_371_009 * Math.max(0.01, Math.cos(Math.toRadians(at[1]))))),
+        at[1] + Math.toDegrees(north / 6_371_009)};
+  }
+
+  /** The weight of the newest pose in the view centre's speed. */
+  static final double SPEED_SMOOTHING = 0.3;
+
+  /** The least and the most a view looks ahead for its WMS tiles. */
+  static final Duration LEAD_MIN = Duration.ofSeconds(1);
+  static final Duration LEAD_MAX = Duration.ofSeconds(10);
 
   /**
    * Where the camera looks: the line of sight on flat ground at 0 m; where it meets none within the
@@ -675,6 +1060,31 @@ public final class OutputWorker implements Handler<OutputMsg> {
     double x = Math.toRadians(lon2 - lon1) * Math.cos(Math.toRadians((lat1 + lat2) / 2));
     double y = Math.toRadians(lat2 - lat1);
     return Math.hypot(x, y) * 6_371_009;
+  }
+
+  /**
+   * A WMS tile drawn by a link's task (M10's F3, function 33): one with imagery ends "no imagery for
+   * the area"; when every tile of the link's planned area has been drawn and each is one colour, it
+   * begins.
+   */
+  private void onWmsLooked(OutputMsg.WmsLooked m) {
+    Out out = outs.get(m.link());
+    WmsView view = out == null ? null : out.wmsView;
+    WmsCache<OutputMsg> c = wms;
+    if (out == null || view == null || c == null || !view.wants(m.key())) {
+      return;
+    }
+    out.wmsLooks.put(m.key(), m.oneColour());
+    if (!m.oneColour()) {
+      c.imageryArrived();
+      return;
+    }
+    for (WmsGrid.Tile t : view.wanted()) {
+      if (!Boolean.TRUE.equals(out.wmsLooks.get(t.key()))) {
+        return; // not all drawn yet, or one with imagery
+      }
+    }
+    c.noImagery();
   }
 
   private void wmsOutcomes(List<WmsCache.Outcome> outcomes) {
@@ -719,7 +1129,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       for (TerrainReader.Outcome o : terrain.onResult(m.result())) {
         switch (o) {
           case TerrainReader.Outcome.Loaded l -> post(out, new TaskItem.Cell(l.key(), l.data()));
-          case TerrainReader.Outcome.Missing x -> { } // flat at 0 m there (O5)
+          case TerrainReader.Outcome.Missing x -> post(out, new TaskItem.DropCell(x.key())); // flat at 0 m there (O5); a file gone since is dropped
           case TerrainReader.Outcome.Failed f -> {
             out.terrainFailed++;
             context.log().warn("{}: terrain {}: {} {}", out.link.name(), f.path(), f.reason(), f.message());
@@ -739,6 +1149,12 @@ public final class OutputWorker implements Handler<OutputMsg> {
       switch (o) {
         case ImageryReader.Outcome.UseSet u -> post(out, new TaskItem.UseSet(u.set()));
         case ImageryReader.Outcome.Tile t -> post(out, new TaskItem.Tile(t.set().folder(), t.spec(), t.data()));
+        case ImageryReader.Outcome.Raster r -> post(out, new TaskItem.Raster(r.set().folder(), r.spec(), r.width(), r.height(), r.bands(), r.samples()));
+        case ImageryReader.Outcome.FileRefused r -> {
+          if (out.imageryRefused.put(r.path(), r.reason()) == null) {
+            context.log().warn("{}: the imagery file {} is refused: {}", out.link.name(), r.path(), r.reason());
+          }
+        }
         case ImageryReader.Outcome.DropTile d -> post(out, new TaskItem.DropTile(d.set().folder(), d.spec()));
         case ImageryReader.Outcome.Refused r -> {
           if (out.imageryRefused.put(r.folder(), r.reason()) == null) {
@@ -770,7 +1186,12 @@ public final class OutputWorker implements Handler<OutputMsg> {
       case ComputeEvent.Running e -> {
         if (out.restarting && out.task != null) {
           out.restarting = false;
-          setup(out); // a restarted task starts clean: the setup, the cells and the tiles again (section 10.3 point 12)
+          if (out.idleSince != null) {
+            out.failure = null; // what failed is gone with it: the idle link only waits
+            stopPipeline(out); // an idle task that started clean holds no imagery: nothing to keep it for
+          } else {
+            setup(out); // a restarted task starts clean: the setup, the cells and the tiles again (section 10.3 point 12)
+          }
         }
       }
       case ComputeEvent.Restarting e -> {
@@ -782,6 +1203,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
         out.refusedAt = now.get();
         out.refusal = e.refusal().name();
         say(out, "No render thread (" + e.refusal().name() + ")", true);
+        freeIdle(out);
       }
       case ComputeEvent.Stopped e -> {
         if (e.reason() != null) { // ECore stopped it (the admin lowered the threads); the plugin's own stops have none
@@ -849,9 +1271,17 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     boolean second = ++ticks % 2 == 0;
     for (Out out : outs.values()) {
-      if ((out.task != null || out.cannotRender || out.holder != null) && Duration.between(out.lastPose, t).compareTo(HOLD) >= 0) {
-        stopPipeline(out); // the camera's poses stopped: the thread and the conversion slot are free (O2)
+      Instant idle = out.idleSince;
+      if (idle != null && Duration.between(idle, t).compareTo(IDLE) >= 0) {
+        stopPipeline(out); // no camera came back: the thread is free too
+      }
+      if (out.idleSince == null && (out.task != null || out.cannotRender || out.holder != null) && Duration.between(out.lastPose, t).compareTo(HOLD) >= 0) {
+        release(out); // the camera's poses stopped: the conversion slot is free, the task waits a while with its imagery (O2; owner AJG A)
         out.holder = null;
+        if (!out.noEncoder) {
+          out.failure = null; // what failed belonged to the camera's pipeline: an idle link only waits (owner AJG A)
+          out.sendError = null;
+        }
         if (out.link.enabled() && !out.noEncoder) {
           say(out, out.link.destination() == null ? "No destination" : "Waiting for a pose", false);
         }
@@ -874,17 +1304,24 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
   }
 
-  /** The output links' lines, to the links' worker, which puts them in the plugin's status (section 10.7). */
+  /**
+   * The output links' states, to the links' worker, which puts them in the plugin's status (section
+   * 10.7); M10: only each link's state and a short WMS part there, within {@code
+   * PluginStatus.MAX_DETAIL}. The full line of each link and the WMS line go to the link's compute
+   * task, whose details the Monitor shows ({@link TaskItem.Status}).
+   */
   private void publish() {
-    List<String> lines = new ArrayList<>(problems);
+    List<String> faults = new ArrayList<>(problems);
+    List<String> lines = new ArrayList<>();
     boolean degraded = !problems.isEmpty();
+    String wmsLine = wmsLine();
     for (Out out : outs.values()) {
       OutLink.Destination d = out.link.destination();
       String state = out.link.enabled() && d == null && !out.cannotRender ? "No destination" : out.state;
-      StringBuilder b = new StringBuilder(out.link.name()).append(" [out, ").append(d == null ? "no destination" : d.where()).append("]: ").append(state);
-      if (out.failure != null) {
-        b.append(" (").append(out.failure).append(')');
-      }
+      String failure = out.failure != null ? " (" + out.failure + ")" : "";
+      (out.link.enabled() && (out.cannotRender || out.failure != null) ? faults : lines).add(out.link.name() + ": " + state + failure);
+      StringBuilder b = new StringBuilder(out.link.name()).append(" [out, ").append(d == null ? "no destination" : d.where()).append("]: ").append(state)
+          .append(failure);
       if (out.sendError != null) {
         b.append(", send: ").append(out.sendError);
       }
@@ -895,6 +1332,9 @@ public final class OutputWorker implements Handler<OutputMsg> {
       b.append(", ").append(out.sentRate.perMinute(sent)).append(" datagrams/min");
       appendNonZero(b, "other camera", out.otherCamera);
       appendNonZero(b, "above release limit", out.aboveLimit);
+      appendNonZero(b, "tracks above release limit", out.tracksAbove);
+      appendNonZero(b, "tracks outside the order", out.tracksOutside);
+      appendNonZero(b, "tracks without a model", out.tracksNoModel);
       appendNonZero(b, "bad pose", out.badPoses);
       appendNonZero(b, "unmapped classification", out.unmapped);
       if (out.rendered != null) {
@@ -924,16 +1364,31 @@ public final class OutputWorker implements Handler<OutputMsg> {
         b.append(", imagery ").append(set.name()).append(" (").append(set.source()).append(", ").append(set.licence()).append(')');
       }
       for (var r : out.imageryRefused.entrySet()) {
-        b.append(", imagery set ").append(r.getKey()).append(" refused: ").append(r.getValue());
+        b.append(r.getKey().contains("/") ? ", imagery file " : ", imagery set ").append(r.getKey()).append(" refused: ").append(r.getValue()); // a GeoTIFF of a set (M10 F8)
       }
-      lines.add(b.toString());
+      post(out, new TaskItem.Status(b.toString(), wmsLine != null ? wmsLine : "off"));
       degraded |= out.link.enabled() && out.cannotRender && Duration.between(out.lastPose, now.get()).compareTo(HOLD) < 0;
     }
-    String wmsLine = wmsLine();
-    if (wmsLine != null) {
-      lines.add(wmsLine);
+    String wmsShort = wmsShort();
+    if (wmsShort != null) {
+      WmsCache<OutputMsg> c = wms;
+      (c != null && c.settings().enabled() && (c.settings().whyNotFetching() != null || c.reason() != null) ? faults : lines).add(wmsShort);
     }
-    links.send(new TransportMsg.OutputStatus(lines, degraded));
+    links.send(new TransportMsg.OutputStatus(faults, lines, degraded));
+  }
+
+  /** The WMS in the plugin's status, short: whether it fetches, why not, and the tiles kept (M10). */
+  private @Nullable String wmsShort() {
+    WmsCache<OutputMsg> c = wms;
+    if (c == null || !c.settings().enabled() && c.kept() == 0) {
+      return null;
+    }
+    WmsSettings s = c.settings();
+    String why = s.whyNotFetching();
+    WmsCache.Reason reason = c.reason();
+    String state = why != null ? "not fetching (" + why + ")"
+        : reason != null ? "not fetching from " + s.host() + " (" + reason.text() + ")" : "fetching from " + s.host();
+    return "WMS: " + state + ", " + c.kept() + " tiles kept";
   }
 
   /** The WMS and its cache in the Monitor (section 10.7 point 24): what it fetches from, the tiles kept, the source and licence. */
@@ -944,18 +1399,24 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     WmsSettings s = c.settings();
     String why = s.whyNotFetching();
-    StringBuilder b = new StringBuilder("WMS imagery: ").append(why == null ? "fetching from " + s.host() : "not fetching (" + why + ")");
+    WmsCache.Reason reason = c.reason();
+    StringBuilder b = new StringBuilder("WMS imagery: ");
+    if (why != null) {
+      b.append("not fetching (").append(why).append(")");
+    } else if (reason != null) { // M10's F3: why the source does not work, since when
+      b.append("not fetching from ").append(s.host()).append(" (").append(reason.text()).append(", since ").append(reason.sinceText()).append(")");
+    } else {
+      b.append("fetching from ").append(s.host());
+    }
     b.append(", ").append(c.kept()).append(" tiles kept (").append(String.format(java.util.Locale.ROOT, "%.1f", c.keptBytes() / 1_048_576.0)).append(" MB)");
-    if (s.source() != null) {
-      b.append(", source ").append(s.source());
-    }
-    if (s.licence() != null) {
-      b.append(", licence ").append(s.licence());
-    }
+    // either may be empty (M10's F2): the line says so
+    b.append(s.source() != null ? ", source " : ", ").append(s.sourceText());
+    b.append(s.licence() != null ? ", licence " : ", ").append(s.licenceText());
     appendNonZero(b, "fetched", c.fetchedTotal());
     appendNonZero(b, "from cache", c.fromCacheTotal());
     appendNonZero(b, "failed", c.failedTotal());
     appendNonZero(b, "not kept", c.keepFailedTotal());
+    appendNonZero(b, "too large to keep", c.tooLargeTotal());
     appendNonZero(b, "waiting", c.queued());
     if (c.lastFailure() != null) {
       b.append(", last failure: ").append(c.lastFailure());

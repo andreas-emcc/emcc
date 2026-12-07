@@ -10,16 +10,23 @@
  * short fields go side by side; a group folds (`<details>`), says how many settings it holds and how
  * many differ from their defaults while folded, and opens for a problem inside. The line under a field
  * is its hint and its limits; the longer text is behind its info button; a number shows its unit.
+ *
+ * SDK 1.10.0 (CR-0056 parts 1 and 2; C1): a group's presets are a Preset select as its first row (owner, in the CDA's
+ * session); and a property marked `x-emc2.field` is drawn by the plugin's component, in an error boundary that falls
+ * back to the generated input.
  */
-import { Button, IconButton, isColour, Popover, Select, TextField, type Layer } from '@emc2/plugin-sdk';
+import {
+  applyPreset, Button, IconButton, isColour, matchingPreset, Popover, Select, TextField, type Layer, type SettingsFieldProps, type SettingsPreset,
+  type SettingsSchema,
+} from '@emc2/plugin-sdk';
 import { ChevronDown, ChevronRight, Info, Plus } from 'lucide-react';
-import { Fragment, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Component, Fragment, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import type { LayersState } from '../../layers/known.ts';
 import { FormContext, inputId } from './form-context.ts';
 import type { CredentialNamesState } from './credentials.ts';
 import {
-  below, emptyOf, isEnabled, isLayerPick, isVisible, MAX_LAYER_NAME, readNumber, sameJson, type EnabledWhen, type Field, type Json, type JsonObject, type LayerPick,
-  type Property,
+  below, emptyOf, isEnabled, isLayerPick, isVisible, MAX_LAYER_NAME, readNumber, sameJson, type Field, type Json, type JsonObject, type LayerPick,
+  type Property, type When,
 } from './schema.ts';
 import type { FormSection } from '@emc2/plugin-sdk';
 
@@ -175,11 +182,25 @@ export function Properties({ field, value, onChange, pointer }: {
   readonly onChange: (value: JsonObject) => void;
   readonly pointer: string;
 }) {
-  const { idPrefix, problemsUnder } = useContext(FormContext);
+  const { idPrefix, problemsUnder, needsAttention, drawn } = useContext(FormContext);
   const shown = new Set(field.properties.filter((p) => isVisible(p, value)).map((p) => p.name));
-  // SDK 1.5.0 part 4 (A2): a hidden field's problems show after the field that hides it, else in its place
+  // SDK 1.10.0 (CR-0056 part 1; A1): the groups shown as Custom stay so until a preset is chosen, so that a field does
+  // not vanish while it is typed into a preset's value
+  const [custom, setCustom] = useState<ReadonlySet<string>>(new Set());
+  const defaults = { properties: Object.fromEntries(field.properties.flatMap((p) => (p.field.default === undefined ? [] : [[p.name, { default: p.field.default }]]))) } as SettingsSchema;
+  const presetOf = (section: FormSection): SettingsPreset | null => {
+    if (section.presets === undefined || section.id === null || section.object !== undefined || custom.has(section.id)) return null;
+    const id = matchingPreset(section, value, defaults);
+    return section.presets.find((x) => x.id === id) ?? null;
+  };
+  const nowCustom = field.sections.filter((s) => s.presets !== undefined && s.id !== null && s.object === undefined && !custom.has(s.id) && presetOf(s) === null);
+  // State set while rendering, as React allows for its own: the next render finds them in custom, so it ends there
+  if (nowCustom.length > 0) setCustom(new Set([...custom, ...nowCustom.flatMap((s) => (s.id === null ? [] : [s.id]))]));
+  // SDK 1.5.0 part 4 (A2): a hidden field's problems show after the field that hides it, else in its place; with
+  // SDK 1.11.0's compound conditions, after the first shown field the condition names
+  const placeOf = (q: Property) => q.visibleWhen?.properties.find((name) => shown.has(name)) ?? q.name;
   const hiddenNotes = (at: string) => field.properties
-    .filter((q) => !shown.has(q.name) && q.visibleWhen !== undefined && (shown.has(q.visibleWhen.property) ? q.visibleWhen.property : q.name) === at)
+    .filter((q) => !shown.has(q.name) && q.visibleWhen !== undefined && placeOf(q) === at)
     .flatMap((q) => problemsUnder(below(pointer, q.name)).map((p) => ({ q, ...p })));
   const notes = (at: string) => {
     const list = hiddenNotes(at);
@@ -188,25 +209,24 @@ export function Properties({ field, value, onChange, pointer }: {
       const inside = path.slice(below(pointer, q.name).length).split('/').filter((x) => x !== '').map((x) => x.replace(/~1/g, '/').replace(/~0/g, '~'));
       return (
         <p key={`${q.name}${path}${problem}`} className="field-problem field-hidden-problem">
-          {`${q.field.label}${inside.length > 0 ? ` › ${inside.join(' › ')}` : ''} (${whenNote(q.visibleWhen as EnabledWhen, 'Shown')}): ${problem}`}
+          {`${q.field.label}${inside.length > 0 ? ` › ${inside.join(' › ')}` : ''} (${whenNote(q.visibleWhen as When, 'Shown')}): ${problem}`}
         </p>
       );
     });
   };
-  const cell = (p: Property) => {
-        const editor = (
-          <FieldEditor
-            field={p.field}
-            value={value[p.name]}
-            required={p.required}
-            pointer={below(pointer, p.name)}
-            onChange={(v) => {
-              // In place, so that the members keep their order.
-              const next = Object.entries(value).flatMap(([name, x]): [string, Json][] => (name !== p.name ? [[name, x]] : v === undefined ? [] : [[name, v]]));
-              if (v !== undefined && !(p.name in value)) next.push([p.name, v]);
-              onChange(Object.fromEntries(next));
-            }}
-          />
+  const cell = (p: Property, byPreset: boolean) => {
+        const set = (v: Json | undefined) => {
+          // In place, so that the members keep their order.
+          const next = Object.entries(value).flatMap(([name, x]): [string, Json][] => (name !== p.name ? [[name, x]] : v === undefined ? [] : [[name, v]]));
+          if (v !== undefined && !(p.name in value)) next.push([p.name, v]);
+          onChange(Object.fromEntries(next));
+        };
+        const generated = <FieldEditor field={p.field} value={value[p.name]} required={p.required} pointer={below(pointer, p.name)} onChange={set} />;
+        // SDK 1.10.0 (CR-0056 part 2): drawn by the plugin when it registered the name, else generated
+        const own = p.field.drawn === undefined ? null : drawn?.component(p.field.drawn) ?? null;
+        const editor = own === null || drawn === null ? generated : (
+          <DrawnEditor drawn={own} pluginId={drawn.pluginId} field={p.field} value={value[p.name]} required={p.required} pointer={below(pointer, p.name)}
+            siblings={Object.fromEntries(Object.entries(value).filter(([name]) => name !== p.name))} onChange={set} fallback={generated} />
         );
         // SDK 1.3.0 (`enabledWhen`): greyed and read only while the sibling's value does not match,
         // its value kept; always in this frame, so that a change of the sibling keeps the editor.
@@ -225,7 +245,7 @@ export function Properties({ field, value, onChange, pointer }: {
           || p.field.width === 'full';
         return (
           <div key={p.name} className={full ? 'field-cell field-cell-full' : 'field-cell field-cell-short'}
-            hidden={p.visibleWhen !== undefined && !shown.has(p.name) && notes(p.name) === null}>
+            hidden={byPreset || (p.visibleWhen !== undefined && !shown.has(p.name) && notes(p.name) === null)}>
             {p.visibleWhen === undefined ? greyed : <div className="field-shown-when" hidden={!shown.has(p.name)}>{greyed}</div>}
             {notes(p.name)}
           </div>
@@ -239,19 +259,31 @@ export function Properties({ field, value, onChange, pointer }: {
       {field.sections.map((section) => {
         const properties = section.properties.flatMap((name) => byName.get(name) ?? []);
         if (properties.length === 0) return null;
-        const grid = <div className="field-grid">{properties.map(cell)}</div>;
+        // SDK 1.10.0 (A2): the fields the shown preset sets are hidden, kept in the page, unless one needs the user
+        const preset = presetOf(section);
+        const byPreset = (p: Property) => preset !== null && Object.hasOwn(preset.values, p.name) && !needsAttention(below(pointer, p.name)) && notes(p.name) === null;
+        const grid = <div className="field-grid">{properties.map((p) => cell(p, byPreset(p)))}</div>;
         if (section.label === null || section.object !== undefined) return <Fragment key={section.id ?? ''}>{grid}</Fragment>;
         // A group whose fields are all hidden is left out, unless a hidden field's problem note is in it (review R1)
         const noted = properties.some((p) => notes(p.name) !== null);
         if (!noted && properties.every((p) => !shown.has(p.name))) return null;
         return (
-          <Group key={section.id} section={section} properties={properties.filter((p) => shown.has(p.name))} value={value} pointer={pointer}
-            noted={noted}>
+          <Group key={section.id} section={section} properties={properties.filter((p) => shown.has(p.name) && !byPreset(p))} value={value} pointer={pointer}
+            noted={noted} preset={preset}
+            onPreset={(id) => {
+              const key = section.id ?? '';
+              if (id === null) {
+                setCustom(new Set([...custom, key]));
+                return;
+              }
+              setCustom(new Set([...custom].filter((x) => x !== key)));
+              onChange(applyPreset(section, id, value) as JsonObject);
+            }}>
             {grid}
           </Group>
         );
       })}
-      {loose.length > 0 && <div className="field-grid">{loose.map(cell)}</div>}
+      {loose.length > 0 && <div className="field-grid">{loose.map((p) => cell(p, false))}</div>}
     </>
   );
 }
@@ -261,16 +293,20 @@ export function Properties({ field, value, onChange, pointer }: {
  * folded when the group says so (advanced ones always), and opens for a problem or an unreadable input
  * inside. Folded, its head says how many settings it holds and how many differ from their defaults.
  */
-function Group({ section, properties, value, pointer, noted, children }: {
+function Group({ section, properties, value, pointer, noted, preset, onPreset, children }: {
   readonly section: FormSection;
   /** The group's fields that are shown: they are counted. */
   readonly properties: readonly Property[];
   readonly value: JsonObject; readonly pointer: string;
   /** A problem or a hidden field's note is inside: the group opens. */
   readonly noted: boolean;
+  /** SDK 1.10.0: the preset shown, or null for Custom (and for a group without presets). */
+  readonly preset: SettingsPreset | null;
+  /** SDK 1.10.0: a preset chosen in the select, or null for Custom. */
+  readonly onPreset: (id: string | null) => void;
   readonly children: ReactNode;
 }) {
-  const { needsAttention } = useContext(FormContext);
+  const { needsAttention, idPrefix } = useContext(FormContext);
   const attention = noted || properties.some((p) => needsAttention(below(pointer, p.name)));
   const [open, setOpen] = useState(!section.folded || attention); // one that comes with a problem in it comes open
   const [wasAttention, setWasAttention] = useState(attention);
@@ -282,27 +318,89 @@ function Group({ section, properties, value, pointer, noted, children }: {
   const changed = properties.filter((p) => Object.hasOwn(value, p.name) && !sameJson(value[p.name], p.field.default)
     && !(p.field.default === undefined && sameJson(value[p.name], emptyOf(p.field)))).length;
   const n = properties.length;
+  const count = `${String(n)} ${n === 1 ? 'setting' : 'settings'}, ${changed === 0 ? (n === 1 ? 'default' : 'all default') : `${String(changed)} changed`}`;
+  const presetId = `${inputId(idPrefix, pointer)}-preset-${inputId('', section.id ?? '')}`;
   return (
     <details className="field-section-group" open={open} onToggle={(e) => { setOpen(e.currentTarget.open); }}>
       <summary>
         <span className="field-section-label">{section.label}</span>
         {!open && (
           <span className="field-section-count">
-            {`${String(n)} ${n === 1 ? 'setting' : 'settings'}, ${changed === 0 ? (n === 1 ? 'default' : 'all default') : `${String(changed)} changed`}`}
+            {preset === null ? count : n === 0 ? `Preset ${preset.label}` : `Preset ${preset.label}; ${count}`}
           </span>
         )}
       </summary>
       {section.description !== undefined && <p className="field-help">{section.description}</p>}
+      {section.presets !== undefined && (
+        <div className="field field-preset">
+          <label htmlFor={presetId}>Preset</label>
+          <select id={presetId} value={preset?.id ?? ''} onChange={(e) => { onPreset(e.target.value === '' ? null : e.target.value); }}>
+            {section.presets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            <option value="">Custom</option>
+          </select>
+        </div>
+      )}
       {children}
     </details>
   );
 }
 
-/** "Used only when Direction is in or both."; with `lead` "Shown", "shown when Mode is udp" (SDK 1.5.0 part 4). */
-function whenNote(when: EnabledWhen, lead?: 'Shown'): string {
-  const values = when.in.map((v) => (typeof v === 'string' ? v : JSON.stringify(v)));
-  const listed = values.length === 1 ? values[0] : `${values.slice(0, -1).join(', ')} or ${values.at(-1) ?? ''}`;
-  return lead === undefined ? `Used only when ${when.label} is ${listed ?? ''}.` : `shown when ${when.label} is ${listed ?? ''}`;
+/** Catches a drawn field's throw, so that the form draws the generated input in its place. */
+class DrawnBoundary extends Component<{ readonly onError: (error: Error) => void; readonly children: ReactNode }, { readonly failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { readonly failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: Error): void {
+    this.props.onError(error);
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/**
+ * SDK 1.10.0 (CR-0056 part 2 points 3 and 4; A3): a field the plugin draws, with the property's title as the group's
+ * label and its hint, longer text and problems around it as for any field. It gets the value, `onChange` and the
+ * siblings' values, and nothing else. If it throws, the generated input takes its place and the shell logs it with
+ * the plugin's id; a new registration of the name tries the component again.
+ */
+function DrawnEditor({ drawn, pluginId, field, value, required, pointer, siblings, onChange, fallback }: {
+  readonly drawn: { readonly key: string; readonly component: ComponentType<SettingsFieldProps> };
+  readonly pluginId: string; readonly field: Field; readonly value: Json | undefined; readonly required: boolean; readonly pointer: string;
+  readonly siblings: JsonObject; readonly onChange: (value: Json) => void; readonly fallback: ReactNode;
+}) {
+  const { idPrefix, problemsAt } = useContext(FormContext);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (failed === drawn.key) return fallback;
+  const id = inputId(idPrefix, pointer);
+  const need: Need = required ? 'required' : 'optional';
+  const problems = problemsAt(pointer);
+  const Drawn = drawn.component;
+  return (
+    <div className="field field-drawn" role="group" aria-labelledby={`${id}-label`} aria-describedby={describedBy(id, field, need, problems)}
+      aria-invalid={problems.length > 0 || undefined}>
+      <span id={`${id}-label`} className={labelClass(need) ?? 'field-drawn-label'}>{field.label}{mark(need)}</span>
+      <DrawnBoundary key={drawn.key} onError={(error) => {
+        console.error(`[core-shell] ${pluginId}'s settings field ${field.drawn ?? ''} failed: ${error.message}; the form draws the setting itself`);
+        setFailed(drawn.key);
+      }}>
+        <Drawn value={value} siblings={siblings} onChange={(v) => { onChange(v); }} />
+      </DrawnBoundary>
+      <Help id={id} field={field} need={need} problems={problems} />
+    </div>
+  );
+}
+
+/**
+ * "Used only when Direction is in or both."; with `lead` "Shown", "shown when Mode is udp" (SDK 1.5.0 part 4); a
+ * compound condition in words (SDK 1.11.0): "Used only when Mode is tcp-client or (Mode is udp and Direction is out)."
+ */
+function whenNote(when: When, lead?: 'Shown'): string {
+  return lead === undefined ? `Used only when ${when.words}.` : `shown when ${when.words}`;
 }
 
 function ObjectEditor({ field, value, onChange, pointer, required, label }: EditorProps & { readonly field: Extract<Field, { kind: 'object' }> }) {

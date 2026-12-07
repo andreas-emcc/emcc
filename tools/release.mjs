@@ -563,6 +563,9 @@ writeFileSync(join(stage, 'readme.md'), [
     '- **The service does not start:** see `logs/emcc.log`, then `logs/procrun.<date>.log`. A service that stops at once and again after 10 s and 30 s usually lacks the login or its secret (see "As a Windows service").',
     '- **"Run this as administrator"** from `service-install.bat`: right-click it, Run as administrator.',
   ] : []),
+  ...(ffmpeg ? [
+    '- **"No encoder installed (Windows blocked tools\\ffmpeg\\ffmpeg.exe …)"** for a camera\'s video output, and the same warning in the log: Windows 11\'s Smart App Control (or another application control policy) does not let the unsigned `ffmpeg.exe` run. Everything else in emcc works without it; only video output and MPEG-2 conversion need it. To use them on that computer, either turn Smart App Control off (Windows Security, App & browser control, Smart App Control settings; Windows cannot turn it on again without a reset), or set `emc2.conversions.ffmpeg` in `settings/emcc.properties` to an ffmpeg the computer allows, with the h264_mf encoder, the mpeg2video decoder and mpegts.',
+  ] : []),
   '- **"Found settings\\emcc.properties.txt":** Windows hides the `.txt` ending, so the file is not read. Rename it to `emcc.properties`.',
   '',
 ].join(nl));

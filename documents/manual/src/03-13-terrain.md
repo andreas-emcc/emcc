@@ -54,7 +54,7 @@ The panel gives the data that was used, the number of areas that the green groun
 
 Notes under the result:
 
-- **The data used.** The viewshed uses the finest level of height data that exists at the observer's point (DTED level 2, then 1, then 0). When that level would need more height cells than the administrator allows, a coarser level is used, and the panel says so.
+- **The data used.** The viewshed uses the finest source of height data that exists at the observer's point: a GeoTIFF file with fine pixels, or DTED level 2, then 1, then 0. When that level would need more height cells than the administrator allows, a coarser level is used, and the panel says so.
 - **Partly without data.** When some ground within the range has no height data, the panel says so. That ground is not drawn as visible.
 - **One at a time.** Each user can run one viewshed at a time. A second one is refused until the first has finished.
 - **Large areas.** When the green ground is very detailed, the server simplifies it, and the panel says that it did.

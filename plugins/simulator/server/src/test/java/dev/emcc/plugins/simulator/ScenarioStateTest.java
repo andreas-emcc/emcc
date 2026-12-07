@@ -35,18 +35,20 @@ class ScenarioStateTest {
     UUID old = rig.symbol(Position.of(17.0, 58.0));
     rig.started();
     rig.chooseTak();
-    Rig.ok(rig.post("/sensors", "{\"platform\": \"" + old + "\", \"create\": true, \"mission\": \"ATO-2611-BRAVO\"}"));
-    assertThat(state()).contains("\"outputs\":[\"cot/tak-out\"]", "\"platform\":\"" + old + "\"", "\"mission\":\"ATO-2611-BRAVO\"", "\"maxDetections\":200");
+    Rig.ok(rig.post("/sensors", "{\"platform\": \"" + old + "\", \"create\": true, \"mission\": \"ATO-2611-BRAVO\", \"name\": \"Hawk radar\"}"));
+    assertThat(state()).contains("\"name\":\"Hawk radar\"", "\"outputs\":[\"cot/tak-out\"]", "\"platform\":\"" + old + "\"", "\"mission\":\"ATO-2611-BRAVO\"", "\"maxDetections\":200");
 
     UUID merged = UUID.randomUUID();
-    Rig.ok(rig.post("/scenario-state", importing("merge", "[\"gmti/vista-out\"]", merged, "")));
+    Rig.ok(rig.post("/scenario-state", importing("merge", "[\"gmti/vista-out\"]", merged, ", \"name\": \"Eagle radar\"")));
+    assertThat(state()).contains("\"name\":\"Hawk radar\"", "\"name\":\"Eagle radar\""); // criterion 79
     assertThat(state()).contains("\"outputs\":[\"cot/tak-out\",\"gmti/vista-out\"]", old.toString(), merged.toString());
     assertThat(rig.get("/outputs").reply().body().toUtf8()).contains("{\"id\":\"gmti/vista-out\",\"missing\":true}");
 
     UUID fresh = UUID.randomUUID();
     Rig.ok(rig.post("/scenario-state", importing("new", "[]", fresh, "")));
     String after = state();
-    assertThat(after).contains("\"outputs\":[]", fresh.toString(), "\"mission\":null", "\"revisitSeconds\":20").doesNotContain(old.toString(), merged.toString());
+    // Criterion 79: a file of M9, without a Name, imports with none.
+    assertThat(after).contains("\"outputs\":[]", fresh.toString(), "\"mission\":null", "\"name\":null", "\"revisitSeconds\":20").doesNotContain(old.toString(), merged.toString());
     assertThat(rig.get("/sensors").reply().body().toUtf8()).contains("\"missing\":true"); // its track comes with the objects
   }
 

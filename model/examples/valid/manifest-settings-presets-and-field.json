@@ -1,0 +1,68 @@
+{
+  "id": "acme-video",
+  "name": "Acme video",
+  "version": "0.1.0",
+  "sdkVersion": "^1.10.0",
+  "kind": "general",
+  "icon": "Video",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "source": {
+        "title": "Map source",
+        "description": "The WMS the pictures are drawn from. The plugin draws this field: a capabilities button and the layer and format lists of the answer (1.10.0, x-emc2.field).",
+        "type": "object",
+        "properties": {
+          "url": { "title": "Address", "description": "The WMS's address.", "type": "string", "maxLength": 512 },
+          "layer": { "title": "Layer", "description": "The layer's name, as the capabilities give it.", "type": "string", "maxLength": 128 },
+          "format": { "title": "Format", "description": "The picture format.", "enum": ["image/png", "image/jpeg"], "default": "image/png" }
+        },
+        "required": ["url"],
+        "additionalProperties": false,
+        "x-emc2": { "field": "wms-source" }
+      },
+      "outputs": {
+        "title": "Output links",
+        "description": "Where the video goes.",
+        "type": "array",
+        "x-emc2": { "item": { "name": "name", "noun": "output link", "state": "enabled", "id": "id" } },
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "title": "Id", "description": "The link's stable id, which ECore fills in.", "type": "string", "readOnly": true },
+            "name": { "title": "Name", "description": "The link's name.", "type": "string", "maxLength": 64 },
+            "enabled": { "title": "Enabled", "description": "Whether the link sends.", "type": "boolean", "default": true },
+            "width": { "title": "Width", "description": "The frame's width.", "type": "integer", "minimum": 160, "maximum": 3840, "default": 1280, "x-emc2": { "unit": "px" } },
+            "height": { "title": "Height", "description": "The frame's height.", "type": "integer", "minimum": 120, "maximum": 2160, "default": 720, "x-emc2": { "unit": "px" } },
+            "rate": { "title": "Frame rate", "description": "Frames a second.", "type": "number", "minimum": 1, "maximum": 60, "default": 25, "x-emc2": { "unit": "fps" } },
+            "bitrate": { "title": "Bitrate", "description": "The encoder's bitrate.", "type": "integer", "minimum": 100, "maximum": 20000, "default": 4000, "x-emc2": { "unit": "kbit/s" } },
+            "haze": { "title": "Haze", "description": "How hazy the picture is.", "type": "integer", "minimum": 0, "maximum": 100, "default": 0, "x-emc2": { "unit": "%", "visibleWhen": { "property": "enabled", "in": [true] } } }
+          },
+          "required": ["id", "name"],
+          "x-emc2": {
+            "groups": [
+              {
+                "id": "picture",
+                "label": "Picture",
+                "description": "The frame size, rate and bitrate: a preset, or Custom to set each.",
+                "properties": ["width", "height", "rate", "bitrate", "haze"],
+                "presets": [
+                  { "id": "low-bandwidth", "label": "Low-bandwidth downlink", "values": { "width": 640, "height": 360, "rate": 10, "bitrate": 500 } },
+                  { "id": "hd", "label": "HD", "values": { "width": 1280, "height": 720, "rate": 25, "bitrate": 4000 } }
+                ]
+              }
+            ]
+          }
+        },
+        "default": []
+      }
+    },
+    "x-emc2": {
+      "groups": [
+        { "id": "map", "label": "Map", "description": "The map the pictures are drawn from.", "properties": ["source"] }
+      ]
+    },
+    "default": { "outputs": [] }
+  },
+  "web": { "entry": "web/index.js" }
+}

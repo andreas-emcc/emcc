@@ -78,6 +78,8 @@ export interface SensorSettings {
   readonly minimumDetectableSpeed: number;
   readonly maxDetections: number;
   readonly mission: string | null;
+  /** Function 51 (M10): the radar's own name, or null: its platform's name is sent. */
+  readonly name: string | null;
   readonly detectAll: boolean;
   readonly outputs: readonly string[];
   readonly preset: Preset;
@@ -96,7 +98,7 @@ export interface SensorSettings {
   readonly jobArea: Polygon | null;
 }
 
-export type NumberSetting = Exclude<keyof SensorSettings, 'type' | 'mission' | 'detectAll' | 'outputs' | 'preset' | 'mode' | 'jobArea'>;
+export type NumberSetting = Exclude<keyof SensorSettings, 'type' | 'mission' | 'name' | 'detectAll' | 'outputs' | 'preset' | 'mode' | 'jobArea'>;
 
 /** Function 27's limits, in SI units; `whole` for a count. */
 export const LIMITS: Readonly<Record<NumberSetting, { readonly min: number; readonly max: number; readonly whole?: boolean }>> = {
@@ -141,6 +143,17 @@ export function jobAreaOf(geometry: { readonly type: string; readonly coordinate
 }
 
 export const MAX_MISSION = 64;
+/** Function 51: a radar's Name, as `ChannelItem.Sensor.name` holds it. */
+export const MAX_NAME = 64;
+
+/** Function 51: what is wrong with a Name, or null; spaces at both ends are dropped. */
+export function nameError(name: string): string | null {
+  const t = name.trim();
+  if (t.length > MAX_NAME) return `At most ${String(MAX_NAME)} characters`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(t)) return 'No control characters';
+  return null;
+}
 
 export interface SensorInfo {
   /** The platform track's id, also the sensor's id. */
@@ -292,6 +305,7 @@ export function parseSettings(value: unknown): SensorSettings | null {
     ...(numbers as Record<NumberSetting, number>),
     type: value['type'] === 'GENERIC' ? 'GENERIC' : 'GROUND_RADAR',
     mission: typeof value['mission'] === 'string' ? value['mission'] : null,
+    name: typeof value['name'] === 'string' ? value['name'] : null,
     detectAll: value['detectAll'] === true,
     outputs,
     preset: typeof preset === 'string' && preset in PRESET_LABELS ? (preset as Preset) : 'custom',

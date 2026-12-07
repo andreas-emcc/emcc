@@ -24,13 +24,13 @@ final class ViewshedCompute {
     try {
       raster = Viewshed.sweep(field, params, deadline);
     } catch (IllegalArgumentException noObserverData) {
-      return new Computed(requestId, Computed.Outcome.NO_OBSERVER_DATA, new JsonArray(List.of()), 0, 0, false, 0);
+      return new Computed(requestId, Computed.Outcome.NO_OBSERVER_DATA, new JsonArray(List.of()), 0, 0, false, false, 0);
     }
     if (raster == null) {
-      return new Computed(requestId, Computed.Outcome.TIMED_OUT, new JsonArray(List.of()), 0, 0, false, 0);
+      return new Computed(requestId, Computed.Outcome.TIMED_OUT, new JsonArray(List.of()), 0, 0, false, false, 0);
     }
     AreaTracer.Result traced = AreaTracer.trace(raster);
     Areas.Fitted fitted = Areas.fit(traced, raster.i0, raster.j0, params.lonStepDeg(), params.latStepDeg(), maxItems, maxPositions);
-    return new Computed(requestId, Computed.Outcome.DONE, fitted.areas(), fitted.simplified(), fitted.leftOut(), raster.noData, fitted.positions());
+    return new Computed(requestId, Computed.Outcome.DONE, fitted.areas(), fitted.simplified(), fitted.leftOut(), raster.noData, field.usedCoarser(), fitted.positions());
   }
 }

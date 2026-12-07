@@ -1,0 +1,34 @@
+name: Feature request
+description: An idea for something emcc could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea. emcc is a proof of concept, made to show what AI agents can build; its owner decides what is built, and an idea here is not a promise.
+
+        **Issues are public.** Put no classified or sensitive data in the request: no real positions, units or names, no secrets and no personal data.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The task you want emcc to help with, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+      description: What you do now without it, and what is hard about that.
+  - type: textarea
+    id: standards
+    attributes:
+      label: Standards and systems
+      description: Any standard (for example a STANAG and its edition) or other system the idea needs, with a public source if there is one.
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you submit
+      options:
+        - label: The request holds no classified or sensitive data, no secrets and no personal data.
+          required: true

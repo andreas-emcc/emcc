@@ -171,6 +171,13 @@ export interface Ui {
   addPanel(panel: Panel): PanelHandle;
   /** SDK 1.1.0: a small control on the right of the top bar (ADR-0031 point 6). */
   addTopBarItem(item: TopBarItem): Unsubscribe;
+  /**
+   * An overlay over the Map Pane, in a corner.
+   *
+   * SDK 1.10.0 (CR-0056 part 5; owner Q9 A): the shell hides every map pane overlay while Settings
+   * or Monitor is shown, and keeps it mounted, so a video plays on and comes back where it was. A
+   * plugin needs to do nothing for it.
+   */
   addMapPaneOverlay(overlay: MapPaneOverlay): Unsubscribe;
   /** Only for the active `map-view` plugin. */
   setMapView(view: MapViewMount): void;
@@ -182,6 +189,52 @@ export interface Ui {
    * 2026-10-30, Q3): call it without `?.`.
    */
   setSettingsPanel(panel: SettingsPanel): Unsubscribe;
+  /**
+   * SDK 1.10.0 (CR-0056 part 2; gap G9): the component that draws the settings fields marked
+   * `x-emc2.field` with this name, in the generated form; call it in `activate`. One component per
+   * name: a second registration of a name replaces the first. The `Unsubscribe` removes it, and the
+   * form draws those fields as generated again.
+   *
+   * Required since the 1.10.0 freeze (CR-0056; owner AJF A, 2026-11-25), as `setSettingsPanel`
+   * became in 1.3.0: call it without `?.`.
+   */
+  addSettingsField(field: SettingsField): Unsubscribe;
+}
+
+/**
+ * SDK 1.10.0 (CR-0056 part 2): a settings field the plugin draws, in place of the generated one, for
+ * the properties whose `x-emc2.field` is `name`.
+ *
+ * - The shell draws it with the property's title, hint and description around it, at the
+ *   property's width, and honours `visibleWhen` and `groups` as for any field.
+ *   So a component built of the SDK's `TextField`, `Select`, `ColorField` or `Slider` passes
+ *   `hideLabel` (CR-0056 addendum, AJE A): their label stays for screen readers, and the title shows once.
+ * - Without the component (no web part, a failed activation, the name not registered), and when
+ *   the component throws, the form draws the property as it would without the mark; the shell logs
+ *   a throw with the plugin's id.
+ * - The value is saved and validated by ECore as any other. Data from the plugin's server part comes
+ *   only from its own endpoints under `ctx.serverBase`, which require `settings.admin`. Such an
+ *   endpoint takes no host from the request (ADR-0030): it uses the **saved** settings, and names a
+ *   list item by its stable id (`item.id`).
+ */
+export interface SettingsField {
+  /** The `x-emc2.field` name it draws: lower case words joined by `-`, 1 to 32 characters. */
+  readonly name: string;
+  readonly component: ComponentType<SettingsFieldProps>;
+}
+
+/** SDK 1.10.0 (CR-0056 part 2 point 3): what the shell gives a {@link SettingsField}'s component, and nothing else. */
+export interface SettingsFieldProps {
+  /** The property's value in the form's draft (any JSON value, an object included); undefined when it has none. */
+  readonly value: JsonValue | undefined;
+  /**
+   * Sets the draft's value, which the form saves as any other change (the save bar, a list item's
+   * Save). A function property, not a method, so a component may destructure it (`({ value,
+   * onChange })`) without `@typescript-eslint/unbound-method`; the shell's is bound.
+   */
+  readonly onChange: (value: JsonValue) => void;
+  /** The values of the other properties of the object that holds the field (the list item's, for a field in a list item), read only. */
+  readonly siblings: Readonly<Record<string, JsonValue>>;
 }
 
 /** The live picture as one consistent state. */

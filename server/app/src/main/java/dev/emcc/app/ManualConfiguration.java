@@ -16,6 +16,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 class ManualConfiguration implements WebMvcConfigurer {
 
   static final String PATH = "/manual/";
+  /** M10 (owner AMH A): the Administrators Manual, under the manual's path (and its security rule). */
+  static final String ADMIN_PATH = PATH + ReleaseInfo.ADMIN_MANUAL + "/";
 
   private final ReleaseInfo release;
 
@@ -27,12 +29,16 @@ class ManualConfiguration implements WebMvcConfigurer {
   public void addResourceHandlers(ResourceHandlerRegistry registry) {
     String location = release.manualFolder().toUri().toString();
     registry.addResourceHandler(PATH + "**").addResourceLocations(location.endsWith("/") ? location : location + "/")
-        .setCacheControl(CacheControl.noCache());
+        // Revalidated by its content's tag, not its date (ContentTags): a new release's manual shows on a reload.
+        .setCacheControl(CacheControl.noCache()).setUseLastModified(false).setEtagGenerator(new ContentTags());
   }
 
   @Override
   public void addViewControllers(ViewControllerRegistry registry) {
     registry.addViewController(PATH).setViewName("forward:" + PATH + "index.html");
     registry.addRedirectViewController("/manual", PATH);
+    // M10 (owner AMH A): the Administrators Manual, a book of its own in manual/admin/; its folder needs its index too.
+    registry.addViewController(ADMIN_PATH).setViewName("forward:" + ADMIN_PATH + "index.html");
+    registry.addRedirectViewController(PATH + ReleaseInfo.ADMIN_MANUAL, ADMIN_PATH);
   }
 }

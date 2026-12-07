@@ -57,6 +57,7 @@ class HttpsTest {
   private static int redirectPort;
 
   @Autowired private Environment environment;
+  @Autowired private ECoreLifecycle ecore;
 
   static { // before the context: HttpsSettings checks at start that the named key store exists
     try {
@@ -115,6 +116,14 @@ class HttpsTest {
   void saysTheReadyLineWithHttpsAndTheRedirectPort(CapturedOutput output) { // M9 B3
     assertThat(output.getAll()).contains("emcc ready at https://localhost:" + environment.getProperty("local.server.port")
         + "/ (http://localhost:" + redirectPort + "/ redirects to it)");
+  }
+
+  @Test
+  void noLinkMayListenOnTheHttpsPortOrTheRedirectPort(CapturedOutput output) { // owner AMK A
+    int https = Integer.parseInt(environment.getProperty("local.server.port", "0"));
+    assertThat(ecore.ownPorts().isOpen()).as("the links' tasks started once the web server held its ports").isTrue();
+    assertThat(ecore.ownPorts().ports()).containsExactlyInAnyOrder(https, redirectPort);
+    assertThat(output.getAll()).contains("no link may listen on emcc's own ports " + ecore.ownPorts().ports());
   }
 
   @Test

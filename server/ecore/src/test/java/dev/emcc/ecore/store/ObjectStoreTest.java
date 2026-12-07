@@ -297,6 +297,78 @@ class ObjectStoreTest {
     assertThat(second.meta().modified().by()).isEqualTo(Fixtures.EDITOR);
   }
 
+  // ---- CR-0058: a user's move wins over a plugin's late update -----------------------------------
+
+  /** A plugin's object in {@code layerId}, then moved and unstyled by a user into another layer; returns that layer. */
+  private UUID movedByAUser(UUID id, MapObjectContent sent) {
+    UUID other = UUID.randomUUID();
+    applied(create(other, layer("Moved here"), LAYERS));
+    applied(create(id, sent, DRAW));
+    MapObjectContent moved = new MapObjectContent(sent.type(), sent.dataType(), sent.dataSource(), sent.time(), other,
+        sent.geometry(), sent.symbol(), null, sent.properties(), sent.label(), sent.extensions(), sent.fieldSets(),
+        sent.relations(), sent.text(), sent.displayClass());
+    assertThat(store.apply(update(id, 1, moved, Fixtures.EDITOR), Requester.user("u-alice", Set.of(Requester.OBJECTS_EDIT))))
+        .isInstanceOf(ChangeOutcome.Applied.class);
+    return other;
+  }
+
+  private static MapObjectContent at(MapObjectContent content, double lon) {
+    return new MapObjectContent(content.type(), content.dataType(), content.dataSource(), content.time(), content.layerId(),
+        polygon(p(lon, 60), p(lon + 2, 60), p(lon + 2, 61), p(lon, 60)), content.symbol(), content.style(),
+        content.properties(), content.label(), content.extensions(), content.fieldSets(), content.relations(),
+        content.text(), content.displayClass());
+  }
+
+  @Test
+  void aPluginsUpdateBasedOnAVersionBeforeAUsersMoveKeepsTheMovedLayerAndStyle() {
+    withLayer();
+    UUID id = UUID.randomUUID();
+    MapObjectContent sent = shape(layerId, polygon(p(10, 60), p(12, 60), p(12, 61), p(10, 60)));
+    UUID other = movedByAUser(id, sent);
+
+    // Built from version 1, before the plugin heard of the move (version 2): its layer and style.
+    ChangeEvent late = applied(update(id, 1, at(sent, 14), DRAW));
+
+    MapObject after = (MapObject) late.state();
+    assertThat(late.version()).isEqualTo(3);
+    assertThat(late.baseVersion()).isEqualTo(1);
+    assertThat(after.content().layerId()).as("the user's layer kept").isEqualTo(other);
+    assertThat(after.content().style()).as("the user's style kept").isNull();
+    assertThat(after.content().geometry()).as("the rest applies").isEqualTo(at(sent, 14).geometry());
+  }
+
+  @Test
+  void aPluginsUpdateBasedOnTheStoredVersionOrWithoutOneStillMovesItsObject() {
+    withLayer();
+    UUID id = UUID.randomUUID();
+    MapObjectContent sent = shape(layerId, polygon(p(10, 60), p(12, 60), p(12, 61), p(10, 60)));
+    movedByAUser(id, sent);
+
+    MapObject fresh = (MapObject) applied(update(id, 2, sent, DRAW)).state();
+    assertThat(fresh.content().layerId()).as("based on the stored version: moved on purpose").isEqualTo(layerId);
+    assertThat(fresh.content().style()).isEqualTo(sent.style());
+
+    UUID second = UUID.randomUUID(); // a second object, for an update without baseVersion
+    movedByAUser(second, sent);
+    MapObject unbased = (MapObject) applied(
+        new ChangeRequest(UUID.randomUUID(), EntityType.OBJECT, Operation.UPDATE, second, null, sent, null, DRAW)).state();
+    assertThat(unbased.content().layerId()).as("without baseVersion: as sent").isEqualTo(layerId);
+  }
+
+  @Test
+  void aUsersUpdateBasedOnAnOlderVersionAppliesAsSent() {
+    withLayer();
+    UUID id = UUID.randomUUID();
+    MapObjectContent sent = shape(layerId, polygon(p(10, 60), p(12, 60), p(12, 61), p(10, 60)));
+    movedByAUser(id, sent);
+
+    ChangeOutcome outcome = store.apply(update(id, 1, sent, Fixtures.EDITOR), Requester.user("u-bob", Set.of(Requester.OBJECTS_EDIT)));
+
+    MapObject after = (MapObject) ((ChangeOutcome.Applied) outcome).event().state();
+    assertThat(after.content().layerId()).as("a user's move wins, whatever it is based on").isEqualTo(layerId);
+    assertThat(after.content().style()).isEqualTo(sent.style());
+  }
+
   @Test
   void anUpdateEqualToTheStoredStateIsAppliedLikeAnyOther() {
     withLayer();

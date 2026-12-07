@@ -245,6 +245,47 @@ class PluginStoreTest {
   }
 
   @Test
+  void aQueryByIdsLooksThemUpWithTheOtherCriteria() { // SDK 1.10.0 (CR-0056 part 4, C5)
+    UUID gothenburg = UUID.randomUUID();
+    UUID stockholm = UUID.randomUUID();
+    applied(Change.createObject(gothenburg, track(layer, 11.97, 57.71, "tak-north")));
+    applied(Change.createObject(stockholm, track(layer, 18.07, 59.33, "tak-south")));
+    applied(Change.createObject(UUID.randomUUID(), track(layer, 12.0, 57.7, "tak-north")));
+    UUID absent = UUID.randomUUID();
+
+    var found = (QueryResult.Found) query(ObjectQuery.all().ids(Set.of(gothenburg, stockholm, absent)));
+    assertThat(found.objects()).extracting(MapObject::id).as("an absent id is left out").containsExactlyInAnyOrder(gothenburg, stockholm);
+    assertThat(found.layers()).extracting(Layer::id).containsExactly(layer);
+    assertThat(((QueryResult.Found) query(ObjectQuery.byDataSource("tak-north").ids(Set.of(gothenburg, stockholm)))).objects())
+        .extracting(MapObject::id).containsExactly(gothenburg);
+    assertThat(((QueryResult.Found) query(ObjectQuery.all().within(square(18, 59.3, 0.5)).ids(Set.of(gothenburg, stockholm)))).objects())
+        .as("and the area").extracting(MapObject::id).containsExactly(stockholm);
+    assertThat(query(ObjectQuery.all().ids(Set.of(gothenburg, stockholm)).limit(1))).isEqualTo(new QueryResult.Failed("more than 1 objects match"));
+  }
+
+  @Test
+  void aSubscriptionByIdsGetsThoseThatExistThenTheirChangesAndAnObjectCreatedLaterWithOneOfThem() { // C5, part 4 point 3
+    UUID platform = UUID.randomUUID();
+    UUID target = UUID.randomUUID(); // reserved before its create, as an ObjectWriter does
+    applied(Change.createObject(platform, track(layer, 17.3, 62.4, "uav")));
+    applied(Change.createObject(UUID.randomUUID(), track(layer, 17.3, 62.4, "uav")));
+
+    store.subscribe(ObjectQuery.all().ids(Set.of(platform, target)), self, Msg.Update::new);
+
+    StoreUpdate.Snapshot snapshot = (StoreUpdate.Snapshot) update();
+    assertThat(snapshot.objects()).extracting(MapObject::id).containsExactly(platform);
+    ChangeEvent moved = applied(Change.updateObject(snapshot.objects().getFirst(), track(layer, 17.4, 62.4, "uav")));
+    applied(Change.createObject(UUID.randomUUID(), track(layer, 17.5, 62.4, "uav"))); // not followed
+    ChangeEvent created = applied(Change.createObject(target, track(layer, 17.6, 62.3, "uav")));
+
+    List<Long> sequence = new ArrayList<>();
+    while (!sequence.contains(created.sequenceNo())) {
+      ((StoreUpdate.Changes) update()).events().forEach(e -> sequence.add(e.sequenceNo()));
+    }
+    assertThat(sequence).containsExactly(moved.sequenceNo(), created.sequenceNo());
+  }
+
+  @Test
   void aSubscriptionGetsASnapshotThenTheChangesThatTouchAMatchingObjectBeforeOrAfter() {
     UUID inside = UUID.randomUUID();
     applied(Change.createObject(inside, track(layer, 12.0, 57.7, "tak-north")));

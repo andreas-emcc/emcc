@@ -212,6 +212,12 @@ class PluginHostV1Test {
 
         accepted.setSoTimeout(10_000);
         assertThat(accepted.getInputStream().read()).as("the task's socket was closed").isEqualTo(-1);
+        // The stop waits for what the run registered to be closed, not for the run's thread: the task is
+        // STOPPING until that thread has returned, which under load can be after the socket's end is read
+        long until = System.nanoTime() + Probe.WAIT.toNanos();
+        while (!tasks.stats().isEmpty() && System.nanoTime() < until) {
+          Thread.sleep(10);
+        }
         assertThat(tasks.stats()).isEmpty();
       }
     }

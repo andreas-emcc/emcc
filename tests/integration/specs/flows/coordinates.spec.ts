@@ -1,6 +1,6 @@
 // Quick run: @plugin-coordinates
 import { expect, test } from '@playwright/test';
-import { closeCoordinates, coordinates, mapCentre, mapPane, positionAt, withM0, type Point } from '../../lib/m0';
+import { closeCoordinates, coordinates, mapCentre, mapPane, positionAt, withM0, type Point, expectStatus } from '../../lib/m0';
 
 // M0 flow "coordinates" with the real plugins: the cursor display follows the mouse, and "Go to"
 // moves the map. Positions have latitude ≠ longitude (ADR-0007).
@@ -55,7 +55,7 @@ test('"Coordinates" is an icon over the map (T-104): it opens the dialog in the 
     await expect(dialog, 'open after a reload').toBeVisible();
     await dialog.getByRole('button', { name: 'Close coordinates' }).click();
     await page.reload();
-    await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     await expect(mapPane(page).getByRole('button', { name: 'Coordinates', exact: true })).toBeVisible();
     await expect(dialog, 'closed after a reload').toBeHidden();
   });

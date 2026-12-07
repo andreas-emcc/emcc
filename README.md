@@ -8,7 +8,7 @@ emcc is a web-based proof of concept of a military command and control (C2) syst
 
 ![The emcc View workspace with a fictional exercise on Gotland: friendly and hostile units, a boundary, phase lines, axes of advance, an objective and a minefield](marketing/assets/screenshots/view-light.jpg)
 
-*The real user interface of the M8 release, with a made-up exercise on Natural Earth's map of Gotland. Every unit, name and position is fictional.*
+*The real user interface of the M9.1 release, with a made-up exercise on Gotland, on OpenStreetMap's online map (map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)). Every unit, name and position is fictional.*
 
 ## What it does
 
@@ -22,6 +22,35 @@ emcc is a web-based proof of concept of a military command and control (C2) syst
 - **Works without internet.** The browser talks only to the emcc server, and Natural Earth maps ship with the server.
 
 The server is Java 25 with a plain-Java core and a thin Spring Boot edge; the web client is TypeScript with OpenLayers. Everything beyond the core a plugin, built on a Java and a TypeScript plugin SDK.
+
+## Installation
+
+emcc runs on 64-bit Windows. A release is one zip, and there is nothing to install: everything emcc needs is in it, a Java runtime included.
+
+1. Download the emcc zip from the [Releases](https://github.com/andreas-emcc/emcc/releases) page, and check it against the SHA-256 list there: in PowerShell, `Get-FileHash <the zip>` prints its SHA-256, which must be the one the list gives for that zip.
+2. Unpack the whole zip into a folder of its own, with a short path near the root of a drive. Windows refuses paths that are too deep, and a script started from inside the zip finds nothing.
+3. Start emcc with one of the four scripts in that folder:
+
+   | Script | What it does |
+   |---|---|
+   | `start_standalone.bat` | Starts emcc without login, for this computer only. Double-click it to try emcc |
+   | `start.bat` | Starts emcc as `settings/emcc.properties` says, which must name the login. `start.bat -standalone` starts it without login, and a port may follow: `start.bat -standalone 9090` |
+   | `service-install.bat` | Installs and starts emcc as the Windows service `emcc`, which follows the settings as `start.bat` does: they must name the login. Run it as administrator |
+   | `service-uninstall.bat` | Stops and removes the service. The `data`, `logs` and `settings` folders stay. Run it as administrator |
+
+4. When the server is ready, it prints the line `emcc ready at <address>` (the service writes it to `logs/emcc.log`). Open that address in a browser.
+
+The [Administrators Manual](https://www.emcc.dev/manual/admin/) has the details: [Installation](https://www.emcc.dev/manual/admin/02-00-installation.html), [Starting the server](https://www.emcc.dev/manual/admin/02-02-starting.html) and [The Windows service](https://www.emcc.dev/manual/admin/02-03-service.html).
+
+## Login
+
+emcc keeps no users or passwords of its own. For use by more than one person, it needs an identity system that speaks OpenID Connect, which logs the users in and tells emcc their groups. emcc has been tested with Keycloak 26.8.0 only.
+
+The no-login mode (`start_standalone.bat`, or `start.bat -standalone`) is for trying emcc on one computer, never for real work: everyone who reaches it works as one local user with every right. How to set up the login is in [Login and rights](https://www.emcc.dev/manual/admin/04-00-login-rights.html), in the Administrators Manual.
+
+## Problems and ideas
+
+Report a problem or suggest an idea in the [issues](https://github.com/andreas-emcc/emcc/issues/new/choose): there is a form for a bug report and one for a feature request. **Issues are public:** put no classified or sensitive data in them, no real positions, units or names, no passwords, keys, tokens or certificates, and no personal data. Report a security vulnerability by email, as [SECURITY.md](SECURITY.md) says, never in an issue.
 
 ## How it was built
 
@@ -37,7 +66,8 @@ Where to read more:
 |---|---|
 | What the system must do | [requirements.md](requirements.md) |
 | How it is built | [docs/architecture/overview.md](docs/architecture/overview.md) and the decision records in [docs/adr/](docs/adr/) |
-| The user manual | [documents/manual/src/](documents/manual/src/01-00-product.md) |
+| The User Manual: the workspaces, the map, the simulator, the settings | [www.emcc.dev/manual](https://www.emcc.dev/manual/), from the sources in [documents/manual/src/](documents/manual/src/01-00-product.md) |
+| The Administrators Manual: installation, login, settings, HTTPS | [www.emcc.dev/manual/admin](https://www.emcc.dev/manual/admin/), from the sources in [documents/manual/admin/](documents/manual/admin/README.md) |
 | Building and testing | [tools/README.md](tools/README.md) |
 
 The agents' setup and the project's working records are not in this repository. A later release adds the agents that another developer needs for plugin development.
@@ -48,7 +78,7 @@ emcc is developed using short sprints (1-2 weeks). The pace is high and there is
 
 ## Licence
 
-emcc is licensed under the [Apache License 2.0](LICENSE). The third-party software and data in a release, with their licence texts, are listed in its `THIRD-PARTY-NOTICES.txt`. Map data: Made with Natural Earth (public domain).
+emcc is licensed under the [Apache License 2.0](LICENSE). The third-party software and data in a release, with their licence texts, are listed in its `THIRD-PARTY-NOTICES.txt`. Map data: Made with Natural Earth (public domain), the map that ships with emcc. The screenshots of Gotland and Sundsvall in `marketing/` show OpenStreetMap's online map, which emcc can show: map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 Security: see [SECURITY.md](SECURITY.md).
 

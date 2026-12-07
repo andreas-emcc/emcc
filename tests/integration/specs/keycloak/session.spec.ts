@@ -2,6 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { createSymbol } from '../../lib/live.mjs';
 import { useTestRealm, withLoginServer } from '../../lib/login';
+import { expectStatus } from '../../lib/m0';
 
 // The login session renewing and ending at the IAM (T-043, ADR-0022, server/README.md "Login with
 // OpenID Connect"). The realm's access tokens last 20 s here, less than Spring Security's 60 s
@@ -33,7 +34,7 @@ test('the shell\'s keep-alive renews the login at Keycloak; the page keeps worki
     const { expiresAt } = await session.json();
     expect(Date.parse(expiresAt), 'the access token expires in the future').toBeGreaterThan(Date.now());
     expect(Date.parse(expiresAt) - loggedInAt, 'a token issued well after the login').toBeGreaterThan(3 * LIFESPAN_S * 1000);
-    await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     const client = await live(context);
     const snapshot = await client.subscribe();
     expect((await client.change(createSymbol(snapshot.layers[0].id, 0))).outcome).toBe('applied');
@@ -54,12 +55,12 @@ test('a user disabled at Keycloak: the next renewal is refused, the session ends
     // The next request renews (tokens of 20 s) and Keycloak refuses: the login ends.
     expect((await api(viewer.context, '/api/session')).status, 'GET /api/session after the user was disabled').toBe(401);
     expect(await viewerLive.closed, 'the viewer\'s live picture closes with 4401').toBe(4401);
-    await expect(viewer.page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: your login has ended');
+    await expectStatus(viewer.page, 'Live picture', 'Live picture: your login has ended');
     await expect(viewer.page.getByRole('button', { name: 'Log in again' })).toBeVisible();
     expect((await realm.events('REFRESH_TOKEN_ERROR')).length, 'Keycloak refused a renewal').toBeGreaterThan(refusedBefore);
 
     // Another user goes on.
     expect((await api(admin.context, '/api/session')).status, 'the admin\'s session').toBe(200);
-    await expect(admin.page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(admin.page, 'Live picture', 'Live picture: connected');
   });
 });

@@ -8,9 +8,10 @@
 // plugin's own files in plugins/ and build/plugins/ are never touched.
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { root } from './server.mjs';
+import { releaseDir, root } from './server.mjs';
 
-export const assembled = join(root, 'build', 'plugins');
+/** The assembled plugins: build/plugins/, or the release's plugins/ with EMC2_RELEASE_DIR (lib/server.mjs). */
+export const assembled = releaseDir ? join(releaseDir, 'plugins') : join(root, 'build', 'plugins');
 /** Test-only plugins of the ITA (never assembled, never installed outside the tests). */
 export const fixtures = join(root, 'tests', 'integration', 'fixtures', 'plugins');
 

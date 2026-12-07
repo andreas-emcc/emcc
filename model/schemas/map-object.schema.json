@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:map-object",
   "title": "emc2 map object",
-  "description": "An object on the map, as held by the object store and sent to clients. '$defs/content' is the part a change request carries; id, version and meta are added by the object store. Data model 1.9.0 (PDA), see model/README.md.",
+  "description": "An object on the map, as held by the object store and sent to clients. '$defs/content' is the part a change request carries; id, version and meta are added by the object store. Data model 1.11.0 (PDA), see model/README.md.",
   "type": "object",
   "$ref": "#/$defs/content",
   "properties": {

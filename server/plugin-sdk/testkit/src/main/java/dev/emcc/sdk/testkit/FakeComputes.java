@@ -563,6 +563,11 @@ public final class FakeComputes implements Computes {
     }
 
     @Override
+    public dev.emcc.sdk.model3d.ModelLibrary models() {
+      return ctx.models();
+    }
+
+    @Override
     public PluginLog log() {
       return log;
     }

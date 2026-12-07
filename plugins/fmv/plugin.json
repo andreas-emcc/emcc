@@ -2,7 +2,7 @@
   "id": "fmv",
   "name": "FMV",
   "version": "0.1.0",
-  "sdkVersion": "^1.9.0",
+  "sdkVersion": "^1.11.0",
   "kind": "general",
   "category": "data-links",
   "icon": "Video",
@@ -259,7 +259,7 @@
               {
                 "id": "connection",
                 "label": "Connection",
-                "description": "In: where the link listens. Out: where it sends; a new output link has no destination and sends nothing until one is set.",
+                "description": "In: where the link listens. Out: where it sends; a new output link has no port and sends nothing until one is set; with a port and no address it sends to this machine (127.0.0.1).",
                 "properties": [
                   "direction",
                   "mode",
@@ -271,12 +271,69 @@
                 ]
               },
               {
-                "id": "video",
-                "label": "Video",
-                "description": "Out: the simulated camera's H.264 video, its metadata and the pacing.",
+                "id": "quality",
+                "label": "Quality",
+                "description": "Out: how good the simulated camera's video looks and what it costs, set together by a preset or one by one under Custom. The frame size and rate stay the camera's, set in the UAV simulation's camera. Sampling, haze and the degraded camera change from the next frame; a new bit rate or keyframe interval starts the video again.",
                 "properties": [
                   "bitrate",
                   "keyframeSeconds",
+                  "sampling",
+                  "haze",
+                  "degraded"
+                ],
+                "presets": [
+                  {
+                    "id": "low-bandwidth",
+                    "label": "Low-bandwidth downlink",
+                    "values": {
+                      "bitrate": 0.5,
+                      "keyframeSeconds": 2,
+                      "sampling": "nearest",
+                      "haze": true,
+                      "degraded": {
+                        "enabled": true,
+                        "haze": 60,
+                        "noise": 40
+                      }
+                    }
+                  },
+                  {
+                    "id": "standard",
+                    "label": "Standard",
+                    "values": {
+                      "bitrate": 2,
+                      "keyframeSeconds": 1,
+                      "sampling": "bilinear",
+                      "haze": true,
+                      "degraded": {
+                        "enabled": true,
+                        "haze": 50,
+                        "noise": 30
+                      }
+                    }
+                  },
+                  {
+                    "id": "hd",
+                    "label": "HD",
+                    "values": {
+                      "bitrate": 8,
+                      "keyframeSeconds": 1,
+                      "sampling": "bilinear",
+                      "haze": true,
+                      "degraded": {
+                        "enabled": false,
+                        "haze": 50,
+                        "noise": 30
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "video",
+                "label": "Video",
+                "description": "Out: the simulated camera's metadata, the pacing and the bit errors.",
+                "properties": [
                   "metadataEvery",
                   "maxRate",
                   "bitErrors"
@@ -285,15 +342,12 @@
               {
                 "id": "picture",
                 "label": "Picture",
-                "description": "In: where and how the camera and its field of view are drawn. Out: what the simulated camera sees.",
+                "description": "In: where and how the camera and its field of view are drawn. Out: which imagery set the simulated camera sees.",
                 "properties": [
                   "targetLayer",
                   "cameraSymbol",
                   "cameraIdentity",
                   "fovColour",
-                  "sampling",
-                  "haze",
-                  "degraded",
                   "imagerySet"
                 ]
               },
@@ -427,12 +481,12 @@
               "title": "Mode"
             },
             "address": {
-              "description": "udp in: the local address to listen on; absent, 127.0.0.1 (only this computer); 0.0.0.0 listens on the network. udp out: where to send; absent, nothing is sent.",
+              "description": "udp in: the local address to listen on; empty, 127.0.0.1 (only this computer); 0.0.0.0 listens on the network. udp out: where to send; empty, 127.0.0.1 at the port (this computer only).",
               "type": "string",
               "minLength": 1,
               "maxLength": 253,
               "x-emc2": {
-                "hint": "In: absent is 127.0.0.1; out: where to send",
+                "hint": "Empty: this machine (127.0.0.1)",
                 "visibleWhen": {
                   "property": "mode",
                   "in": [
@@ -1035,7 +1089,7 @@
       },
       "imageryFolder": {
         "title": "Imagery folder",
-        "description": "The folder of orthophoto sets the output links' cameras see: one subfolder per set, each with an imagery.json (its name, source, licence, CRS and tiles) and its JPEG or PNG tiles. %emcc%/ is the folder emcc runs from. Read only; nothing outside it is read.",
+        "description": "The folder of orthophoto sets the output links' cameras see: one subfolder per set, each with an imagery.json (its name, source, licence, CRS and tiles) and its JPEG or PNG tiles or GeoTIFF orthophotos. %emcc%/ is the folder emcc runs from. Read only; nothing outside it is read.",
         "type": "string",
         "default": "%emcc%/settings/imagery",
         "maxLength": 1024,
@@ -1055,7 +1109,7 @@
       },
       "wms": {
         "title": "WMS imagery",
-        "description": "Imagery for the output links' cameras from a WMS 1.3.0 server, where the imagery folder has none: tiles within 2 km of where a camera looks, fetched at most 4 at a time and 20 a second, and kept (at most 900 tiles) so that a flown area works offline. Nothing is fetched without a source and a licence. The video carries the imagery onward, so its terms decide where the video may go.",
+        "description": "Imagery for the output links' cameras from a WMS 1.3.0 server, where the imagery folder has none: tiles within 2 km of where a camera looks, fetched at most 4 at a time and 20 a second, and kept (at most 9 000 tiles) so that a flown area works offline. The source and the licence may be empty; the Monitor then says they are not given. The video carries the imagery onward, so its terms decide where the video may go.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -1099,11 +1153,12 @@
           },
           "layer": {
             "title": "Layer",
-            "description": "The WMS layer's name, as GetCapabilities lists it.",
+            "description": "The WMS layer's name, as GetCapabilities lists it. Get layers asks the saved server for its layers (save a new address first); below it, the tiles kept and why the server does not work, if it does not.",
             "type": "string",
             "minLength": 1,
             "maxLength": 256,
             "x-emc2": {
+              "field": "wms-layer",
               "visibleWhen": {
                 "property": "enabled",
                 "in": [
@@ -1139,6 +1194,7 @@
             ],
             "default": "image/jpeg",
             "x-emc2": {
+              "field": "wms-format",
               "visibleWhen": {
                 "property": "enabled",
                 "in": [
@@ -1186,12 +1242,11 @@
           },
           "source": {
             "title": "Source",
-            "description": "Who made the imagery, e.g. Lantmäteriet. Required to fetch; shown in the Monitor with the licence.",
+            "description": "Who made the imagery, e.g. Lantmäteriet. Shown in the Monitor with the licence and kept with each tile; may be empty.",
             "type": "string",
-            "minLength": 1,
             "maxLength": 256,
             "x-emc2": {
-              "hint": "Who made the imagery, e.g. Lantmäteriet; required to fetch",
+              "hint": "Who made the imagery, e.g. Lantmäteriet; may be empty",
               "visibleWhen": {
                 "property": "enabled",
                 "in": [
@@ -1202,12 +1257,11 @@
           },
           "licence": {
             "title": "Licence",
-            "description": "The imagery's licence or terms, e.g. CC0-1.0. Required to fetch: the video carries the imagery onward, so its terms decide where the video may go.",
+            "description": "The imagery's licence or terms, e.g. CC0-1.0. The video carries the imagery onward, so its terms decide where the video may go; may be empty.",
             "type": "string",
-            "minLength": 1,
             "maxLength": 256,
             "x-emc2": {
-              "hint": "The imagery's terms, e.g. CC0-1.0; required to fetch",
+              "hint": "The imagery's terms, e.g. CC0-1.0; may be empty",
               "visibleWhen": {
                 "property": "enabled",
                 "in": [
@@ -1241,7 +1295,7 @@
     {
       "id": "imagery",
       "setting": "/imageryFolder",
-      "reason": "Orthophoto tiles (JPEG or PNG with an imagery.json each) that the output links' simulated cameras see"
+      "reason": "Orthophoto tiles (JPEG or PNG) or GeoTIFF orthophotos, with an imagery.json each, that the output links' simulated cameras see"
     },
     {
       "id": "terrain",
@@ -1454,6 +1508,106 @@
           },
           "overlay": {
             "type": "boolean"
+          },
+          "modelSoftness": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "objects": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "symbol",
+                "position",
+                "heading",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "minLength": 36,
+                  "maxLength": 36
+                },
+                "symbol": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "standard",
+                    "sidc"
+                  ],
+                  "properties": {
+                    "standard": {
+                      "type": "string",
+                      "enum": [
+                        "APP-6D",
+                        "APP-6E"
+                      ]
+                    },
+                    "sidc": {
+                      "type": "string",
+                      "pattern": "^[0-9]{20}([0-9]{10})?$",
+                      "minLength": 20,
+                      "maxLength": 30
+                    }
+                  }
+                },
+                "position": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -90,
+                      "maximum": 90
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -1000,
+                      "maximum": 20000
+                    }
+                  ],
+                  "items": false
+                },
+                "heading": {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMaximum": 360
+                },
+                "label": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "policy",
+                    "classification"
+                  ],
+                  "properties": {
+                    "policy": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "classification": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

@@ -108,6 +108,27 @@ public record Link(
     return new Link(name, mode, direction, host, port, listen, group, networkInterface, Duration.ofSeconds(Math.max(0, idleSeconds)), enabled);
   }
 
+  /**
+   * The peer's port that {@code entry}, this link's entry, holds although the link does not use it, or 0 (owner,
+   * 2026-12-01, ALP). Until M10 the form showed "Port" for every udp link, so a user changed it on a {@code udp in}
+   * link, saw the new port in the Links table, and the link still listened on {@code listen}'s port. From SDK 1.11.0
+   * the form hides it there and the table shows the listening port (CR-0060), but a port stored before stays stored.
+   * Such a link loads and runs as before: the schema cannot refuse the port without losing the links stored with one,
+   * so the status and the log name it until ECore drops what a form hides (M11, owner ALR A).
+   * It is not part of the link, and a change of it does not reconnect. A port equal to the listening one misleads nobody.
+   */
+  public int unusedPort(JsonObject entry) {
+    if (mode != Mode.UDP || !direction.receives() || listen == null || !(entry.get("port") instanceof JsonNumber n)) {
+      return 0;
+    }
+    try {
+      long value = n.longValueExact();
+      return value >= 1 && value <= 65_535 && value != listen.port() ? (int) value : 0;
+    } catch (ArithmeticException e) { // not a whole number: the schema refuses it, and it names no port
+      return 0;
+    }
+  }
+
   /** Where the link is, for the status: the peer, the address it listens on, the group it joins. */
   public String where() {
     String to = host != null ? " to " + host + ":" + port : "";

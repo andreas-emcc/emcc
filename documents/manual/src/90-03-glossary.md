@@ -12,10 +12,10 @@
 | Classification | The level of secrecy in a security label: UNCLASSIFIED, RESTRICTED, CONFIDENTIAL, SECRET or COSMIC TOP SECRET |
 | Cluster | A circle with a number that stands for many objects close together on the map |
 | CoT | Cursor on Target. The message format that TAK systems use |
-| Compute thread | A thread that a plugin declares for work that runs all the time, such as drawing a simulated camera. emcc creates it, limits it and shows it in the Monitor. See [Compute threads](08-06-compute-threads.md) |
+| Compute thread | A thread that a plugin declares for work that runs all the time, such as drawing a simulated camera. emcc creates it, limits it and shows it in the Monitor. See [Compute threads](../admin/02-05-compute-threads.md) |
 | Convoy | Tracks that follow a route one after another, at a set distance |
 | Coverage | What a sensor looks at, drawn as a dashed outline: in the Simulation workspace the sensor's range band and arc, and in View the box that an incoming GMTI radar says it works in |
-| Credentials file | A file in `settings/credentials/` that holds one secret, such as the login's client secret or a TLS credential, so that it can have its own permissions. See [The settings files](08-01-settings-files.md) |
+| Credentials file | A file in `settings/credentials/` that holds one secret, such as the login's client secret or a TLS credential, so that it can have its own permissions. See [Settings files](../admin/03-00-settings-files.md) |
 | Data source | Where an object comes from: "manual" for what users make, or the name of a link |
 | Data type | The kind of an object, for example General or AIS vessel. It decides when the object expires |
 | Declared field | A field that a plugin adds to objects. Declared fields come in field sets |
@@ -27,7 +27,7 @@
 | DTG | Date-time group. The way the clock writes the date and time, for example `032218Z NOV 26` |
 | Echelon | The size of a military unit, from team to command |
 | Height map | The heights of the ground in a circle, drawn as 16 coloured bands, with the highest point marked. See [Terrain](03-13-terrain.md) |
-| HTTPS | HTTP over TLS. emcc serves it itself when it has a certificate. See [HTTPS](08-02-https.md) |
+| HTTPS | HTTP over TLS. emcc serves it itself when it has a certificate. See [HTTPS](../admin/05-01-https.md) |
 | Field set | A group of fields that belongs to one part of emcc, for example CoT unit or AIS ship. An object shows its sets one at a time, in a list. See [Symbol properties](03-10-symbol-properties.md) |
 | Event | Something that happens to a track when it passes a point of a route: its fields change, or it is hidden |
 | FMV | Full motion video: live video from a camera, usually on a UAV, with metadata that says where the camera is and looks. See [FMV: full motion video](03-19-fmv.md) |
@@ -52,7 +52,7 @@
 | No-login mode | Running emcc without login: everyone works as one local user with every permission |
 | Object | One thing on the map: a symbol, shape, aircraft, ship, track or route |
 | Palette | A set of symbols that a plugin brings to the Symbols panel, for example CoT. See [Symbols](03-09-symbols.md) |
-| OpenID Connect | The way users log in. Keycloak and other identity systems offer it. See [What you may bring yourself](08-03-infrastructure.md) |
+| OpenID Connect | The way users log in. Keycloak and other identity systems offer it. See [Login and rights](../admin/04-00-login-rights.md) |
 | Output | A connection that sends the simulation's tracks to another system |
 | Pane | An area beside the map that holds panels: left, right or bottom |
 | Panel | A part of a workspace with a function: Symbols, Layers and so on |
@@ -68,12 +68,12 @@
 | Route | A line through points that tracks follow in the Simulation workspace |
 | Scenario | The whole Simulation workspace, with its layers, routes, tracks, sensors and events, saved to or loaded from a file. See [Routes](04-02-routes.md) |
 | Sensor | A radar that a track carries in the simulation. See [Sensors](04-04-sensors.md) |
-| Service | emcc started by Windows with the computer, with no user logged in. See [The Windows service](08-05-service.md) |
+| Service | emcc started by Windows with the computer, with no user logged in. See [The Windows service](../admin/02-03-service.md) |
 | Setup | A saved arrangement of the workspace: panels, layer visibility, map view and clock |
 | SIDC | Symbol identification code. The 20 digits that say what an APP-6D symbol is |
 | Speed vector | A line from a moving symbol that shows where it will be after a time that you choose, from 5 seconds to 30 minutes. See [Display settings](03-05-display.md) |
 | TAK | Team Awareness Kit. A family of systems that exchange positions with CoT |
-| TLS credential | The certificates that a link uses to connect to another system over TLS, with a name and a file of their own. See [TLS credentials](08-04-tls-credentials.md) |
+| TLS credential | The certificates that a link uses to connect to another system over TLS, with a name and a file of their own. See [TLS credentials](../admin/05-02-tls-credentials.md) |
 | Text object | A text on the map, from NVG, drawn at its point and turned by its rotation. See [NVG: import and export](03-18-nvg.md) |
 | Track | A symbol that moves along a route in the simulation. Also an object received from another system |
 | Viewshed | The ground that an observer at a point can see, for a target of a given height and up to a range. See [Terrain](03-13-terrain.md) |

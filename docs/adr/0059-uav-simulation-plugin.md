@@ -1,6 +1,6 @@
 # ADR-0059: The simulated camera: its logic in its own plugin, `uav-simulation`, its rendering in `fmv`
 
-- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day, with the owner's XQ A, GQ2 A and YG A). **Amended by CR-0049 part A** (owner, ZH A, 2026-11-16): the Context's last paragraph, points 3 and 6 and the consequences say that the pose is the declared kind `fmv.camera-pose` (CR-0048 point 4, approved, owner ZB A), and the SDK fallback is gone. **Amended by CR-0051 part A** (owner, AAE A, 2026-11-17), after the owner's O5 in the `fmv` brief: point 8 says that where there is no height data, the ground is flat at 0 m HAE
+- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day, with the owner's XQ A, GQ2 A and YG A). **Amended by CR-0049 part A** (owner, ZH A, 2026-11-16): the Context's last paragraph, points 3 and 6 and the consequences say that the pose is the declared kind `fmv.camera-pose` (CR-0048 point 4, approved, owner ZB A), and the SDK fallback is gone. **Amended by CR-0051 part A** (owner, AAE A, 2026-11-17), after the owner's O5 in the `fmv` brief: point 8 says that where there is no height data, the ground is flat at 0 m HAE. **The context and points 1, 4 and 6 amended in place for M11** (the owner's ANU A, the M11 plan's Q19, for the cameras in a scenario; ANJ B, Q8, for `mavlink`'s camera control; written with ADR-0069; in force since its acceptance, owner ANZ A, 2026-12-07): a simulator scenario carries the cameras through `uav-simulation.scenario`; `uav-simulation` declares `uav-simulation.camera-control`, and a fifth pointing mode, "Controlled", follows it
 - Date: 2026-11-16
 - Deciders: Owner (advised by the ACA)
 - Supersedes: ADR-0058 points 1 and 3, point 4's parts that were ECore's, and their consequences for PCA-simulator and the CDA; amends ADR-0058 point 2's source of the poses
@@ -9,7 +9,7 @@
 ## Context
 ADR-0058 put the simulated camera in the `simulator` plugin. The camera is a sensor on a simulated track, and the simulator describes its poses over time. ECore renders and encodes each frame, and an `fmv` output link sends the video as STANAG 4609 over UDP.
 
-The owner wants the camera as **a track of its own, which can be cut from M9 to M10** (XQ A, 2026-11-16). It must not touch the simulator, and nothing else may depend on it. Inside the simulator it would share the simulator's brief, its worker and its freeze, and cutting it would mean taking code out of the simulator again.
+The owner wants the camera as **a track of its own, which can be cut from M9 to M10** (XQ A, 2026-11-16). It must not touch the simulator, and nothing else may depend on it. **Amended (M11, ADR-0069):** two plugins now use it at run time, and both work without it: the simulator `uses` its web service `uav-simulation.scenario` to carry the cameras in its scenarios (point 4), and `mavlink` sends to its channel kind `uav-simulation.camera-control` (points 1 and 6). Inside the simulator it would share the simulator's brief, its worker and its freeze, and cutting it would mean taking code out of the simulator again.
 
 **The rendering moves too** (owner, YG A, 2026-11-16). ECore's rendering service would have put `fmv`'s protocol in ECore: ST 0601, the transport stream's muxing, the imagery and the terrain. Instead, `fmv` renders and muxes on compute threads it declares (ADR-0064), and ECore only encodes, in the conversion service it already has (ADR-0057 point 8).
 
@@ -18,13 +18,14 @@ The owner wants the camera as **a track of its own, which can be cut from M9 to 
 ## Decision
 1. **A new plugin, `uav-simulation` (PCA-uav-simulation), owns the camera's logic:**
    - the gimbal and the four pointing modes of ADR-0058 point 1: track a point, track an object, fixed angles, sweep;
+   - **from M11, a fifth pointing mode, "Controlled"** (amended, ADR-0069 point 9): `uav-simulation` declares the channel kind `uav-simulation.camera-control` and offers one channel that takes it. A camera in "Controlled" follows the newest item for its platform, the gimbal's whole commanded state from a MAVLink controller through `mavlink`, and holds its last pointing when none come. Items for a platform without such a camera are counted and dropped;
    - the field of view, the frame size and the frame rate;
    - **the poses between the platform's position updates.** The simulator moves a track once a second; the camera needs a pose per frame, so `uav-simulation` extrapolates the platform from its last position, speed and direction.
-     - **It follows the platform's updates, not the wall clock:** it extrapolates no further than about one update interval, and holds the last position when updates stop. So a paused simulation gives a still platform (ADR-0041), and a faster one gives larger steps between updates;
+     - **It follows the platform's updates, not the wall clock:** it extrapolates no further than about one update interval, and holds the last position when updates stop. So a paused simulation gives a still platform (ADR-0041), and a faster one gives larger steps between updates. A `mavlink` vehicle keeps flying while the simulation is paused (ADR-0069 point 4), so a camera on it follows its updates as usual;
      - the brief fixes the details.
 
    ADR-0058 points 5 and 6 stand: what the video shows, and the ffmpeg CR. Point 4 stands as point 8 below changes it.
-2. **The simulator is unchanged.** `uav-simulation` only reads objects:
+2. **The simulator is unchanged.** **Amended (M11, ADR-0069):** the simulator changes for the cameras in its scenarios (point 4) and for `mavlink`'s vehicles (ADR-0069 point 11); `uav-simulation` still writes none of its objects. `uav-simulation` only reads objects:
    - **its platform:** a track object in the Simulation workspace, normally one the simulator moves (owner, 2026-11-16, M9 plan Q7 A: the Simulation workspace only in M9). **A track that carries the simulator's radar may also carry a camera** (Q6 A): the radar is the simulator's and the camera `uav-simulation`'s, so ADR-0058's "one sensor per track" no longer applies to cameras. Its position, altitude, direction and speed come from the object (its geometry and modifiers). Where the object has no altitude, the camera's own height setting applies (ADR-0058 point 1);
    - **for "track an object":** the target object, read the same way;
    - it reads them through the SDK's object access and change events, as any server part does. It never writes the simulator's objects or namespace.
@@ -34,10 +35,16 @@ The owner wants the camera as **a track of its own, which can be cut from M9 to 
    - each pose carries the security label of the camera's platform, for the link's release limit (ADR-0037 point 8) and ST 0102;
    - a camera names the output link it uses, chosen from the output channels that take that kind (`ChannelInfo.takesDeclared`), as the simulator's outputs are chosen;
    - it sends one pose per frame time, from an ECore timer at the frame rate: the platform's position and direction, the pointing, the field of view and the frame's time;
-4. **Where cameras are kept:** in `uav-simulation`'s own stored documents, through the persistence manager (ADR-0024), not as map objects and not in the simulator's scenarios. **An export and import of cameras comes in M10** (owner, 2026-11-16, M9 plan Q8). Its panel, in the Simulation workspace (ADR-0039), lists the cameras and edits them. The video and the camera symbol come back into View through an ordinary `fmv` input link (ADR-0058 point 2).
+4. **Where cameras are kept:** in `uav-simulation`'s own stored documents, through the persistence manager (ADR-0024), not as map objects. **An export and import of cameras comes in M10** (owner, 2026-11-16, M9 plan Q8). **From M11 a simulator scenario carries the cameras too** (amended in place; owner ANU A, the M11 plan's point 20; until then "not in the simulator's scenarios"):
+   - `uav-simulation` provides a web service of its own, `uav-simulation.scenario` (cardinality `one`), which the simulator lists in `uses`. Its README documents the interface;
+   - **export:** the simulator asks the service for the cameras' part, today's cameras file with every setting, and writes it in the scenario as `cameras`;
+   - **import:** after the objects, the simulator hands the part back with its map of old to new ids, and `uav-simulation` connects each camera to the new platform and target. A camera whose platform is not in the file keeps that platform if the object still exists, as a `mavlink` vehicle does (ADR-0069 point 11), and is otherwise dropped and named. "As new" first removes the current cameras; "Merge" adds to them within the cameras' limit, and a platform that already has a camera takes none;
+   - the scenario's format goes to version 2; without `uav-simulation` a scenario has no cameras.
+
+   Its panel, in the Simulation workspace (ADR-0039), lists the cameras and edits them. The video and the camera symbol come back into View through an ordinary `fmv` input link (ADR-0058 point 2).
 5. **Its own permissions:** to see, edit and run its cameras, beside the Simulation workspace's view permission for its panel. A camera starts and stops by its own control, with the run permission. Its rendering stops when its link stops, when the camera is stopped or removed, or when its platform object is gone. The panel then says why.
 6. **The track stays separable:**
-   - no plugin depends on `uav-simulation`;
+   - no plugin depends on `uav-simulation` to build or to work. **Amended (M11, ADR-0069):** the simulator `uses` its key `uav-simulation.scenario` (point 4), and `mavlink` sends to its channel kind `uav-simulation.camera-control`, which it finds at run time as a channel (point 1). Each works without `uav-simulation`;
    - `uav-simulation` depends on the SDK only. It finds `fmv`'s link as a channel, with no compile-time tie;
    - the UAV track's other pieces are `fmv`'s output link with its rendering (point 7), the conversion service's raw input, a channel's state for its senders (for point 5's "the panel then says why") and the ffmpeg CR. All of them are listed as the UAV track in the M9 plan;
    - **cutting it to M10 leaves the rest of M9 whole.** The conversion service's raw input and a channel's state for its senders are therefore SDK 1.9.0's part U, frozen only with the track. Compute tasks (ADR-0064) and declared channel kinds are part P (CR-0048): they are general, and stay when the track is cut. The pose itself is `fmv`'s declaration, not the SDK's.
@@ -75,7 +82,7 @@ The owner wants the camera as **a track of its own, which can be cut from M9 to 
 - **PCA-fmv:** the `camera-pose` kind in its manifest, the output link (ADR-0058 point 2), its compute tasks, the renderer after S10's, the DTED reader, the muxing with ST 0601 and ST 0102, the folders, and the WMS fetch and cache.
 - **CDA:** compute tasks in ECore (ADR-0064), and raw pictures into the conversion service. **No rendering service:** ADR-0058's consequence for the CDA is dropped.
 - **MCA:** the ffmpeg CR for raw-video input (ADR-0058 point 6), unchanged.
-- **PCA-simulator:** nothing.
+- **PCA-simulator:** nothing. **Amended (M11):** the scenario's `cameras` member through `uav-simulation.scenario`, format version 2 (point 4).
 - **ITA, UDA:** as ADR-0058, for the new plugin and `fmv`'s rendering.
 - **SRA:** `fmv`'s WMS cache, the compute limits (ADR-0064), the conversion service's raw input, and a pose from another plugin, checked against the kind's schema and size.
 - **Planning:** the UAV track of M9, which may be cut to M10 (owner, XQ A). Compute tasks are track P (owner, YG A).

@@ -34,7 +34,7 @@ describe('Map Pane controls (brief functions 2 and 3)', () => {
     expect(overlay(ctx, 'map-view-2d-controls').position).toBe('top-right');
     openControls();
     const select = screen.getByLabelText('Projection');
-    expect([...select.querySelectorAll('option')].map((o) => o.value)).toEqual(['EPSG:3857', 'EPSG:3413', 'EPSG:3031']);
+    expect([...select.querySelectorAll('option')].map((o) => o.value)).toEqual(['EPSG:3857', 'EPSG:4326', 'EPSG:3413', 'EPSG:3031']);
     fireEvent.change(select, { target: { value: 'EPSG:3413' } });
     expect(engine?.projection.def.code).toBe('EPSG:3413');
     expect(screen.getByLabelText<HTMLSelectElement>('Projection').value).toBe('EPSG:3413');

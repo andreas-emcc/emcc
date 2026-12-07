@@ -21,7 +21,7 @@ const FRIEND = '10031000001211000000';
 
 const BAND: SensorSettings = {
   revisitSeconds: 10, minRange: 20_000, maxRange: 150_000, startBearing: 45, endBearing: 135, detectionProbability: 1,
-  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 0, maxDetections: 200, mission: null, detectAll: false, outputs: [],
+  rangeError: 20, crossRangeError: 50, minimumDetectableSpeed: 0, maxDetections: 200, mission: null, name: null, detectAll: false, outputs: [],
   type: 'GROUND_RADAR', preset: 'medium', searchWidth: 40, dwellDepth: 50_000, dwellInterval: 1, mode: 'random', targetRevisitSeconds: 2, range: 50_000, positionError: 50, jobArea: null,
 };
 const SQUARE: Position[] = [[15.0, 58.6], [15.6, 58.6], [15.6, 59.2], [15.0, 59.2], [15.0, 58.6]];

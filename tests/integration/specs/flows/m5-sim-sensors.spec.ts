@@ -1,6 +1,7 @@
 // Quick run: @plugin-simulator @plugin-gmti @plugin-cot @plugin-map-view-2d
 // Quick run of this file alone: node tests/integration/run.mjs --skip-build -- specs/flows/m5-sim-sensors.spec.ts
 import { randomUUID } from 'node:crypto';
+import { createSocket } from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { setLinks } from '../../lib/cot';
@@ -21,7 +22,8 @@ import { freeUdpPort, startUdpPeer } from '../../lib/udp-peer.mjs';
 // revisit's dwells (functions 37 and 39). In M6 "New sensor" makes a ground radar without asking for
 // a type, and a scenario file's generic sensor is left out and listed (owner PX and Q52 B, 2026-11-11).
 // From SDK 1.5.0 part 5 (T-155, ADR-0053 point 8): a gmti platform and a running simulated track
-// a user moved into another layer stay there (gmti criterion 32, simulator criterion 60).
+// a user moved into another layer stay there (gmti criterion 32, simulator criterion 60). From M10 (N3, CR-0058, owner
+// AHL A): so does a gmti platform moved again and again while a burst of reports reaches its in link.
 // A job area drawn, cleared and refused in the browser (function 39, criterion 59).
 // The simulator ticks in real time (1 s), so the sensors use short revisit times. Positions are
 // the Java SDK's Geodesy (lib/geodesy.mjs), latitude ≠ longitude; every server is the test's own.
@@ -553,6 +555,88 @@ test('moved tracks stay (SDK 1.5.0 part 5, T-155, ADR-0053 point 8; gmti criteri
       expect(runnerCopyNow.version, 'the copy of the runner is not moved').toBe(runnerCopy.version);
       expect(runnerCopyNow.geometry.coordinates).toEqual(runnerCopy.geometry.coordinates);
     } finally {
+      await all.close();
+    }
+  });
+});
+
+/**
+ * gmti's loop through a relay of the test's own: the `out` link sends to the relay, which passes each packet on to the
+ * `in` link and keeps the last 300. While `bursting`, it also sends the kept packets again, about 40 every 10 ms
+ * (a few hundred a second on Windows' timers), as a fast playback would: gmti's worker then always has reports queued.
+ */
+async function gmtiBurstLoop(server: OwnServer) {
+  const inPort = await freeUdpPort();
+  const relay = createSocket('udp4');
+  const kept: Buffer[] = [];
+  relay.on('message', (packet) => {
+    kept.push(packet);
+    if (kept.length > 300) kept.shift();
+    relay.send(packet, inPort, '127.0.0.1');
+  });
+  await new Promise<void>((resolve) => relay.bind(0, '127.0.0.1', () => resolve()));
+  await setGmti(server, [
+    { name: 'vista', mode: 'udp', direction: 'out', host: '127.0.0.1', port: relay.address().port },
+    { name: 'vista-in', mode: 'udp', direction: 'in', listen: { port: inPort } },
+  ]);
+  const state = { bursting: false, sent: 0 };
+  const timer = setInterval(() => {
+    if (!state.bursting) return;
+    for (let i = 0; i < 40 && kept.length > 0; i++) relay.send(kept[state.sent++ % kept.length], inPort, '127.0.0.1');
+  }, 10);
+  return { state, close: () => { clearInterval(timer); relay.close(); } };
+}
+
+test('a move in a burst (M10 N3, CR-0058; gmti criterion 32): a gmti platform moved by a user a hundred times, now and then, while a burst of reports reaches its in link, is updated by every later report in the layer of the move before it, and ends in the last move\'s layer', async ({ browser }, testInfo) => {
+  await withM0(testInfo, browser, async ({ server }) => {
+    const all = await everyWorkspace(server);
+    const loop = await gmtiBurstLoop(server);
+    try {
+      const { layerId } = await simulation(server, all);
+      const platform = trackRequest(layerId, 'Hawk 1', PLATFORM, { direction: 45, speed: 120 });
+      await applied(all, platform);
+      await tracksAround(all, layerId, [{ name: 'East', metres: 60 * KM, azimuth: 90 }]);
+      await simulator(server, '/sensors', { platform: platform.entityId, create: true, type: 'GROUND_RADAR', revisitSeconds: 3, dwellInterval: 0.1, detectAll: true, outputs: ['gmti/vista'] });
+      await simulator(server, '/routes/start', {});
+      const events = () => all.events as ByEvent[];
+      const latest = (id: string) => events().filter((e) => e.entityId === id && e.state !== null).at(-1)?.state ?? undefined;
+      const platformEvent = () => gmtiEvents(all, 'core.symbol', 'gmti.platform').find((e) => e.operation === 'create');
+      await expect.poll(() => platformEvent() !== undefined, { timeout: 30_000, message: 'gmti\'s platform' }).toBe(true);
+      const gmtiPlatform = platformEvent()!.entityId;
+      const linkLayer = platformEvent()!.state!.layerId as string;
+      const a = createLayer('ITA Moved A');
+      const b = createLayer('ITA Moved B');
+      await applied(all, a);
+      await applied(all, b);
+      const updates = () => events().filter((e) => e.entityId === gmtiPlatform && e.by?.plugin === 'gmti');
+      const before = updates().length;
+      await expect.poll(() => updates().length - before, { timeout: 20_000, message: 'the simulation\'s reports' }).toBeGreaterThanOrEqual(10);
+
+      // The burst, and a hundred moves in it, A and B by turns, 50 to 150 ms apart (not in step with the relay's timer).
+      // On the base one in a few dozen lands while gmti's worker still holds a report built from the layer before.
+      loop.state.bursting = true;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const moves: Array<{ version: number; layerId: string }> = [];
+      for (let i = 0; i < 100; i++) {
+        const to = i % 2 === 0 ? a.entityId : b.entityId;
+        moves.push({ version: (await applied(all, movedTo(latest(gmtiPlatform)!, to))).state!.version as number, layerId: to });
+        await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 100));
+      }
+      loop.state.bursting = false;
+      const last = moves.at(-1)!;
+      await expect.poll(() => updates().filter((e) => (e.state?.version ?? 0) > last.version).length, { timeout: 20_000, message: 'gmti\'s reports after the last move' }).toBeGreaterThanOrEqual(5);
+
+      const name = (id: unknown) => (id === a.entityId ? 'A' : id === b.entityId ? 'B' : id === linkLayer ? 'the link\'s layer' : String(id));
+      const after = updates().filter((e) => (e.state?.version ?? 0) > moves[0].version);
+      const moveBefore = (version: number) => [...moves].reverse().find((m) => m.version < version)!;
+      const wrong = after.filter((e) => e.state!.layerId !== moveBefore(e.state!.version).layerId).map((e) => `version ${e.state!.version} in ${name(e.state!.layerId)}, moved to ${name(moveBefore(e.state!.version).layerId)} at ${moveBefore(e.state!.version).version}`);
+      testInfo.annotations.push({ type: 'the burst', description: JSON.stringify({ resent: loop.state.sent, moves: moves.length, updatesAfterTheFirstMove: after.length, wrong: wrong.length }) });
+      expect(after.length, 'gmti\'s updates of the platform between the moves').toBeGreaterThan(moves.length);
+      expect(wrong, 'each of gmti\'s updates keeps the layer of the user\'s move before it').toEqual([]);
+      const [now] = (await all.getObjects([gmtiPlatform])).found;
+      expect(name(now.layerId), 'the platform ends in the last move\'s layer').toBe(name(last.layerId));
+    } finally {
+      loop.close();
       await all.close();
     }
   });

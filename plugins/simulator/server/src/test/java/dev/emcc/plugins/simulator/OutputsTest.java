@@ -124,6 +124,23 @@ class OutputsTest {
   }
 
   @Test
+  @DisplayName("Criterion 81: a clean stop of the plugin pauses and saves, but sends no last state")
+  void aCleanStopSendsNone() {
+    UUID moving = rig.symbol(TWO_LEGS.getFirst());
+    UUID route = rig.route(TWO_LEGS, Rig.single(moving, STEADY));
+    rig.started();
+    rig.chooseTak();
+    rig.control(route, "start");
+    rig.seconds(3);
+    rig.ctx.advance(Duration.ofMillis(400)); // between two ticks
+    int before = rig.sentToTak().size();
+    rig.plugin.stop();
+    rig.ctx.runUntilIdle();
+    assertThat(rig.object(moving).content().symbol().modifiers().speed()).as("the stop paused and saved the track").isZero();
+    assertThat(rig.sentToTak()).as("nothing is sent at a clean stop").hasSize(before);
+  }
+
+  @Test
   @DisplayName("ITA mass test 2 and function 9b: a route made invalid while it runs pauses and sends where it stopped once")
   void anInvalidRouteSendsWhereItStopped() {
     UUID moving = rig.symbol(TWO_LEGS.getFirst());

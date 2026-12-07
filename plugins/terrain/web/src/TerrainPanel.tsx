@@ -45,6 +45,17 @@ function RangeSection(props: { readonly state: TerrainState; readonly controller
 }
 
 /** The notice about the height data; each tool says what it cannot do without it (`what`: "viewsheds" or "height maps"). */
+/** Whether the index is ready and holds nothing to read heights from: no DTED cell and no GeoTIFF file. */
+function noHeightData(state: TerrainState): boolean {
+  return state.heights?.state === 'ready' && state.heights.cells === 0 && state.heights.geoTiffFiles === 0;
+}
+
+/** What the answer says it read: the source the raster was planned at and how many files or cells. */
+function dataRow(result: { readonly source: string; readonly cells: number }): string {
+  const unit = result.source.startsWith('DTED') ? (result.cells === 1 ? 'cell' : 'cells') : result.cells === 1 ? 'file' : 'files';
+  return `${result.source}, ${String(result.cells)} ${unit} read`;
+}
+
 function heightNotice(state: TerrainState, what: 'viewsheds' | 'height maps'): string | null {
   switch (state.heights?.state) {
     case 'notSet':
@@ -54,7 +65,7 @@ function heightNotice(state: TerrainState, what: 'viewsheds' | 'height maps'): s
     case 'noFolders':
       return `This server cannot read the height folder yet, so ${what} are not available.`;
     case 'ready':
-      return state.heights.cells === 0 ? 'The height folder holds no usable DTED cells.' : null;
+      return noHeightData(state) ? 'The height folder holds no usable height data: DTED cells or GeoTIFF files.' : null;
     default:
       return null;
   }
@@ -65,7 +76,7 @@ function ViewshedSection(props: { readonly state: TerrainState; readonly control
   const problems = formProblems(state.form, state.maxRange);
   const invalid = Object.keys(problems).length > 0;
   const heightsMissing = state.heights !== null && state.heights.state !== 'ready' && state.heights.state !== 'building';
-  const noCells = state.heights?.state === 'ready' && state.heights.cells === 0;
+  const noCells = noHeightData(state);
   const unavailable = heightsMissing || noCells;
   const notice = heightNotice(state, 'viewsheds');
   const set = (changes: Partial<ViewshedForm>) => {
@@ -93,11 +104,12 @@ function ViewshedSection(props: { readonly state: TerrainState; readonly control
       {result !== null && (
         <>
           <dl className="terrain-results" aria-label="Viewshed result">
-            <Row label="Data" value={`DTED level ${String(result.level)}, ${String(result.cells)} ${result.cells === 1 ? 'cell' : 'cells'} read`} />
+            <Row label="Data" value={dataRow(result)} />
             <Row label="Areas" value={String(result.areas.length)} />
             <Row label="Time" value={result.millis < 1000 ? `${String(result.millis)} ms` : `${(result.millis / 1000).toFixed(1)} s`} />
           </dl>
           {result.partlyWithoutData && <Notice severity="warning">Partly without data: some ground within range has no height data and is not shown as visible.</Notice>}
+          {result.partlyFromCoarser && <Notice severity="info">Partly from coarser data: some ground within range takes its height from a source coarser than {result.source}.</Notice>}
           {result.notes.map((note) => (
             <Notice key={note}>{note}</Notice>
           ))}
@@ -136,7 +148,7 @@ function Legend(props: { readonly bands: readonly { readonly index: number; read
 function HeightMapSection(props: { readonly state: TerrainState; readonly controller: TerrainController }) {
   const { state, controller } = props;
   const heightsMissing = state.heights !== null && state.heights.state !== 'ready' && state.heights.state !== 'building';
-  const noCells = state.heights?.state === 'ready' && state.heights.cells === 0;
+  const noCells = noHeightData(state);
   const unavailable = heightsMissing || noCells;
   const notice = heightNotice(state, 'height maps');
   const busy = state.mapComputing || state.computing;
@@ -161,11 +173,12 @@ function HeightMapSection(props: { readonly state: TerrainState; readonly contro
           <dl className="terrain-results" aria-label="Height map result">
             <Row label="Highest" value={formatHeight(result.highestHeight)} />
             <Row label="Lowest" value={formatHeight(result.lowest)} />
-            <Row label="Data" value={`DTED level ${String(result.level)}, ${String(result.cells)} ${result.cells === 1 ? 'cell' : 'cells'} read`} />
+            <Row label="Data" value={dataRow(result)} />
             <Row label="Time" value={result.millis < 1000 ? `${String(result.millis)} ms` : `${(result.millis / 1000).toFixed(1)} s`} />
           </dl>
           <Legend bands={result.bands} />
           {result.partlyWithoutData && <Notice severity="warning">Partly without data: some ground inside the circle has no height data and is not shown.</Notice>}
+          {result.partlyFromCoarser && <Notice severity="info">Partly from coarser data: some ground inside the circle takes its height from a source coarser than {result.source}.</Notice>}
           {result.notes.map((note) => (
             <Notice key={note}>{note}</Notice>
           ))}

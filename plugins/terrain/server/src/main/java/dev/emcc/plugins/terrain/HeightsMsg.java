@@ -2,6 +2,7 @@ package dev.emcc.plugins.terrain;
 
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.folder.FolderResult;
+import dev.emcc.sdk.folder.GeoTiffResult;
 import dev.emcc.sdk.http.EndpointRequest;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.worker.Reply;
@@ -17,6 +18,9 @@ sealed interface HeightsMsg extends Message {
 
   /** The answer to a folder call made in {@code generation} of the index. */
   record FolderDone(long generation, Work work, FolderResult result) implements HeightsMsg {}
+
+  /** The answer to a GeoTIFF call (function 13) made in {@code generation} of the index. */
+  record GeoTiffDone(long generation, Work work, GeoTiffResult result) implements HeightsMsg {}
 
   /** A call was answered {@code BUSY} with none of ours in progress: ask again. */
   record RetryPump(long generation) implements HeightsMsg {}

@@ -1,0 +1,57 @@
+{
+  "objects.edit": {
+    "title": "Objects: edit",
+    "allows": "Place, change, move and delete the objects on the map: symbols, shapes and tactical graphics, in the layers of the View workspace. A layer of a plugin's own workspace needs that workspace's edit permission instead (for the Simulation workspace, Simulation: edit).",
+    "without": "placing and drawing are switched off (\"You may not edit objects\"), Edit and Delete are not in the right-click menu, and Symbol properties and Edit shape are read only. The server refuses the change anyway."
+  },
+  "layers.edit": {
+    "title": "Layers: edit",
+    "allows": "Create, rename, reorder, lock and delete layers, and change a layer's security label.",
+    "without": "creating, renaming, reordering, deleting and locking are switched off (\"You may not change layers\"). The list of layers is still visible, and a user can still switch layers on and off for themselves and choose the active layer."
+  },
+  "settings.admin": {
+    "title": "Settings: administer",
+    "allows": "Open the Settings and Monitor workspaces and change everything in them: the plugins' settings, the default look, the data types, the labels, export and import of settings. It is the administrator's permission, and every read of the settings and of the Monitor needs it, not only every change.",
+    "without": "the Settings and Monitor tabs are not shown, and the server answers 403 to a request for what they hold."
+  },
+  "plugin.simulator.view": {
+    "title": "Simulation: view",
+    "allows": "See the Simulation workspace, its layers and its objects.",
+    "without": "the Simulation tab is not shown."
+  },
+  "plugin.simulator.edit": {
+    "title": "Simulation: edit",
+    "allows": "Place, draw and edit in the Simulation workspace, put tracks on routes and choose outputs.",
+    "without": "the panels in Simulation are read only."
+  },
+  "plugin.simulator.run": {
+    "title": "Simulation: run",
+    "allows": "Start, pause and reset the simulation.",
+    "without": "the start, pause and reset buttons are switched off."
+  },
+  "plugin.uav-simulation.view": {
+    "title": "Cameras: view",
+    "allows": "See the Cameras panel in the Simulation workspace. A user needs Simulation: view as well, because the panel is in that workspace.",
+    "without": "the Cameras panel is not shown."
+  },
+  "plugin.uav-simulation.edit": {
+    "title": "Cameras: edit",
+    "allows": "Make, change and remove simulated cameras, and export and import them.",
+    "without": "the cameras are read only (\"You may look at the cameras, not change them\")."
+  },
+  "plugin.uav-simulation.run": {
+    "title": "Cameras: run",
+    "allows": "Start and stop simulated cameras.",
+    "without": "the cameras cannot be started or stopped."
+  },
+  "plugin.terrain.use": {
+    "title": "Terrain: use",
+    "allows": "See the Terrain panel and use range and bearing, viewsheds and height maps.",
+    "without": "the Terrain panel is not shown."
+  },
+  "plugin.fmv.view": {
+    "title": "FMV: watch",
+    "allows": "Open the video window of a camera in the FMV panel.",
+    "without": "the Watch icon is not shown in the FMV panel, and a stream that is asked for anyway is refused (\"You may not watch this stream.\"). The list of streams is still visible to everyone who has logged in."
+  }
+}

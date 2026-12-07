@@ -60,9 +60,12 @@ import org.jspecify.annotations.Nullable;
  *       share one, and a layer deleted later is made again at the next write.
  *   <li><b>A moved object stays where it is</b> (SDK 1.5.0, CR-0039 point 10, ADR-0053 point 7): an
  *       update is built with the stored object's layer, so a track a user moved into another layer
- *       is updated there; the target's layer is only where new objects appear. After a lost plugin
- *       document the writer adopts only a View layer with the target's new-layer name, never a
- *       layer just because an object of the link is in it.
+ *       is updated there; the target's layer is only where new objects appear. <b>A late
+ *       update</b> (SDK 1.10.0, CR-0058): for a server part's update based on an older version
+ *       than the stored one, for example one built before the writer heard of a user's move, the
+ *       store keeps the stored layer and style, so it never moves the object back nor undoes a
+ *       user's style. After a lost plugin document the writer adopts only a View layer with the
+ *       target's new-layer name, never a layer just because an object of the link is in it.
  *   <li><b>Outcomes:</b> an unknown outcome or {@code ENTITY_EXISTS} looks the object up and builds
  *       again; {@code ENTITY_NOT_FOUND} creates it again; {@code LAYER_NOT_FOUND} finds the layer
  *       again. At most {@link #MAX_ATTEMPTS} tries per write; other rejections are counted.

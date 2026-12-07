@@ -7,6 +7,7 @@ import { connect, type PeerCertificate } from 'node:tls';
 import { stopOwnServer, withOwnServers, type OwnServer } from '../../lib/own-server';
 import { emccFolderOf } from '../../lib/server.mjs';
 import { renewPem, serverCertificate, testCaMissing, TEST_CA_PEM, writeHttpsSettings } from '../../lib/test-ca.mjs';
+import { expectStatus } from '../../lib/m0';
 
 // HTTPS on the server (M9 T1; ADR-0061, the CDA's C2; server/README.md, "HTTPS"): servers of the test's own,
 // each with a certificate of the ESA's test CA (external/test-ca/, E1) in its emcc folder's
@@ -111,7 +112,7 @@ test('HTTPS from a PKCS#12 bundle (ADR-0061 points 1 to 6; T1): the server port 
       page.on('websocket', (socket) => sockets.push(socket.url()));
       page.on('request', (r) => requests.push(r.url()));
       await page.goto('/');
-      await expect(page.getByRole('status', { name: 'Live picture', includeHidden: true })).toHaveText('Live picture: connected', { timeout: 60_000 });
+      await expectStatus(page, 'Live picture', 'Live picture: connected', 60_000);
       testInfo.annotations.push({ type: 'web sockets', description: sockets.join(', ') });
       expect(sockets.length, 'the live picture\'s socket').toBeGreaterThan(0);
       expect(sockets.filter((u) => !u.startsWith(`wss://127.0.0.1:${server.port}/`)), 'every socket over wss:// on the HTTPS port').toEqual([]);

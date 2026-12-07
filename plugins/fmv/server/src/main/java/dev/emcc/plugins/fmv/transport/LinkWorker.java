@@ -108,7 +108,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
   private @Nullable Cancellable ticker;
   private long ticks;
   /** The output links' lines, from their worker (brief section 10.7). */
-  private TransportMsg.OutputStatus outputs = new TransportMsg.OutputStatus(List.of(), false);
+  private TransportMsg.OutputStatus outputs = new TransportMsg.OutputStatus(List.of(), List.of(), false);
 
   /** What the task chose: the program's video. */
   private record Video(int pid, VideoFormat format, int klvPid) {}
@@ -756,15 +756,17 @@ public final class LinkWorker implements Handler<TransportMsg> {
 
   /** One line per link in the plugin's status (brief section 6). */
   private void refreshStatus() {
-    List<String> parts = new ArrayList<>(problems);
+    List<String> faults = new ArrayList<>(problems); // first, so that "… and N more" never hides them (M10)
+    List<String> parts = new ArrayList<>();
     boolean degraded = !problems.isEmpty();
     for (Running r : links.values()) {
       String state;
+      boolean fault = false;
       if (!r.link.enabled()) {
         state = "stopped";
       } else if (r.task == null || (!r.up && r.lastError != null)) {
         state = "down: " + (r.lastError == null ? "not started" : r.lastError);
-        degraded = true;
+        fault = true;
       } else if (!r.up) {
         state = "starting";
       } else if (r.video == null) {
@@ -773,24 +775,70 @@ public final class LinkWorker implements Handler<TransportMsg> {
         state = "Not playable: " + r.video.format().label();
       } else if (r.streamError != null) {
         state = "Streams are not available: " + r.streamError;
-        degraded = true;
+        fault = true;
       } else if (r.conversionFailed) {
         state = r.converterMissing ? "No converter installed" : "Conversion failed: " + r.conversionState;
-        degraded = true;
+        fault = true;
       } else if ("waiting".equals(r.conversionState)) {
         state = "Waiting for a conversion slot";
       } else {
         state = "Receiving " + formatLabel(r);
       }
-      parts.add(r.link.name() + " [" + r.link.where() + "]: " + state + ", " + r.setRate.perMinute(r.sets) + " sets/min, "
-          + r.datagramRate.perMinute(r.datagrams) + " datagrams/min");
+      degraded |= fault;
+      (fault ? faults : parts).add(r.link.name() + ": " + state);
+      ConnectionRef<LinkInbox> task = r.task;
+      if (task != null) { // the full line in the task's details, which the Monitor shows (M10)
+        task.detail("status", r.link.name() + " [" + r.link.where() + "]: " + state + ", " + r.setRate.perMinute(r.sets) + " sets/min, "
+            + r.datagramRate.perMinute(r.datagrams) + " datagrams/min");
+      }
     }
-    parts.addAll(outputs.lines());
+    faults.addAll(outputs.faults());
+    faults.addAll(parts);
+    faults.addAll(outputs.lines());
     degraded |= outputs.degraded();
-    String detail = parts.isEmpty() ? "no links" : String.join("; ", parts);
-    if (detail.length() > PluginStatus.MAX_DETAIL) {
-      detail = detail.substring(0, PluginStatus.MAX_DETAIL - 3) + "...";
+    context.status().set(degraded ? PluginState.DEGRADED : PluginState.OK, fit(faults));
+  }
+
+  /** The suffix for the parts that do not fit, at most this long. */
+  private static final int MORE = "; … and 9999 more".length();
+
+  /**
+   * The plugin's status from its parts (M10): each link's state and the WMS, joined by "; ", within
+   * {@link PluginStatus#MAX_DETAIL} without being cut inside a part: those that do not fit are
+   * counted, "… and 3 more" (their full lines are in the tasks' details). A first part too long on its
+   * own is cut with "…".
+   */
+  static String fit(List<String> parts) {
+    if (parts.isEmpty()) {
+      return "no links";
     }
-    context.status().set(degraded ? PluginState.DEGRADED : PluginState.OK, detail);
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < parts.size(); i++) {
+      int rest = 0;
+      for (int j = i; j < parts.size(); j++) {
+        rest += parts.get(j).length() + (j == 0 ? 0 : 2);
+      }
+      if (b.length() + rest <= PluginStatus.MAX_DETAIL) { // all the rest fits: no room kept for "… and N more"
+        for (int j = i; j < parts.size(); j++) {
+          b.append(j == 0 ? "" : "; ").append(parts.get(j));
+        }
+        return b.toString();
+      }
+      String part = parts.get(i);
+      boolean last = i == parts.size() - 1;
+      int room = PluginStatus.MAX_DETAIL - b.length() - (i == 0 ? 0 : 2) - (last ? 0 : MORE);
+      if (part.length() > room) {
+        if (i == 0) {
+          b.append(part, 0, Math.max(0, room - 1)).append('…');
+          if (last) {
+            return b.toString();
+          }
+          i++;
+        }
+        return b.append(b.isEmpty() ? "" : "; ").append("… and ").append(parts.size() - i).append(" more").toString();
+      }
+      b.append(i == 0 ? "" : "; ").append(part);
+    }
+    return b.toString();
   }
 }

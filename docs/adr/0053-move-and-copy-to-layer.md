@@ -44,6 +44,7 @@ Every label stays cosmetic in M6 (owner, 2026-11-10).
    - The object writer of in and out plugins (T-147) takes an existing object's layer from the stored object.
    - The link's layer is where new objects appear.
    - The simulator's server part does the same for a moved simulated track.
+   - **The store keeps it too** (CR-0058, owner AHL A, 2026-11-24): an update from a server part whose `baseVersion` is set and lower than the stored version keeps the stored object's layer and style, so a late update never undoes a user's move.
    - This is an SDK 1.5.0 change, the M6 plan's part 5.
 
 ## Alternatives considered

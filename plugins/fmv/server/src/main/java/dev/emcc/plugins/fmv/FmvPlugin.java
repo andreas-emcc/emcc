@@ -5,6 +5,7 @@ import dev.emcc.plugins.fmv.out.OutputWorker;
 import dev.emcc.plugins.fmv.transport.LinkWorker;
 import dev.emcc.plugins.fmv.transport.TransportMsg;
 import dev.emcc.sdk.Cancellable;
+import dev.emcc.sdk.Permissions;
 import dev.emcc.sdk.Plugin;
 import dev.emcc.sdk.PluginContext;
 import dev.emcc.sdk.http.Endpoint;
@@ -47,6 +48,10 @@ public final class FmvPlugin implements Plugin {
     outputs = OutputWorker.spawn(context, now, links);
     // The panel's list: every logged-in user may read it; watching needs the permission, which the stream endpoint checks (F7).
     context.endpoints().register(Endpoint.get("/streams"), links, LinkWorker::streams);
+    // The WMS source's drawn fields (M10 F9): admins only, and the server asked is the saved one, never one from the request (ADR-0030)
+    context.endpoints().register(Endpoint.post("/wms/capabilities").requires(Permissions.SETTINGS_ADMIN)
+        .timeout(OutputWorker.CAPABILITIES_TIMEOUT.plusSeconds(5)), outputs, OutputWorker::capabilities);
+    context.endpoints().register(Endpoint.get("/wms/source").requires(Permissions.SETTINGS_ADMIN), outputs, OutputWorker::source);
   }
 
   @Override

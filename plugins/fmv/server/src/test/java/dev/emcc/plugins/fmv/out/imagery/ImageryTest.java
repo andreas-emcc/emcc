@@ -45,9 +45,15 @@ class ImageryTest {
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("\"licence\": \"CC0 1.0\",", ""))).hasMessageContaining("licence");
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("\"source\": \"Lantmäteriet, historical orthophotos\",", "")))
         .hasMessageContaining("source");
+    // criterion 48: the folder's sets keep their rule though a WMS may go without them (ADR-0058 point 4)
+    assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("\"licence\": \"CC0 1.0\"", "\"licence\": \"\""))).hasMessageContaining("licence");
+    assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("\"source\": \"Lantmäteriet, historical orthophotos\"", "\"source\": \" \"")))
+        .hasMessageContaining("source");
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("t-0-0.png", "../t-0-0.png"))).hasMessageContaining("inside");
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("t-0-0.png", "C:/t.png"))).hasMessageContaining("inside");
-    assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("t-0-0.png", "t.tif"))).hasMessageContaining(".png");
+    assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("t-0-0.png", "t.bmp"))).hasMessageContaining(".png");
+    // a GeoTIFF with corners: its place comes from the file (M10 F8)
+    assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("t-0-0.png", "t.tif"))).hasMessageContaining("come from the file");
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("EPSG:3006", "EPSG:3857"))).hasMessageContaining("crs");
     assertThatThrownBy(() -> ImagerySet.parse("x", SET.replace("[617760, 6918345]", "[616000, 6918345]"))).hasMessageContaining("west");
   }

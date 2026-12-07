@@ -87,6 +87,11 @@ class SenderTest {
     return detection(at, "10061500310000000000", null, null, UNCLASSIFIED); // land equipment, wheeled
   }
 
+  /** A wheeled vehicle at 10 m/s eastwards: a report with a radial speed, which the four uncertainties need. */
+  static ChannelItem.Detection moving(Position at) {
+    return detection(at, "10061500310000000000", 10.0, 90.0, UNCLASSIFIED);
+  }
+
   static ChannelItem.SensorReport dwell(Instant time, Geometry area, List<ChannelItem.Detection> detections) {
     return new ChannelItem.SensorReport(SENSOR, PLATFORM, time, area, detections);
   }
@@ -186,7 +191,7 @@ class SenderTest {
   @Test
   void criterion17_theSensorsNameAndValuesInTheFormatsUnits() {
     Position at = fromPlatform(90, 60_000);
-    Sender.Result r = sender().dwell(dwell(SENSOR, START, sector(), List.of(vehicle(at), vehicle(fromPlatform(70, 40_000))), spaning("Spaning Hög 1")));
+    Sender.Result r = sender().dwell(dwell(SENSOR, START, sector(), List.of(moving(at), moving(fromPlatform(70, 40_000))), spaning("Spaning Hög 1")));
     List<Packet> packets = decode(r);
     assertThat(packets.getFirst().header().platformId()).as("ö as ?, cut to 10").isEqualTo("Spaning H?").isEqualTo(r.platformId());
     JobDefinition job = job(packets);
@@ -201,13 +206,57 @@ class SenderTest {
     assertThat(d.sensorTrack()).as("D15").isCloseTo(45.0, within(0.006));
     assertThat(d.sensorSpeed()).as("D16").isEqualTo(120.0);
     assertThat(d.sensorVerticalVelocity()).as("D17").isEqualTo(0.0);
+    assertThat(d.platformHeading()).as("D21: the platform heads the way it moves").isCloseTo(45.0, within(0.006));
+    assertThat(List.of(d.platformPitch(), d.platformRoll())).as("D22, D23: level, emcc holds neither").containsOnly(0.0);
     assertThat(d.minimumDetectableVelocity()).as("D31").isEqualTo(1.5);
-    assertThat(List.of(d.alongTrackError(), d.crossTrackError(), d.altitudeError())).as("D12 to D14 0, for D32.12 and D32.13").containsOnly(0.0);
+    assertThat(List.of(d.alongTrackError(), d.crossTrackError(), d.altitudeError())).as("D12 to D14 0, for D32.12 to D32.15").containsOnly(0.0);
     assertThat(d.reports()).hasSize(2).allSatisfy(t -> {
       assertThat(t.slantRangeError()).as("D32.12").isEqualTo(20.0);
       assertThat(t.crossRangeError()).as("D32.13").isEqualTo(50.0);
     });
     assertThat(r.notHeld()).isEmpty();
+  }
+
+  @Test
+  void theFourUncertaintiesOfAReportGoTogetherOrNotAtAll() {
+    // AEDP 3.4.32.12 to 3.4.32.15: each "shall be sent with" the other three, D32.14 only with D32.6 and D32.15 only with D32.7
+    // (owner, 2026-11-25: all four, as the accepted recordings send them; a validator named two of four as a fault)
+    Position p60 = fromPlatform(90, 60_000);
+    var still = vehicle(fromPlatform(80, 50_000));
+    var onTheGround = moving(p60);
+    var withAltitude = moving(Position.of(p60.longitude(), p60.latitude(), 12.0));
+    Sender.Result r = sender().dwell(dwell(SENSOR, START, sector(), List.of(still, onTheGround, withAltitude), spaning("Spaning 1")));
+    List<Dwell> dwells = dwells(decode(r));
+    List<TargetReport> reports = dwells.stream().flatMap(d -> d.reports().stream()).toList();
+    assertThat(reports).hasSize(3).allSatisfy(t -> assertThat(List.of(t.slantRangeError() != null, t.crossRangeError() != null,
+        t.heightError() != null, t.radialVelocityError() != null)).as("all four or none").containsOnly(t.slantRangeError() != null));
+    assertThat(reports).filteredOn(t -> t.index() == 0).singleElement().satisfies(t -> {
+      assertThat(t.radialVelocity()).as("no speed: no D32.7, so no D32.15").isNull();
+      assertThat(t.slantRangeError()).as("and none of the four").isNull();
+      assertThat(t.height()).as("no height made up for it").isNull();
+    });
+    assertThat(reports).filteredOn(t -> t.index() == 1).singleElement().satisfies(t -> {
+      assertThat(t.height()).as("D32.6, which D32.14 needs: no altitude, on the ellipsoid").isZero();
+      assertThat(t.slantRangeError()).as("D32.12").isEqualTo(20.0);
+      assertThat(t.crossRangeError()).as("D32.13").isEqualTo(50.0);
+      assertThat(t.heightError()).as("D32.14: the simulator states none").isZero();
+      assertThat(t.radialVelocityError()).as("D32.15: the simulator states none").isEqualTo(0.0);
+    });
+    assertThat(reports).filteredOn(t -> t.index() == 2).singleElement().satisfies(t -> {
+      assertThat(t.height()).as("its own altitude").isEqualTo(12);
+      assertThat(t.heightError()).isZero();
+    });
+    assertThat(dwells).as("reports with the same fields share a segment").hasSize(2);
+    assertThat(r.notHeld()).isEmpty();
+
+    var rangeOnly = new ChannelItem.Sensor("Range only", Duration.ofSeconds(10), 20.0, null, 1.5, 0.9, 45.0, 120.0);
+    Sender.Result one = sender().dwell(dwell(SENSOR, START, sector(), List.of(moving(p60)), rangeOnly));
+    Dwell d = dwells(decode(one)).getFirst();
+    assertThat(d.reports().getFirst().slantRangeError()).as("one of the two alone does not go").isNull();
+    assertThat(d.reports().getFirst().height()).isNull();
+    assertThat(d.alongTrackError()).as("so no D12 to D14 either").isNull();
+    assertThat(job(decode(one)).slantRangeError()).as("J21 still states it").isEqualTo(2_000);
+    assertThat(one.notHeld()).containsExactly("D32.12");
   }
 
   @Test
@@ -234,6 +283,8 @@ class SenderTest {
     assertThat(List.of(job.minimumDetectableVelocity(), job.detectionProbability())).containsOnly(JobDefinition.NONE_8);
     Dwell d = dwells(packets).getFirst();
     assertThat(d.sensorTrack()).isNull();
+    assertThat(List.of(d.platformHeading(), d.platformPitch(), d.platformRoll()))
+        .as("D21 to D23 in every dwell (owner, 2026-11-26): north and level without a direction").containsOnly(0.0);
     assertThat(d.minimumDetectableVelocity()).isNull();
     assertThat(d.alongTrackError()).isNull();
     assertThat(d.reports().getFirst().slantRangeError()).isNull();
@@ -346,6 +397,7 @@ class SenderTest {
     assertThat(d.reports().getFirst().crossRangeError()).as("D32.13 left out").isNull();
     assertThat(d.alongTrackError()).as("no report errors: no D12 to D14").isNull();
     assertThat(d.sensorTrack()).as("no direction: no D15 to D17").isNull();
+    assertThat(List.of(d.platformHeading(), d.platformPitch(), d.platformRoll())).as("D21 to D23 all the same: north, level").containsOnly(0.0);
     assertThat(r.notHeld()).containsExactly("J15", "J21", "D32.12", "D32.13", "J24", "D31");
   }
 
@@ -359,17 +411,22 @@ class SenderTest {
     assertThat(job.minimumDetectableVelocity()).isEqualTo(254);
     assertThat(r.notHeld()).isEmpty();
     var over = new ChannelItem.Sensor("Over", Duration.ofMillis(6_553_600), 655.35, 6_553.6, 25.5, null, null, null);
-    Sender.Result o = sender().dwell(dwell(SENSOR, START, sector(), List.of(vehicle(fromPlatform(90, 60_000))), over));
+    Sender.Result o = sender().dwell(dwell(SENSOR, START, sector(), List.of(moving(fromPlatform(90, 60_000))), over));
     Dwell d = dwells(decode(o)).getFirst();
-    assertThat(d.reports().getFirst().slantRangeError()).as("D32.12 holds 65 535 cm, J21 does not").isEqualTo(655.35);
+    assertThat(d.reports().getFirst().slantRangeError()).as("D32.13 is not held, so D32.12 does not go alone").isNull();
     assertThat(d.minimumDetectableVelocity()).as("D31 holds 255 dm/s, J24 does not").isEqualTo(25.5);
-    assertThat(o.notHeld()).containsExactly("J15", "J21", "D32.13", "J24");
+    assertThat(o.notHeld()).containsExactly("J15", "J21", "D32.12", "D32.13", "J24");
+    var rangeAtItsEdge = new ChannelItem.Sensor("Range", Duration.ofSeconds(10), 655.35, 6_553.5, 1.5, null, null, null);
+    Sender.Result e = sender().dwell(dwell(SENSOR, START, sector(), List.of(moving(fromPlatform(90, 60_000))), rangeAtItsEdge));
+    assertThat(dwells(decode(e)).getFirst().reports().getFirst().slantRangeError()).as("D32.12 holds 65 535 cm, J21 does not").isEqualTo(655.35);
+    assertThat(dwells(decode(e)).getFirst().reports().getFirst().crossRangeError()).as("D32.13 holds 65 535 dm").isEqualTo(6_553.5);
+    assertThat(e.notHeld()).containsExactly("J21");
   }
 
   @Test
   void r3_aCrossRangeErrorOnAnAreaCentredOnTheSensorHasNoAngle_aCircleHasItsHalfwayPoint() {
     var ellipse = new Geometry.Ellipse(Position.of(PLATFORM.longitude(), PLATFORM.latitude()), 100_000, 60_000, 30);
-    Sender.Result r = sender().dwell(dwell(SENSOR, START, ellipse, List.of(vehicle(fromPlatform(90, 50_000))), spaning("Spaning 1")));
+    Sender.Result r = sender().dwell(dwell(SENSOR, START, ellipse, List.of(moving(fromPlatform(90, 50_000))), spaning("Spaning 1")));
     assertThat(job(decode(r)).crossRangeError()).isEqualTo(JobDefinition.NO_CROSS_RANGE_ERROR);
     assertThat(dwells(decode(r)).getFirst().reports().getFirst().crossRangeError()).as("D32.13 is a length: sent").isEqualTo(50.0);
     assertThat(r.notHeld()).containsExactly("J22");
@@ -812,11 +869,18 @@ class SenderTest {
     assertThat(dwells(packets).get(1).reports().getLast().index()).isEqualTo(129);
   }
 
+  /** The report as dwell {@code k} of one long revisit: no new revisit sends the job definition (M10). */
+  static ChannelItem.SensorReport inRevisit(ChannelItem.SensorReport report, int k) {
+    return report.withSequence(new ChannelItem.SensorReport.Sequence(7, k, false));
+  }
+
   @Test
-  void criterion22_aLaterReportWithoutAJobDueIsTheMissionAndTwoDwells() {
+  void criterion22_aLaterReportWithoutAJobOrMissionDueIsItsTwoDwells_theMissionAgainAfter5Seconds() {
     Sender s = segmentsApart(true);
-    s.dwell(dwell(START, sector(), vehicles130()));
-    List<Packet> later = decode(s.dwell(dwell(START.plusSeconds(10), sector(), vehicles130())));
+    s.dwell(inRevisit(dwell(START, sector(), vehicles130()), 0));
+    List<Packet> next = decode(s.dwell(inRevisit(dwell(START.plusSeconds(1), sector(), vehicles130()), 1)));
+    assertThat(next).extracting(p -> p.segments().getFirst().type()).as("M10: no mission packet before every dwell").containsExactly(2, 2);
+    List<Packet> later = decode(s.dwell(inRevisit(dwell(START.plusSeconds(10), sector(), vehicles130()), 2)));
     assertThat(later).extracting(p -> p.segments().getFirst().type()).containsExactly(1, 2, 2);
     assertThat(later).extracting(p -> p.segments().size()).containsOnly(1);
   }
@@ -846,11 +910,11 @@ class SenderTest {
   @Test
   void criterion22_switchingTakesEffectFromTheNextReport() {
     Sender s = segmentsApart(true);
-    assertThat(s.dwell(dwell(START, sector(), vehicles130())).packets()).hasSize(4);
+    assertThat(s.dwell(inRevisit(dwell(START, sector(), vehicles130()), 0)).packets()).hasSize(4);
     s.settings(new Sender.Settings("XN", false, 120, Decoder.MAX_PACKET, UNCLASSIFIED, new ClassificationLimit("NATO", "COSMIC TOP SECRET"),
         LabelRule.NATO, false));
-    assertThat(types(s.dwell(dwell(START.plusSeconds(10), sector(), vehicles130())))).containsExactly(1, 2, 2);
-    assertThat(s.dwell(dwell(START.plusSeconds(20), sector(), vehicles130())).packets()).hasSize(1);
+    assertThat(types(s.dwell(inRevisit(dwell(START.plusSeconds(10), sector(), vehicles130()), 1)))).containsExactly(1, 2, 2);
+    assertThat(s.dwell(inRevisit(dwell(START.plusSeconds(20), sector(), vehicles130()), 2)).packets()).hasSize(1);
   }
 
   /** What a receiver makes of the packets, for criterion 22. */
@@ -941,13 +1005,14 @@ class SenderTest {
   @Test
   void criterion24_aChangedJobAreaSendsAJobDefinitionWithTheNextDwell_noneIsTheBoxRoundTheDwellArea() {
     Sender s = sender();
-    s.dwell(tasked(START, ring(TASKED)));
-    assertThat(types(s.dwell(tasked(START.plusSeconds(10), ring(TASKED))))).as("the same area within 20 s").containsExactly(1, 2);
+    s.dwell(inRevisit(tasked(START, ring(TASKED)), 0));
+    assertThat(types(s.dwell(inRevisit(tasked(START.plusSeconds(10), ring(TASKED)), 1)))).as("the same area within 20 s, in the same revisit")
+        .containsExactly(1, 2);
     List<Position> moved = List.of(Position.of(15.20, 58.40), Position.of(15.60, 58.40), Position.of(15.60, 58.20), Position.of(15.20, 58.20));
-    List<Packet> changed = decode(s.dwell(tasked(START.plusSeconds(20), ring(moved))));
+    List<Packet> changed = decode(s.dwell(inRevisit(tasked(START.plusSeconds(12), ring(moved)), 2)));
     assertThat(changed.getFirst().segments()).extracting(Segment::type).as("a changed area: the job definition again").containsExactly(1, 5, 2);
     assertCorners(job(changed), moved);
-    List<Packet> none = decode(s.dwell(tasked(START.plusSeconds(25), null)));
+    List<Packet> none = decode(s.dwell(inRevisit(tasked(START.plusSeconds(14), null), 3)));
     assertThat(none.getFirst().segments()).extracting(Segment::type).as("no job area any more: changed too").containsExactly(1, 5, 2);
     assertCorners(job(none), DwellArea.box(sector()));
 
@@ -1023,15 +1088,174 @@ class SenderTest {
     assertThat(dwells(decode(s.dwell(dwell(START.plusSeconds(20), sector(), List.of())))).getFirst().revisitIndex()).isEqualTo(1);
   }
 
+  // ------------------------------------------------------------------- M10: output conformance (owner, 2026-11-24)
+  // Two external systems dropped gmti's stream. Each test below is one difference found against the standard's text or the
+  // owner's recordings, by the strict decoder in plugins/gmti/check.
+
+  /** Dwell {@code k} of revisit {@code revisit} from the ground radar, with the sensor's values (errors, track and speed). */
+  static ChannelItem.SensorReport scan(int revisit, int k, boolean last, Instant time, Geometry area, List<ChannelItem.Detection> detections) {
+    return new ChannelItem.SensorReport(SENSOR, GROUND_RADAR, time, area, detections, spaning("Radar 1"))
+        .withSequence(new ChannelItem.SensorReport.Sequence(revisit, k, last));
+  }
+
   @Test
-  void theJobDefinitionGoesFirstAndThenEvery20Seconds() {
+  void m10_aRadialVelocityAlwaysGoesWithAWrapVelocity() {
+    Position at = fromPlatform(90, 60_000);
+    var moving = detection(at, "10061500310000000000", 10.0, 90.0, UNCLASSIFIED); // eastwards, straight away from the platform
+    List<TargetReport> reports = dwells(decode(sender().dwell(dwell(START, sector(), List.of(moving, vehicle(at)))))).stream()
+        .flatMap(d -> d.reports().stream()).toList();
+    assertThat(reports).hasSize(2);
+    assertThat(reports).as("\"If field D32.7 is sent, then field D32.8 shall also be sent\" (AEDP 3.4.32.7), and the other way round")
+        .allSatisfy(r -> assertThat(r.wrapVelocity() != null).isEqualTo(r.radialVelocity() != null));
+    TargetReport withSpeed = reports.stream().filter(r -> r.radialVelocity() != null).findFirst().orElseThrow();
+    assertThat(withSpeed.radialVelocity()).isCloseTo(10.0, within(0.01));
+    assertThat(withSpeed.wrapVelocity()).as("a simulated radar does not alias: the field's largest value, 65 535 cm/s").isEqualTo(655.35);
+  }
+
+  private static boolean holds(List<Position> boundingArea, Geometry dwellArea) {
+    ScannedArea.Box job = ScannedArea.Box.of(boundingArea);
+    ScannedArea.Box dwell = ScannedArea.Box.of(DwellArea.box(dwellArea));
+    double slack = 1e-6; // SA32 and BA32 steps
+    return job.west() <= dwell.west() + slack && job.south() <= dwell.south() + slack && job.east() >= dwell.east() - slack
+        && job.north() >= dwell.north() - slack;
+  }
+
+  @Test
+  void m10_theJobsBoundingAreaIsWhatTheSensorScanned_everyDwellInsideIt_sentAgainWhenItGrows() {
+    List<Geometry.ArcBand> cells = systematicPass(2_000, 5_000); // the demo's radar: rows 2 km deep out to 5 km, 180° to 360°
+    Sender s = segmentsApart(true);
+    int[] jobs = new int[3];
+    List<Position> current = null;
+    List<Position> atSecondPass = null;
+    for (int revisit = 0; revisit < 3; revisit++) {
+      for (int k = 0; k < cells.size(); k++) {
+        Instant time = START.plusMillis(100L * (revisit * cells.size() + k));
+        List<Packet> packets = decode(s.dwell(scan(revisit, k, k == cells.size() - 1, time, cells.get(k), List.of())));
+        JobDefinition job = packets.stream().flatMap(p -> p.segments().stream()).filter(g -> g instanceof JobDefinition).map(g -> (JobDefinition) g)
+            .findFirst().orElse(null);
+        if (job != null) {
+          jobs[revisit]++;
+          current = job.boundingArea();
+          assertThat(packets.getLast().segments().getFirst()).as("the job definition before its dwell").isInstanceOf(Dwell.class);
+          if (revisit == 1 && k == 0) {
+            atSecondPass = current;
+          }
+        }
+        assertThat(k == 0 && job == null).as("revisit %d: the job definition before its first dwell", revisit).isFalse();
+        assertThat(holds(current, cells.get(k))).as("revisit %d, dwell %d lies in the bounding area last sent", revisit, k).isTrue();
+      }
+    }
+    assertThat(jobs[0]).as("the first pass: sent again as the scanned area grows").isGreaterThan(10);
+    // A pass of 318 dwells takes 31.8 s: once known, the area goes with the pass's first dwell and once more after 20 s
+    assertThat(jobs[1]).as("the second pass: the area is known").isEqualTo(2);
+    assertThat(jobs[2]).isEqualTo(2);
+    for (Geometry.ArcBand cell : cells) {
+      assertThat(holds(atSecondPass, cell)).as("the area sent with the second pass holds the whole pass").isTrue();
+    }
+    ScannedArea.Box sent = ScannedArea.Box.of(atSecondPass);
+    assertThat(GROUND_RADAR.latitude()).isNotEqualTo(GROUND_RADAR.longitude());
+    assertThat(sent.north() - sent.south()).as("5 km north and south of the radar, in degrees of latitude").isCloseTo(10.0 / 111.2, within(0.002));
+    assertThat(sent.east()).as("the pass looks west: its east edge is the radar's meridian").isCloseTo(GROUND_RADAR.longitude(), within(0.002));
+    assertThat(sent.west()).isLessThan(GROUND_RADAR.longitude() - 0.07);
+  }
+
+  @Test
+  void m10_theJobDefinitionGoesBeforeTheFirstDwellOfEveryRevisit() {
+    Sender s = sender(); // segments together: the mission in every packet
+    var types = new ArrayList<List<Integer>>();
+    for (int revisit = 0; revisit < 3; revisit++) {
+      for (int k = 0; k < 3; k++) {
+        types.add(types(s.dwell(scan(revisit, k, k == 2, START.plusSeconds(revisit * 3L + k), sector(), List.of()))));
+      }
+    }
+    List<Integer> withJob = List.of(1, 5, 2);
+    List<Integer> without = List.of(1, 2);
+    assertThat(types).as("every recording has the job definition at least once a revisit, long before 30 s")
+        .containsExactly(withJob, without, without, withJob, without, without, withJob, without, without);
+  }
+
+  @Test
+  void m10_withOneSegmentPerPacketTheMissionGoesFirstAndEvery5Seconds_notBeforeEveryDwell() {
+    assertThat(Sender.MISSION_EVERY).isEqualTo(Duration.ofSeconds(5));
+    Sender apart = segmentsApart(true);
+    var missionAt = new ArrayList<Integer>();
+    for (int k = 0; k <= 60; k++) { // a dwell every 0.2 s for 12 s
+      List<Packet> packets = decode(apart.dwell(scan(0, k, false, START.plusMillis(200L * k), sector(), List.of())));
+      assertThat(packets).extracting(p -> p.segments().size()).containsOnly(1);
+      if (packets.getFirst().segments().getFirst() instanceof Mission) {
+        missionAt.add(k);
+      }
+    }
+    assertThat(missionAt).as("at 0, 5 and 10 s").containsExactly(0, 25, 50);
+
+    Sender together = segmentsApart(false);
+    for (int k = 0; k < 10; k++) {
+      assertThat(types(together.dwell(scan(0, k, false, START.plusMillis(200L * k), sector(), List.of())))).as("together: in every packet (Guide A.1.3)")
+          .startsWith(1);
+    }
+  }
+
+  @Test
+  void m10_aChangedMissionGoesAtOnce() {
+    Sender apart = segmentsApart(true);
+    var first = new ChannelItem.Sensor("Radar 1", "ATO-1", Duration.ofSeconds(10), 20.0, 50.0, 1.5, 0.9, 45.0, 120.0);
+    var second = new ChannelItem.Sensor("Radar 1", "ATO-2", Duration.ofSeconds(10), 20.0, 50.0, 1.5, 0.9, 45.0, 120.0);
+    apart.dwell(new ChannelItem.SensorReport(SENSOR, GROUND_RADAR, START, sector(), List.of(), first)
+        .withSequence(new ChannelItem.SensorReport.Sequence(0, 0, false)));
+    List<Packet> next = decode(apart.dwell(new ChannelItem.SensorReport(SENSOR, GROUND_RADAR, START.plusSeconds(1), sector(), List.of(), second)
+        .withSequence(new ChannelItem.SensorReport.Sequence(0, 1, false))));
+    assertThat(next.getFirst().segments().getFirst()).isInstanceOfSatisfying(Mission.class, m -> assertThat(m.missionPlan().trim()).isEqualTo("ATO-2"));
+  }
+
+  @Test
+  void m10_aSensorsDwellsKeepOneMaskButForTheReportBits_emptyOrNot() {
+    Sender s = segmentsApart(true);
+    Position at = Geodesy.direct(Position.of(GROUND_RADAR.longitude(), GROUND_RADAR.latitude()), 90, 60_000);
+    byte[] empty = s.dwell(scan(0, 0, false, START, sector(), List.of())).packets().getLast();
+    byte[] full = s.dwell(scan(0, 1, false, START.plusSeconds(1), sector(), List.of(vehicle(at)))).packets().getLast();
+    // The existence mask: 8 bytes after the packet header (32) and the segment header (5); D2 to D31 are its first 30 bits
+    for (int i = 0; i < 3; i++) {
+      assertThat(empty[37 + i]).as("mask byte %d, D2 to D25", 7 - i).isEqualTo(full[37 + i]);
+    }
+    assertThat(empty[40] & 0xFC).as("D26 to D31").isEqualTo(full[40] & 0xFC);
+    Dwell emptyDwell = dwells(List.of(Decoder.decode(empty).packet())).getFirst();
+    assertThat(emptyDwell.alongTrackError()).as("D12 to D14 in the empty dwell too").isEqualTo(0.0);
+    assertThat(emptyDwell.reports()).isEmpty();
+    assertThat(empty[40] & 0x03).as("no report bits without reports").isZero();
+  }
+
+  @Test
+  void m10_overUdpNoPacketIsLargerThanOneEthernetFrameHolds_andNoReportIsLost() {
+    assertThat(Sender.UDP_PACKET).as("1 500 less the IP header's 20 and the UDP header's 8").isEqualTo(1_472);
+    for (boolean apart : List.of(true, false)) {
+      var settings = new Sender.Settings("XN", false, 120, Sender.UDP_PACKET, UNCLASSIFIED, new ClassificationLimit("NATO", "COSMIC TOP SECRET"),
+          LabelRule.NATO, apart);
+      var result = new Sender(settings, Classifications.nato(), START).dwell(dwell(START, sector(), vehicles130()));
+      assertThat(result.packets()).as("apart %s", apart).allSatisfy(p -> assertThat(p.length).isLessThanOrEqualTo(1_472));
+      List<Dwell> sent = dwells(decode(result));
+      assertThat(sent.stream().mapToInt(d -> d.reports().size()).sum()).isEqualTo(130);
+      assertThat(sent.stream().flatMap(d -> d.reports().stream()).map(TargetReport::index).toList()).as("each report once, in order")
+          .isEqualTo(java.util.stream.IntStream.range(0, 130).boxed().toList());
+    }
+  }
+
+  @Test
+  void theJobDefinitionGoesFirstAndThenEvery20SecondsWithinARevisit() {
     Sender s = sender();
-    assertThat(types(s.dwell(dwell(START, sector(), List.of())))).containsExactly(1, 5, 2);
-    assertThat(types(s.dwell(dwell(START.plusSeconds(10), sector(), List.of())))).containsExactly(1, 2);
-    assertThat(types(s.dwell(dwell(START.plusMillis(19_999), sector(), List.of())))).as("not before 20 s").containsExactly(1, 2);
-    assertThat(types(s.dwell(dwell(START.plusSeconds(20), sector(), List.of())))).as("at 20 s").containsExactly(1, 5, 2);
-    List<Dwell> fifth = dwells(decode(s.dwell(dwell(START.plusSeconds(30), sector(), List.of()))));
-    assertThat(fifth.getFirst().revisitIndex()).as("one revisit per dwell").isEqualTo(4);
+    assertThat(types(s.dwell(inRevisit(dwell(START, sector(), List.of()), 0)))).containsExactly(1, 5, 2);
+    assertThat(types(s.dwell(inRevisit(dwell(START.plusSeconds(10), sector(), List.of()), 1)))).containsExactly(1, 2);
+    assertThat(types(s.dwell(inRevisit(dwell(START.plusMillis(19_999), sector(), List.of()), 2)))).as("not before 20 s").containsExactly(1, 2);
+    assertThat(types(s.dwell(inRevisit(dwell(START.plusSeconds(20), sector(), List.of()), 3)))).as("at 20 s").containsExactly(1, 5, 2);
+  }
+
+  @Test
+  void withoutASequenceEveryDwellIsItsOwnRevisit_soItsJobDefinitionGoesFirst() {
+    Sender s = sender();
+    for (int i = 0; i < 5; i++) {
+      List<Packet> packets = decode(s.dwell(dwell(START.plusSeconds(i), sector(), List.of())));
+      assertThat(packets.getFirst().segments()).extracting(Segment::type).as("dwell %d", i).containsExactly(1, 5, 2);
+      assertThat(dwells(packets).getFirst().revisitIndex()).as("one revisit per dwell").isEqualTo(i);
+    }
   }
 
   // ------------------------------------------------------------------- M9.1: the job definition at least every 20 s (owner ADQ B)
@@ -1040,8 +1264,10 @@ class SenderTest {
   private static List<Instant> jobDefinitions(Duration interval, Duration length) {
     Sender s = sender();
     var times = new ArrayList<Instant>();
+    int k = 0;
     for (Instant t = START; !t.isAfter(START.plus(length)); t = t.plus(interval)) {
-      if (decode(s.dwell(dwell(t, sector(), List.of()))).stream().flatMap(p -> p.segments().stream()).anyMatch(seg -> seg.type() == 5)) {
+      // One long revisit: from M10 a new revisit sends the job definition too
+      if (decode(s.dwell(inRevisit(dwell(t, sector(), List.of()), k++))).stream().flatMap(p -> p.segments().stream()).anyMatch(seg -> seg.type() == 5)) {
         times.add(t);
       }
     }

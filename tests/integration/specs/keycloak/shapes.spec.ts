@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { useTestRealm, withLoginServer } from '../../lib/login';
-import { colourAround, drag, mapCentre, positionAt, settle, userPause } from '../../lib/m0';
+import { colourAround, drag, mapCentre, positionAt, settle, userPause, expectStatus } from '../../lib/m0';
 
 // draw-shapes without objects.edit (docs/plugins/briefs/draw-shapes.md, function 9 and acceptance
 // criterion 12; T-056 part 3) with login against a real Keycloak: the test realm's viewer has no
@@ -70,7 +70,7 @@ test('criterion 12: without objects.edit no shape tool can be used, the hint is 
       await route.fulfill({ response, json: config });
     });
     await page.reload();
-    await expect(page.getByRole('status', { name: 'Live picture' })).toHaveText('Live picture: connected');
+    await expectStatus(page, 'Live picture', 'Live picture: connected');
     await expect(panel.getByText('You may not edit objects')).toHaveCount(0);
     await panel.getByRole('group', { name: 'Shape tools' }).getByRole('button', { name: 'Rectangle', exact: true }).click();
     const centre = await mapCentre(page);

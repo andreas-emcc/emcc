@@ -9,7 +9,7 @@
  * A). A new item lives only in its form until its first Save, which appends it. Rows are kept by the
  * items' stable ids where the list declares `item.id` (CR-0047), else by their places.
  */
-import { Button, Chip, ConfirmDialog, IconButton, itemColumns, itemId, itemName, itemWords, uuidv7, type SettingsSchema } from '@emc2/plugin-sdk';
+import { Button, Chip, ConfirmDialog, IconButton, itemCell, itemId, itemName, itemTableColumns, itemWords, uuidv7, type SettingsSchema } from '@emc2/plugin-sdk';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { LayerCreator } from '../../layers/creator.ts';
@@ -17,6 +17,7 @@ import type { KnownLayers } from '../../layers/known.ts';
 import type { CredentialNames } from './credentials.ts';
 import type { Answer } from './api.ts';
 import type { Drafts } from './drafts.ts';
+import type { DrawnFields } from './form-context.ts';
 import { SettingsForm } from './SettingsForm.tsx';
 import { asObject, cellText, itemDraftKey, itemsOf, newItem } from './items.ts';
 import { emptyOf, labelOf, type Field, type Json, type JsonObject } from './schema.ts';
@@ -40,13 +41,16 @@ export interface ItemListProps {
   readonly layers?: KnownLayers;
   readonly creator?: LayerCreator;
   readonly credentials?: CredentialNames;
+  /** SDK 1.10.0: the fields the plugin draws, in the items' form too. */
+  readonly drawn?: DrawnFields;
 }
 
-export function ItemList({ entryKey, name, list, field, values, drafts, save, layers, creator, credentials }: ItemListProps) {
+export function ItemList({ entryKey, name, list, field, values, drafts, save, layers, creator, credentials, drawn }: ItemListProps) {
   const items = useMemo(() => itemsOf(values, name), [values, name]);
   const rows = items.map((item, i) => itemId(list, item) ?? `@${String(i)}`);
   const words = itemWords(list);
-  const columns = itemColumns(list);
+  // SDK 1.11.0 (CR-0060 part 2): a column may be {label, show}; a cell is "–" where the row's form hides its field
+  const columns = itemTableColumns(list);
   const stateKey = list['x-emc2']?.item?.state;
   const properties = list.items?.properties ?? {};
   const [selected, setSelected] = useState<string | null>(null);
@@ -129,7 +133,8 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
   const head = shownItem === undefined ? null : itemName(list, shownItem, isNew ? items.length : index, !isNew);
   const stateOf = (item: Json | undefined) => {
     const record = asObject(item);
-    return stateKey === undefined || record === null ? null : record[stateKey] === true;
+    // Owner ALS A: a value not stored is the schema's default, as the item's form shows it
+    return stateKey === undefined || record === null ? null : (record[stateKey] ?? properties[stateKey]?.default) === true;
   };
   const chip = (item: Json | undefined) => {
     const on = stateOf(item);
@@ -161,7 +166,7 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
             <thead>
               <tr>
                 <th scope="col">{properties[list['x-emc2']?.item?.name ?? '']?.title ?? 'Name'}</th>
-                {columns.map((c) => <th key={c} scope="col">{properties[c]?.title ?? labelOf(c)}</th>)}
+                {columns.map((c) => <th key={c.key} scope="col">{c.label ?? labelOf(c.key)}</th>)}
                 {stateKey !== undefined && <th scope="col">{properties[stateKey]?.title ?? labelOf(stateKey)}</th>}
               </tr>
             </thead>
@@ -170,7 +175,6 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
                 ...(fresh === null ? [] : [{ item: fresh, row: NEW, label: itemName(list, fresh, items.length, false) }])].map(({ item, row, label }) => {
                 const n = unsaved(row);
                 const current = row === selected;
-                const record = asObject(item) ?? {};
                 return (
                   <tr key={row} data-selected={current ? '' : undefined} data-refused={refused.has(row) ? '' : undefined}
                     onClick={() => { choose(row); }}>
@@ -184,7 +188,7 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
                       {refused.has(row) && <Chip tone="error" label="Not saved" />}
                       </div>
                     </th>
-                    {columns.map((c) => <td key={c}>{cellText(record[c])}</td>)}
+                    {columns.map((c) => <td key={c.key}>{cellText(itemCell(list, c, item) as Json | undefined)}</td>)}
                     {stateKey !== undefined && <td>{chip(item)}</td>}
                   </tr>
                 );
@@ -212,6 +216,7 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
                 key={selected}
                 draftKey={keyOf(selected)}
                 field={field}
+                {...(drawn === undefined ? {} : { drawn })}
                 current={(shownItem ?? {}) as JsonObject}
                 drafts={drafts}
                 at={`/${name}/${String(isNew ? items.length : index)}`}

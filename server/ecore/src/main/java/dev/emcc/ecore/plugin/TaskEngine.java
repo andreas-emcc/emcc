@@ -866,6 +866,13 @@ final class TaskEngine {
       return closeable;
     }
 
+    /** Owner AMK A: what the run has registered so far, a copy taken under its lock; inspected outside it. */
+    List<AutoCloseable> registered() {
+      synchronized (this) {
+        return List.copyOf(closeables);
+      }
+    }
+
     /** Called with the engine's {@code names} held. */
     private boolean adopt(Task child) {
       synchronized (this) {

@@ -119,6 +119,17 @@
   letter-spacing: var(--emc2-label-letter-spacing);
   text-transform: var(--emc2-label-case);
 }
+/* SDK 1.10.0 (CR-0056 addendum): a field's label with `hideLabel`, kept for screen readers only.
+   No look of its own; the same rules as the shell's `.visually-hidden`. Absolute, so it takes no
+   place in the field's gap. */
+.emc2-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .emc2-input {
   box-sizing: border-box;
   height: var(--emc2-size-field);

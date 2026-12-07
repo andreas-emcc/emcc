@@ -194,6 +194,106 @@
     },
     "overlay": {
       "type": "boolean"
+    },
+    "objects": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "symbol",
+          "position",
+          "heading",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "minLength": 36,
+            "maxLength": 36
+          },
+          "symbol": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "standard",
+              "sidc"
+            ],
+            "properties": {
+              "standard": {
+                "type": "string",
+                "enum": [
+                  "APP-6D",
+                  "APP-6E"
+                ]
+              },
+              "sidc": {
+                "type": "string",
+                "pattern": "^[0-9]{20}([0-9]{10})?$",
+                "minLength": 20,
+                "maxLength": 30
+              }
+            }
+          },
+          "position": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              },
+              {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              {
+                "type": "number",
+                "minimum": -1000,
+                "maximum": 20000
+              }
+            ],
+            "items": false
+          },
+          "heading": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMaximum": 360
+          },
+          "label": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "policy",
+              "classification"
+            ],
+            "properties": {
+              "policy": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "classification": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    "modelSoftness": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
     }
   }
 }

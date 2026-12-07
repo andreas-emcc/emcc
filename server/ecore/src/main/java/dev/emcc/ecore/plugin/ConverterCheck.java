@@ -2,6 +2,7 @@ package dev.emcc.ecore.plugin;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,9 +78,26 @@ final class ConverterCheck {
       return new Result(version, missing.isEmpty() ? null : "the converter " + exe + " has no " + String.join(", no ", missing),
           encoderMissing.isEmpty() ? null : "the converter " + exe + " has no " + String.join(", no ", encoderMissing));
     } catch (IOException | RuntimeException e) {
-      String problem = "the converter " + exe + " did not answer: " + ConversionHub.printable(String.valueOf(e.getMessage()));
+      String blocked = blocked(exe, e);
+      String problem = blocked != null ? blocked
+          : "the converter " + exe + " did not answer: " + ConversionHub.printable(String.valueOf(e.getMessage()));
       return new Result("", problem, problem);
     }
+  }
+
+  /**
+   * The owner's AJI A (M10): Windows 11's Smart App Control, on by default on a new install, refuses to start an unsigned
+   * ffmpeg. Java's {@code IOException} then carries Windows' error: {@code CreateProcess error=4551}
+   * (ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION, "An Application Control policy has blocked this file"), or {@code
+   * error=1260} (ERROR_ACCESS_DISABLED_BY_POLICY, a policy such as AppLocker or a software restriction). Said plainly,
+   * with where to read on; {@code null} for any other failure.
+   */
+  static @Nullable String blocked(String exe, Throwable e) {
+    String message = String.valueOf(e.getMessage());
+    if (e instanceof IOException && (message.contains("error=4551") || message.contains("error=1260"))) {
+      return "Windows blocked " + exe + " (Smart App Control or another application control policy); see the readme";
+    }
+    return null;
   }
 
   /** Whether a plain listing (ffmpeg's {@code -bsfs}: a heading, then one name a line) names {@code name}. */
@@ -149,16 +167,21 @@ final class ConverterCheck {
 
   /** Removes a folder of the converter's and what is in it; what cannot be removed stays (logged by the caller). */
   static boolean delete(Path folder) {
+    return remove(folder) == null;
+  }
+
+  /** Removes a folder and what is in it: {@code null} when it is gone, else why not (the exception, never its content). */
+  static @Nullable String remove(Path folder) {
     if (!Files.exists(folder)) {
-      return true;
+      return null;
     }
     try (Stream<Path> all = Files.walk(folder)) {
       for (Path p : all.sorted(Comparator.reverseOrder()).toList()) {
         Files.deleteIfExists(p);
       }
-      return true;
-    } catch (IOException e) {
-      return false;
+      return null;
+    } catch (IOException | UncheckedIOException e) {
+      return e.getClass().getSimpleName();
     }
   }
 }
