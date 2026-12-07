@@ -1,8 +1,8 @@
 # emcc - Extensible Modular Command and Control
 
-**A proof of concept command and control (and simulation) system.** Website: [www.emcc.dev](https://www.emcc.dev)
+**A proof-of-concept command and control (and simulation) system.** Website: [www.emcc.dev](https://www.emcc.dev)
 
-emcc is a web-based proof of concept of a military command and control (C2) system. It shows units, tactical graphics and tracks on a map that every user shares live, and it exchanges objects with other systems. Humans as architects set the goals and requirements. AI agents writes almost all of the code, the tests and the documentation.
+emcc is a web-based proof of concept of a military command and control (C2) system. It shows units, tactical graphics and tracks on a map that every user shares live, and it exchanges objects with other systems. Humans as architects set the goals and requirements. AI agents write almost all of the code, the tests and the documentation.
 
 > **emcc is a proof of concept.** It is not an operational system, it does not protect classified information, and it is not certified for any use. It is not affiliated with or endorsed by NATO, any armed force or any company.
 
@@ -16,12 +16,12 @@ emcc is a web-based proof of concept of a military command and control (C2) syst
 - **Symbols and tactical graphics.** APP-6 unit symbols, and tactical graphics such as boundaries, phase lines, axes of advance, objectives and minefields.
 - **Layers with security labels.** Every layer and object carries a security label according to STANAG 4774.
 - **Links to other systems.** Cursor on Target (CoT) in and out, AIS, ADS-B, GMTI (STANAG 4607), NATO Vector Graphics (NVG) and full motion video (STANAG 4609, in and out), each as a plugin.
-- **A simulator** with routes, convoys, formations, sensors and events, sending its tracks out through the same links, and simulated cameras on its tracks, as on a UAV, whose video emcc draws from orthophotos and height data that you add, and sends as STANAG 4609. A full motion video stream have the possibility to view 3d objects based of other units in the simulation.
+- **A simulator** with routes, convoys, formations, sensors and events, sending its tracks out through the same links, and simulated cameras on its tracks, as on a UAV, whose video emcc draws from orthophotos and height data that you add, and sends as STANAG 4609. A full motion video stream has the possibility to view 3D objects based on other units in the simulation.
 - **Polar maps and military grids:** Web Mercator, Arctic and Antarctic projections; DMS, decimal degrees, UTM/UPS and MGRS.
 - **Terrain:** range and bearing, viewsheds and height maps from DTED height data that you add.
 - **Works without internet.** The browser talks only to the emcc server, and Natural Earth maps ship with the server.
 
-The server is Java 25 with a plain-Java core and a thin Spring Boot edge; the web client is TypeScript with OpenLayers. Everything beyond the core a plugin, built on a Java and a TypeScript plugin SDK.
+The server is Java 25 with a plain-Java core and a thin Spring Boot edge; the web client is TypeScript with OpenLayers. Everything beyond the core is a plugin, built on a Java and a TypeScript plugin SDK.
 
 ## Installation
 
@@ -41,6 +41,20 @@ emcc runs on 64-bit Windows. A release is one zip, and there is nothing to insta
 4. When the server is ready, it prints the line `emcc ready at <address>` (the service writes it to `logs/emcc.log`). Open that address in a browser.
 
 The [Administrators Manual](https://www.emcc.dev/manual/admin/) has the details: [Installation](https://www.emcc.dev/manual/admin/02-00-installation.html), [Starting the server](https://www.emcc.dev/manual/admin/02-02-starting.html) and [The Windows service](https://www.emcc.dev/manual/admin/02-03-service.html).
+
+## Known issues
+
+**Windows blocks the bundled ffmpeg.** On a new Windows 11, Smart App Control is on by default. It blocks the release's `tools\ffmpeg\ffmpeg.exe`, because that file is not signed ("An Application Control policy has blocked this file"), and there is no *Unblock* box to tick. emcc then shows "No encoder installed (Windows blocked tools\ffmpeg\ffmpeg.exe …)" in the Monitor, on the FMV page in Settings and in the UAV simulation panel.
+
+Only two things need ffmpeg: the video of a simulated camera, and the conversion of received MPEG-2 video. Everything else works. To use them on that computer, there are two ways:
+
+1. **Allow it.** Smart App Control cannot allow a single file. It can only be turned off (Windows Security › App & browser control › Smart App Control settings), and Windows cannot turn it on again without a reset of the computer. That is a decision for the computer's owner. Under another application control policy, such as a company's, its admin can allow the file.
+2. **Use your own ffmpeg.** Set `emc2.conversions.ffmpeg` in `settings\emcc.properties` to the full path of your `ffmpeg.exe` (a path that starts with `%emcc%/` is below the emcc folder) and restart the server, or replace `tools\ffmpeg\ffmpeg.exe`. It must be a self-contained (static) build with the `h264_mf` encoder, the `mpeg2video` decoder and the `mpegts` format; a build that has only `libx264` is not enough.
+   - ffmpeg.org publishes no Windows programs itself; its [download page](https://ffmpeg.org/download.html) links to builds by others. The "win64-lgpl" build from [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) (formerly BtbN) has all three; its `bin\ffmpeg.exe` is the file to use.
+   - Those builds are not signed either, so Smart App Control may block them too, unless Microsoft already knows the file. That has not been tested.
+   - A build you download comes under that build's licence: the one checked for emcc was LGPL 3.0 or later. The release's own ffmpeg is LGPL-2.1-or-later.
+
+The Administrators Manual has the details: [Windows blocks ffmpeg](https://www.emcc.dev/manual/admin/02-04-java-ffmpeg.html#windows-blocks-ffmpeg).
 
 ## Login
 
@@ -74,7 +88,7 @@ The agents' setup and the project's working records are not in this repository. 
 
 ## Status
 
-emcc is developed using short sprints (1-2 weeks). The pace is high and there is still common with new functionality that requires rewriting of plugins that should be unrelated. The goal is to have a fixed SDK/API for plugins that is rarely changed, but right now new functionality may impose new requirements for plugins.
+emcc is developed using short sprints (1-2 weeks). The pace is high, and it is still common that new functionality requires rewriting of plugins that should be unrelated. The goal is to have a fixed SDK/API for plugins that is rarely changed, but right now new functionality may impose new requirements for plugins.
 
 ## Licence
 
@@ -84,45 +98,45 @@ Security: see [SECURITY.md](SECURITY.md).
 
 ## Future work
 
-I have lots of ideas that are piled up in my own backlog. This is a few of them that will be implemented in future milestones.
+I have lots of ideas that are piled up in my own backlog. These are a few of them that will be implemented in future milestones.
 
-- Visualization of weather based of Grib-files
-- A scenario engine that will extends the simulation functionality by introducing the concept of injects and follow ups of the scenario progress
-- Implementation of JISR-specifications from AEDP-17 and 18
+- Visualization of weather based on GRIB files
+- A scenario engine that will extend the simulation functionality by introducing the concept of injects and follow-ups of the scenario progress
+- Implementation of JISR specifications from AEDP-17 and 18
 - HLA implementation to be able to participate in a simulation federation
 - WFS support
 - Synchronization of data between emcc servers, aka clustering
 - Storing and analysing historical data
-- Load testing functionality (a ramp up generation mechanism for creating simulated data to send to external systems)
-- Orbat-handling
+- Load testing functionality (a ramp-up generation mechanism for creating simulated data to send to external systems)
+- ORBAT handling
 - Holdings for units (nominal and actual)
-- Implementation of Mavlink protocol for external applications to control simulated drones
-- Built in XMPP chat supporting Stanag 4774 and 4778
+- Implementation of the MAVLink protocol for external applications to control simulated drones
+- Built-in XMPP chat supporting STANAG 4774 and 4778
 - 3D view (mostly for the wow effect in demos...)
 - Support for using a local LLM to control emcc and analyse data stored
-- Support for forms based creation of XML-messages
-- An interface that will allow external tools to control emcc as if they were operators. To be able to create large scale scenarion
+- Support for forms-based creation of XML messages
+- An interface that will allow external tools to control emcc as if they were operators, to be able to create large-scale scenarios
 - And more...
 
 ## Q and A
 
 - Q: This looks really cool. Why should I pay for a real C2 system when this is free?
-- A: Well, looks is not everything. emcc is still miles away from being fully functional and most of all it lacks validation. While verification is possible to do quite well with AI agents controled by humans with domain knowledge, validation is lacking. So still, the C2 applications from the big suppliers have more functions and is more tested.
+- A: Well, looks are not everything. emcc is still miles away from being fully functional and most of all it lacks validation. While verification is possible to do quite well with AI agents controlled by humans with domain knowledge, validation is lacking. So still, the C2 applications from the big suppliers have more functions and are more tested.
 
-- Q: You know, extensible and modular is basically the same thing... So why call it Extensible Modular Command and Control?
-- A: Well, it is really really extensible... and modular... The aim is to make it so that plugins can change be 100% developed by third parties and that they can add functionality way beyond what is included in the base package
+- Q: You know, extensible and modular are basically the same thing... So why call it Extensible Modular Command and Control?
+- A: Well, it is really really extensible... and modular... The aim is to make it so that plugins can be 100% developed by third parties and that they can add functionality way beyond what is included in the base package.
 
-- Q: You seem to have put quite some work into this and it is released as open source. Are you expecting to make some money of this?
+- Q: You seem to have put quite some work into this and it is released as open source. Are you expecting to make some money from this?
 - A: Money was never the driver. It started as a passion project used as a vessel to learn more about how to use agentic coding.
 
 - Q: I have an idea for a really good function that would suit emcc. How do I get that function into emcc?
-- A: You basically have 3 options. 1. Do it yourself. The source code is open and there is a plugin framework that suits well for adding new functionality. 2. Send the idea to me. If it is something I feel would benefit emcc i may implement it. 3. If you send me the idea and I think it is not beneficial for emcc in a broader context, it will not be a prioritized task. In that case, a business deal can be made to have it implemented. Either only for you, or as a part of emcc on github. Look, there is a small chance for me to make money of this.
+- A: You basically have 3 options. 1. Do it yourself. The source code is open and there is a plugin framework that is well suited for adding new functionality. 2. Send the idea to me. If it is something I feel would benefit emcc, I may implement it. 3. If you send me the idea and I think it is not beneficial for emcc in a broader context, it will not be a prioritized task. In that case, a business deal can be made to have it implemented. Either only for you, or as a part of emcc on GitHub. Look, there is a small chance for me to make money from this.
 
-- Q: If I send you some non-public Nato specifications, can you implement a plugin only for me?
-- A: DO NOT send me any documents or specifications that are classified in any way. That also includes documents with classification that is Nato Unclassified. I work only with unmarked or public documents for legal reasons.
+- Q: If I send you some non-public NATO specifications, can you implement a plugin only for me?
+- A: DO NOT send me any documents or specifications that are classified in any way. That also includes documents with a classification that is NATO Unclassified. I work only with unmarked or public documents for legal reasons.
 
-- Q: We have some classified Nato specifications we want to have implemented in emcc, how do we do that?
-- A: The only way is for you to do it yourself as an own plugin. Take a look at the plugin documentation and have a go at it
+- Q: We have some classified NATO specifications we want to have implemented in emcc, how do we do that?
+- A: The only way is for you to do it yourself as your own plugin. Take a look at the plugin documentation and have a go at it.
 
 ## Sources
 
