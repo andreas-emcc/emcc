@@ -1,24 +1,31 @@
 package dev.emcc.plugins.fmv.out.wms;
 
+import dev.emcc.plugins.fmv.out.geo.WebMercator;
+import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.PluginLog;
+import dev.emcc.sdk.cache.CacheResult;
+import dev.emcc.sdk.cache.PluginCache;
 import dev.emcc.sdk.document.DocumentResult;
 import dev.emcc.sdk.document.Documents;
 import dev.emcc.sdk.http.HttpCall;
 import dev.emcc.sdk.http.HttpResult;
 import dev.emcc.sdk.http.OutboundHttp;
 import dev.emcc.sdk.json.JsonArray;
-import dev.emcc.sdk.json.JsonNumber;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.json.JsonString;
 import dev.emcc.sdk.json.JsonValue;
 import dev.emcc.sdk.worker.WorkerRef;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +33,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -33,50 +41,41 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * {@code fmv}'s WMS tiles and their cache (brief section 10.5 point 17 and section 11 function 32;
- * ADR-0058 point 4, ADR-0059 point 8), the output worker's helper. A tile a link wants is looked up
- * in the plugin's documents first; one that is not kept is fetched through the SDK's outbound HTTP
- * from the admin's server, at most {@link #MAX_IN_FLIGHT} at a time and {@link #MAX_PER_SECOND} a
- * second (O7). A kept tile of another server, layer or format is used, and fetched again when it can
- * be (owner, 2026-11-17).
+ * {@code fmv}'s WMS tiles and their cache (brief section 10.5 point 17, section 11 function 32 and
+ * section 13 functions 46 to 50; ADR-0058 point 4, ADR-0059 point 8), the output worker's helper. A
+ * tile a link wants is looked up in the plugin cache first; one that is not kept is fetched through
+ * the SDK's outbound HTTP from the admin's server, at most the setting's requests at a time (function
+ * 46) and {@link #MAX_PER_SECOND} a second (O7). A kept tile of another server, layer or format is
+ * used, and fetched again when it can be (owner, 2026-11-17).
  *
- * <p><b>Blocks</b> (M10, function 32): the tiles of one block of {@link WmsGrid#BLOCK} × {@link
- * WmsGrid#BLOCK} grid tiles share one document ({@link WmsGrid#blockKey}), at most {@link
- * #MAX_TILES} tiles in at most {@link #MAX_BLOCKS} documents, the least recently used tiles removed
- * first until both hold. A block is rewritten whole when a tile is added; a removed tile leaves the
- * index at once and its block at the block's next write, and a block left without tiles is deleted.
- * A block over the document limit drops its own least recently used tiles; a tile too large for an
- * empty block is not kept and is counted. Reads and writes of one block go one at a time.
+ * <p><b>The plugin cache</b> (SDK 1.13.0, CR-0062; function 50): the tiles of one block of {@link
+ * WmsGrid#BLOCK} × {@link WmsGrid#BLOCK} grid tiles share one cache entry under the block's key
+ * ({@link WmsGrid#blockKey}), packed as {@link #encode} writes it, at most {@link
+ * PluginCache#MAX_ENTRY_BYTES}. The cache's size is the setting's ({@link
+ * WmsSettings#cacheMegabytes}), given to ECore with {@code limit}; ECore removes the least recently
+ * used blocks past it, and {@code fmv} removes nothing for the size. Every look-up reads its block
+ * from the cache (owner, in PCA-fmv's session, 2026-12-08), so each use counts in ECore's order; a
+ * block's content stays in memory only for its next write, so a block filled tile by tile is not read
+ * again for each. A block over the entry limit drops its own least recently used tiles; a tile too
+ * large for an empty block is not kept and is counted. Reads and writes of one block go one at a time.
  *
- * <p><b>The index</b>: the documents cannot be listed, so the tiles and their order of use live in
- * one more document, {@link #INDEX_KEY}, outside the prefix, written at most every {@link
- * #INDEX_EVERY}. A tile not in it is fetched; a block's tiles not in it are dropped at the block's next
- * write. An index of 1.9.0 (one tile a document) names its documents, which are deleted at the first
- * start. An index that cannot be read makes every look-up read its block, and the block's tiles are
- * taken in. Pure worker code: it never blocks, and every answer comes back as a message.
+ * <p><b>The move</b> (function 50): the tiles' documents of M11's F2 and before, named by the index
+ * document {@link #OLD_INDEX_KEY}, are deleted at the first start, then the index; nothing is copied.
+ * Without the plugin cache (an ECore before the CDA's part) tiles are fetched and drawn, not kept.
+ * Pure worker code: it never blocks, and every answer comes back as a message.
  *
  * @param <M> the worker's message type
  */
 public final class WmsCache<M extends Message> {
 
-  /** The most tiles kept (function 32). */
-  public static final int MAX_TILES = 9_000;
-
-  /** The most block documents (function 32): of the 1 000 a plugin may keep, the rest for the index and {@code fmv}'s others. */
-  public static final int MAX_BLOCKS = 950;
-
   /**
-   * The largest tile fetched: 1 MiB, so that a large PNG tile of 512 pixels is drawn; one over about
-   * 760 KiB does not fit a block as base64 and is not kept (owner, 2026-11-24, in PCA-fmv's session;
-   * section 10.5 point 17 said 512 KiB).
+   * The largest tile fetched: 1 MiB, so that a large PNG tile of 512 pixels is drawn (owner,
+   * 2026-11-24, in PCA-fmv's session; section 10.5 point 17 said 512 KiB).
    */
   public static final int MAX_TILE_BYTES = 1024 * 1024;
 
-  /** The largest block document, as this class counts it: below the SDK's limit by a margin. */
-  public static final int MAX_BLOCK_BYTES = Documents.MAX_DOCUMENT_BYTES - 4 * 1024;
-
-  /** Requests at a time (O7). */
-  public static final int MAX_IN_FLIGHT = 4;
+  /** The largest block entry: the plugin cache's. */
+  public static final int MAX_BLOCK_BYTES = PluginCache.MAX_ENTRY_BYTES;
 
   /** Requests a second (O7). */
   public static final int MAX_PER_SECOND = 20;
@@ -84,29 +83,49 @@ public final class WmsCache<M extends Message> {
   /** Each request's timeout. */
   public static final Duration TIMEOUT = Duration.ofSeconds(10);
 
-  /** The document of the tiles and their order of use; outside {@link WmsGrid#PREFIX}, so no other document starts with it. */
-  public static final String INDEX_KEY = "wms-cache-index";
+  /** The index document of the tiles' documents before the plugin cache (M9 to M11's F2): deleted by the move. */
+  public static final String OLD_INDEX_KEY = "wms-cache-index";
 
-  /** The index is written at most this often while it has changed. */
-  public static final Duration INDEX_EVERY = Duration.ofSeconds(30);
+  /** The cache's usage is asked at most this often (function 50), and after a change of its size. */
+  public static final Duration USAGE_EVERY = Duration.ofMinutes(1);
 
-  /** The blocks whose content stays in memory between writes (at most about 1 MiB each), so a block filled tile by tile is not read again for each. */
+  /** The blocks whose content stays in memory between writes (at most 4 MiB each), the least recently used freed first. */
   public static final int HELD_BLOCKS = 16;
 
-  /** The index's and the blocks' format; 1.9.0's index had none. */
-  public static final int VERSION = 2;
+  /** The block entry's format: its first four bytes. */
+  static final int MAGIC = 0x464D5642; // "FMVB"
 
-  /** Which call a document answer belongs to. */
+  /** The block entry's version; the documents' blocks of M10 and M11's F2 were 2. */
+  static final int VERSION = 3;
+
+  /** Why no tile is kept: the ECore gives no plugin cache (function 50). */
+  public static final String NO_CACHE = "no plugin cache in this ECore";
+
+  /** Why no tile is kept: the cache refused a put at the drive's reserve (function 50, APQ A). */
+  public static final String DRIVE_RESERVE = "the drive is nearly full";
+
+  /** Which call an answer belongs to. */
   public enum Op {
+    /** A block read from the cache. */
     GET,
+    /** A block written to the cache. */
     PUT,
-    DELETE,
-    INDEX_GET,
-    INDEX_PUT
+    /** The cache's size given. */
+    LIMIT,
+    /** The cache's usage asked. */
+    USAGE,
+    /** The move: the old index read. */
+    OLD_INDEX,
+    /** The move: an old tile document deleted. */
+    OLD_DELETE,
+    /** The move: the old index deleted. */
+    OLD_INDEX_DELETE
   }
 
   /** Wraps the answers as the worker's messages. */
   public interface Wrap<M> {
+    M cache(Op op, String key, CacheResult result);
+
     M document(Op op, String key, DocumentResult result);
 
     M fetched(String key, HttpResult result);
@@ -141,47 +160,56 @@ public final class WmsCache<M extends Message> {
     }
   }
 
-  /** A kept tile: its block, column and row. */
-  private record Ref(String block, int column, int row) {
-    long place() {
-      return place(column, row);
+  /**
+   * A kept tile as its block holds it: its place, when it was fetched, the server, layer, format,
+   * source and licence it came from, and its image.
+   */
+  public record Kept(int column, int row, long fetched, String url, String layer, String format, String source, String licence, Bytes image) {
+    /** Its bytes in the block entry. */
+    public int bytes() {
+      return 4 + 4 + 8 + text(url) + text(layer) + text(format) + text(source) + text(licence) + 4 + image.size();
     }
 
-    static long place(int column, int row) {
-      return ((long) column << 32) | (row & 0xFFFF_FFFFL);
+    public String server() {
+      return url + " " + layer + " " + format;
+    }
+
+    private static int text(String s) {
+      return 4 + s.getBytes(StandardCharsets.UTF_8).length;
     }
   }
 
-  /** One block document and what waits on it. */
+  /** One block entry and what waits on it. */
   private static final class Block {
     final String key;
-    /** The index's tiles in it. */
-    int tiles;
-    /** Whether a document is kept under the key. */
-    boolean stored;
-    /** The document's tiles by place, while something needs them. */
-    @Nullable Map<Long, JsonObject> content;
+    /** Its tiles by place, the least recently used first, while something needs them; null when not known. */
+    @Nullable LinkedHashMap<Long, Kept> content;
+    /** The content before the write under way, restored when the cache refuses it. */
+    @Nullable LinkedHashMap<Long, Kept> before;
     /** Tiles to add at the next write, by place. */
-    final Map<Long, JsonObject> adds = new LinkedHashMap<>();
-    /** The wants' tile keys waiting for the content. */
+    final Map<Long, Kept> adds = new LinkedHashMap<>();
+    /** The wants' tile keys waiting for the block's read. */
     final Set<String> lookups = new LinkedHashSet<>();
     /** A read or a write is under way. */
     boolean busy;
+    /** Its grid, for its header: from its entry or its first tile added (in EPSG:3857 its level's, M11). */
+    @Nullable WmsGrid grid;
     /** The tiles the write under way adds. */
-    Set<Long> adding = Set.of();
+    int adding;
 
     Block(String key) {
       this.key = key;
     }
   }
 
-  private enum IndexState {
+  private enum MoveState {
     NOT_ASKED,
-    LOADING,
-    LOADED
+    DELETING,
+    DONE
   }
 
   private final Documents documents;
+  private final @Nullable PluginCache cache;
   private final OutboundHttp http;
   private final WorkerRef<M> self;
   private final Wrap<M> wrap;
@@ -191,21 +219,10 @@ public final class WmsCache<M extends Message> {
 
   private WmsSettings settings = WmsSettings.OFF;
   private WmsGrid grid = WmsSettings.OFF.grid();
-  /** The kept tiles' sizes, least recently used first. */
-  private final LinkedHashMap<Ref, Integer> index = new LinkedHashMap<>(16_384, 0.75f, true);
   private final Map<String, Block> blocks = new HashMap<>();
   /** The blocks whose content is kept in memory between writes, least recently used first. */
   private final LinkedHashMap<String, Block> held = new LinkedHashMap<>(32, 0.75f, true);
-  /** The blocks with tiles. */
-  private int liveBlocks;
-  private IndexState indexState = IndexState.NOT_ASKED;
-  /** The index could not be read: every look-up reads its block. */
-  private boolean indexLost;
-  private boolean dirty;
-  private Instant written = Instant.EPOCH;
   private final Map<String, Want> wants = new HashMap<>();
-  /** Wants waiting for the index. */
-  private final List<String> waiting = new ArrayList<>();
   private final Deque<String> queue = new ArrayDeque<>();
   private final Deque<Instant> starts = new ArrayDeque<>();
   private int inFlight;
@@ -216,13 +233,33 @@ public final class WmsCache<M extends Message> {
   private long tooLarge;
   private @Nullable String lastFailure;
 
-  public WmsCache(Documents documents, OutboundHttp http, WorkerRef<M> self, Wrap<M> wrap, Supplier<Instant> now, PluginLog log) {
-    this(documents, http, self, wrap, now, log, MAX_BLOCK_BYTES);
+  /** The limit given to the cache, or -1. */
+  private long limitGiven = -1;
+  private boolean usageAsked;
+  private Instant usageAt = Instant.EPOCH;
+  /** The cache's entries and bytes, as its last usage said. */
+  private long usageBlocks;
+  private long usageBytes;
+  /** A put was refused at the drive's reserve, and none has succeeded since. */
+  private boolean atReserve;
+
+  private MoveState move = MoveState.NOT_ASKED;
+  private int moveLeft;
+  private int moved;
+  private boolean moveFailed;
+
+  /**
+   * @param cache the plugin cache, or null when this ECore gives none: tiles are then fetched and not kept
+   */
+  public WmsCache(Documents documents, @Nullable PluginCache cache, OutboundHttp http, WorkerRef<M> self, Wrap<M> wrap, Supplier<Instant> now, PluginLog log) {
+    this(documents, cache, http, self, wrap, now, log, MAX_BLOCK_BYTES);
   }
 
   /** With a smaller block limit, for the tests of a block that is full and of a tile too large to keep. */
-  WmsCache(Documents documents, OutboundHttp http, WorkerRef<M> self, Wrap<M> wrap, Supplier<Instant> now, PluginLog log, int maxBlockBytes) {
+  WmsCache(Documents documents, @Nullable PluginCache cache, OutboundHttp http, WorkerRef<M> self, Wrap<M> wrap, Supplier<Instant> now, PluginLog log,
+      int maxBlockBytes) {
     this.documents = documents;
+    this.cache = cache;
     this.http = http;
     this.self = self;
     this.wrap = wrap;
@@ -233,25 +270,44 @@ public final class WmsCache<M extends Message> {
 
   // ------------------------------------------------------------------- settings and wants
 
-  /** Takes the settings; the first call reads the index. A change forgets the wants (the views plan again). */
+  /**
+   * Takes the settings; the first call starts the move. A change of the source or the grid forgets
+   * the wants (the views plan again); one of the requests at a time applies to the next request
+   * (function 46), and one of the cache's size goes to the cache at once (function 50).
+   */
   public void apply(WmsSettings next) {
-    if (indexState == IndexState.NOT_ASKED) {
-      indexState = IndexState.LOADING;
-      documents.get(INDEX_KEY, self, r -> wrap.document(Op.INDEX_GET, INDEX_KEY, r));
+    if (move == MoveState.NOT_ASKED) {
+      move = MoveState.DELETING;
+      documents.get(OLD_INDEX_KEY, self, r -> wrap.document(Op.OLD_INDEX, OLD_INDEX_KEY, r));
     }
-    if (!next.equals(settings)) {
-      Reason r = reason;
-      if (r != null) {
-        log.info("WMS: the settings changed; \"{}\" (since {}) no longer applies", r.text(), r.sinceText());
-        reason = null;
-      }
+    if (next.sameSource(settings)) {
       settings = next;
-      grid = next.grid();
-      wants.clear();
-      waiting.clear();
-      queue.clear();
-      lastFailure = null;
+      giveLimit();
+      pump(); // more at a time start now (function 46)
+      return;
     }
+    Reason r = reason;
+    if (r != null) {
+      log.info("WMS: the settings changed; \"{}\" (since {}) no longer applies", r.text(), r.sinceText());
+      reason = null;
+    }
+    settings = next;
+    grid = next.grid();
+    wants.clear();
+    queue.clear();
+    lastFailure = null;
+    giveLimit();
+  }
+
+  /** Gives the cache the setting's size when it has not had it: at the start and at once on a change (function 50). */
+  private void giveLimit() {
+    PluginCache c = cache;
+    long bytes = settings.cacheBytes();
+    if (c == null || bytes == limitGiven) {
+      return;
+    }
+    limitGiven = bytes;
+    c.limit(bytes, self, r -> wrap.cache(Op.LIMIT, "", r));
   }
 
   // ------------------------------------------------------------------- why a source does not work (M10's F3)
@@ -357,7 +413,7 @@ public final class WmsCache<M extends Message> {
 
   /** Whether the views plan WMS tiles: when tiles are fetched, or some are kept (they are used while it is off). */
   public boolean active() {
-    return fetching() || (indexState == IndexState.LOADED && (!index.isEmpty() || indexLost));
+    return fetching() || usageBlocks > 0;
   }
 
   /** Whether tiles are fetched now. */
@@ -377,12 +433,14 @@ public final class WmsCache<M extends Message> {
     w.links.add(link);
     wants.put(tile.key(), w);
     List<Outcome> out = new ArrayList<>();
-    if (indexState == IndexState.LOADED) {
-      lookUp(w, out);
-      pump();
+    if (cache == null) {
+      notKept(w);
     } else {
-      waiting.add(tile.key());
+      Block b = blocks.computeIfAbsent(blockKey(tile), Block::new);
+      b.lookups.add(tile.key());
+      process(b, out);
     }
+    pump();
     return out;
   }
 
@@ -399,17 +457,6 @@ public final class WmsCache<M extends Message> {
     }
   }
 
-  private void lookUp(Want w, List<Outcome> out) {
-    Ref ref = ref(w.tile);
-    if (index.get(ref) != null || indexLost) { // used now: not the least recently used while its block is read
-      Block b = blocks.computeIfAbsent(ref.block(), Block::new);
-      b.lookups.add(w.tile.key());
-      process(b, out);
-    } else {
-      notKept(w);
-    }
-  }
-
   private void notKept(Want w) {
     if (fetching()) {
       w.state = State.QUEUED;
@@ -421,121 +468,133 @@ public final class WmsCache<M extends Message> {
 
   // ------------------------------------------------------------------- answers
 
-  /** Takes a document answer. */
-  public List<Outcome> onDocument(Op op, String key, DocumentResult result) {
+  /** Takes a plugin cache answer. */
+  public List<Outcome> onCache(Op op, String key, CacheResult result) {
     List<Outcome> out = new ArrayList<>();
     switch (op) {
-      case INDEX_GET -> loadIndex(result, out);
       case GET -> onRead(key, result, out);
       case PUT -> onWritten(key, result, out);
-      case DELETE -> onDeleted(key, result, out);
-      case INDEX_PUT -> {
-        if (result instanceof DocumentResult.Failed f) {
-          dirty = true; // written again at the next chance
-          log.warn("WMS: the cache's index could not be written: {}", f.reason());
-        }
-      }
+      case LIMIT, USAGE -> onUsage(op, result);
+      default -> { }
     }
     pump();
     return out;
   }
 
-  private void onRead(String key, DocumentResult result, List<Outcome> out) {
+  /** Takes a document answer: the move's. */
+  public void onDocument(Op op, String key, DocumentResult result) {
+    switch (op) {
+      case OLD_INDEX -> onOldIndex(result);
+      case OLD_DELETE -> onOldDeleted(key, result);
+      case OLD_INDEX_DELETE -> onOldIndexDeleted(result);
+      default -> { }
+    }
+  }
+
+  private void onRead(String key, CacheResult result, List<Outcome> out) {
     Block b = blocks.get(key);
     if (b == null || !b.busy) {
       return;
     }
     b.busy = false;
-    if (result instanceof DocumentResult.Failed f) {
-      readFailed(b, f.reason(), out);
-      return;
-    }
-    Map<Long, JsonObject> content = new LinkedHashMap<>();
-    if (result instanceof DocumentResult.Found f) {
-      b.stored = true;
-      readBlock(key, f.value(), content);
-    } else {
-      b.stored = false;
-    }
-    b.content = content;
-    if (indexLost) {
-      for (var e : content.entrySet()) { // the block's tiles taken in
-        Ref ref = new Ref(key, (int) (e.getKey() >> 32), (int) (long) e.getKey());
-        if (!index.containsKey(ref)) {
-          addTile(b);
-          index.put(ref, Kept.size(e.getValue()));
-          dirty = true;
+    switch (result) {
+      case CacheResult.Found f -> {
+        LinkedHashMap<Long, Kept> content = new LinkedHashMap<>();
+        WmsGrid g = decode(key, f.data(), content);
+        if (g == null) {
+          log.warn("WMS: the block {} in the cache cannot be read; its tiles are fetched again", key);
+        } else if (b.grid == null) {
+          b.grid = g;
         }
+        b.content = content;
       }
-      evict(null, out);
+      case CacheResult.Missing m -> b.content = new LinkedHashMap<>(); // never kept, removed for the size, or lost: fetched (function 50)
+      case CacheResult.Failed f -> {
+        readFailed(b, f.reason() + " (" + f.message() + ")", out);
+        return;
+      }
+      default -> {
+        readFailed(b, "an unexpected answer", out);
+        return;
+      }
     }
+    answer(b, out);
     process(b, out);
   }
 
   /**
-   * A block that could not be read is left as it is kept: its wanted tiles are fetched, still named
-   * by the index, and the tiles to add are not kept (counted), since writing the block without its
-   * content would lose its other tiles. It is read again when next needed.
+   * A block that could not be read: its wanted tiles are fetched, and the tiles to add are not kept
+   * (counted), since writing the block without its content would lose its other tiles. It is read
+   * again when next needed.
    */
   private void readFailed(Block b, String reason, List<Outcome> out) {
     log.warn("WMS: the block {} could not be read: {}", b.key, reason);
     for (String key : b.lookups) {
       Want w = wants.get(key);
-      if (w != null && w.state == State.GETTING && ref(w.tile).block().equals(b.key)) {
+      if (w != null && w.state == State.GETTING && blockKey(w.tile).equals(b.key)) {
         notKept(w);
       }
     }
     b.lookups.clear();
-    for (long place : b.adds.keySet()) {
-      if (index.remove(new Ref(b.key, (int) (place >> 32), (int) place)) != null) {
-        removeTile(b);
-        keepFailed++;
-        dirty = true;
-      }
-    }
+    keepFailed += b.adds.size();
     b.adds.clear();
     b.content = null;
     process(b, out);
   }
 
-  private void onWritten(String key, DocumentResult result, List<Outcome> out) {
+  private void onWritten(String key, CacheResult result, List<Outcome> out) {
     Block b = blocks.get(key);
     if (b == null || !b.busy) {
       return;
     }
     b.busy = false;
-    if (result instanceof DocumentResult.Failed f) {
-      log.warn("WMS: the block {} could not be kept: {}", key, f.reason());
-      for (long place : b.adding) {
-        Ref ref = new Ref(key, (int) (place >> 32), (int) place);
-        if (index.remove(ref) != null) {
-          removeTile(b);
-          keepFailed++;
-          dirty = true;
+    switch (result) {
+      case CacheResult.Written w -> {
+        if (atReserve) {
+          atReserve = false;
+          log.info("WMS: the plugin cache keeps tiles again");
         }
       }
-      b.content = null; // what is kept is not known now: read again before the next write
-    } else {
-      b.stored = true;
+      case CacheResult.Failed f when f.reason() == CacheResult.Reason.DRIVE_RESERVE -> {
+        if (!atReserve) {
+          atReserve = true; // the tile is drawn; nothing more is kept until a put succeeds (function 50, APQ A)
+          log.warn("WMS: not keeping tiles: {}", f.message());
+        }
+        b.content = b.before; // a refused put changes nothing
+      }
+      case CacheResult.Failed f when f.reason() == CacheResult.Reason.TOO_LARGE -> {
+        tooLarge += b.adding;
+        log.warn("WMS: the block {} is larger than the cache's size: {}", key, f.message());
+        b.content = b.before;
+      }
+      case CacheResult.Failed f -> {
+        keepFailed += b.adding;
+        log.warn("WMS: the block {} could not be kept: {}", key, f.message());
+        b.content = null; // what is kept is not known now: read again before the next write
+      }
+      default -> b.content = null;
     }
-    b.adding = Set.of();
+    b.before = null;
+    b.adding = 0;
     process(b, out);
   }
 
-  private void onDeleted(String key, DocumentResult result, List<Outcome> out) {
-    Block b = blocks.get(key);
-    if (b == null || !b.busy) { // a one-tile document of 1.9.0
-      if (result instanceof DocumentResult.Failed f) {
-        log.warn("WMS: the old tile {} could not be removed: {}", key, f.reason());
+  private void onUsage(Op op, CacheResult result) {
+    if (op == Op.USAGE) {
+      usageAsked = false;
+    }
+    switch (result) {
+      case CacheResult.Usage u -> {
+        usageBlocks = u.entries();
+        usageBytes = u.bytes();
+        if (u.driveReserve() && !atReserve) { // ECore's last put was refused at the reserve, e.g. before a restart: said before a put of ours
+          atReserve = true;
+          log.warn("WMS: not keeping tiles: the plugin cache's last put was refused at the drive's reserve");
+        }
       }
-      return;
+      case CacheResult.Failed f -> log.warn("WMS: the plugin cache's {} failed: {}", op == Op.LIMIT ? "size" : "usage", f.message());
+      default -> { }
     }
-    b.busy = false;
-    if (result instanceof DocumentResult.Failed f) {
-      log.warn("WMS: the block {} could not be removed: {}", key, f.reason());
-    }
-    b.stored = false; // not tried again: a failed delete would repeat for ever
-    process(b, out);
   }
 
   /** Takes a fetch's answer. */
@@ -583,14 +642,15 @@ public final class WmsCache<M extends Message> {
 
   // ------------------------------------------------------------------- the tick
 
-  /** Starts queued fetches while there is room, and writes the index when it is due. */
+  /** Starts queued fetches while there is room, and asks the cache's usage when it is due. */
   public void tick() {
     pump();
+    PluginCache c = cache;
     Instant t = now.get();
-    if (dirty && indexState == IndexState.LOADED && Duration.between(written, t).compareTo(INDEX_EVERY) >= 0) {
-      documents.put(INDEX_KEY, indexDocument(), self, r -> wrap.document(Op.INDEX_PUT, INDEX_KEY, r));
-      dirty = false;
-      written = t;
+    if (c != null && !usageAsked && Duration.between(usageAt, t).compareTo(USAGE_EVERY) >= 0) {
+      usageAsked = true;
+      usageAt = t;
+      c.usage(self, r -> wrap.cache(Op.USAGE, "", r));
     }
   }
 
@@ -604,13 +664,13 @@ public final class WmsCache<M extends Message> {
     }
     String url = Objects.requireNonNull(settings.url());
     String layer = Objects.requireNonNull(settings.layer());
-    while (inFlight < MAX_IN_FLIGHT && starts.size() < MAX_PER_SECOND && !queue.isEmpty()) {
+    while (inFlight < settings.requestsAtOnce() && starts.size() < MAX_PER_SECOND && !queue.isEmpty()) {
       String key = queue.poll();
       Want w = wants.get(key);
       if (w == null || w.state != State.QUEUED) {
         continue;
       }
-      HttpCall call = HttpCall.get(grid.getMap(url, layer, settings.format(), w.tile)).header("User-Agent", "emcc-fmv").header("Accept", settings.format())
+      HttpCall call = HttpCall.get(w.tile.grid().getMap(url, layer, settings.format(), w.tile)).header("User-Agent", "emcc-fmv").header("Accept", settings.format())
           .maxResponseBytes(MAX_TILE_BYTES);
       String token = settings.token();
       if (token != null) {
@@ -627,46 +687,35 @@ public final class WmsCache<M extends Message> {
   // ------------------------------------------------------------------- the blocks
 
   /**
-   * Moves a block on: reads it when something needs its content, answers the look-ups, writes the
-   * tiles to add, and deletes it once it has no tiles. One read or write at a time; the answer moves
-   * it on again.
+   * Moves a block on: reads it for its look-ups (every look-up is a read, a use in ECore's order) or
+   * for the tiles to add when its content is not known, answers the look-ups, and writes the tiles to
+   * add. One read or write at a time; the answer moves it on again.
    */
   private void process(Block b, List<Outcome> out) {
-    if (b.busy) {
+    PluginCache c = cache;
+    if (b.busy || c == null) {
       return;
     }
-    if (!b.lookups.isEmpty() || !b.adds.isEmpty()) {
-      if (b.content == null) {
-        if (b.stored || indexLost) {
-          b.busy = true;
-          documents.get(b.key, self, r -> wrap.document(Op.GET, b.key, r));
-          return;
-        }
-        b.content = new LinkedHashMap<>();
-      }
-      answer(b, out);
-      if (!b.adds.isEmpty() && write(b)) {
-        return;
-      }
-    }
-    if (b.tiles > 0) {
-      hold(b);
-      return;
-    }
-    b.content = null;
-    held.remove(b.key);
-    if (b.stored) {
+    if (!b.lookups.isEmpty() || (!b.adds.isEmpty() && b.content == null)) {
       b.busy = true;
-      documents.delete(b.key, self, r -> wrap.document(Op.DELETE, b.key, r));
-    } else {
-      blocks.remove(b.key);
+      c.get(b.key, self, r -> wrap.cache(Op.GET, b.key, r));
+      return;
     }
+    if (!b.adds.isEmpty() && write(b, c)) {
+      return;
+    }
+    hold(b);
   }
 
-  /** Keeps a block's content for its next tile, at most {@link #HELD_BLOCKS} of them, the least recently used freed first. */
+  /**
+   * Keeps a block's content for its next tile, at most {@link #HELD_BLOCKS} of them, an empty one too
+   * (a block read as missing, whose fetched tile comes next); a block whose content is not known and
+   * that has nothing to do is forgotten.
+   */
   private void hold(Block b) {
     if (b.content == null) {
       held.remove(b.key);
+      blocks.remove(b.key);
       return;
     }
     held.put(b.key, b);
@@ -674,36 +723,27 @@ public final class WmsCache<M extends Message> {
       Iterator<Block> it = held.values().iterator();
       Block eldest = it.next();
       it.remove();
-      if (!eldest.busy) {
-        eldest.content = null;
+      if (!eldest.busy && eldest.lookups.isEmpty() && eldest.adds.isEmpty()) {
+        blocks.remove(eldest.key);
       }
     }
   }
 
-  /** Answers the look-ups waiting for a block's content. */
+  /** Answers the look-ups waiting for a block's read; a tile found counts as used in the block's own order. */
   private void answer(Block b, List<Outcome> out) {
-    Map<Long, JsonObject> content = Objects.requireNonNull(b.content);
+    LinkedHashMap<Long, Kept> content = Objects.requireNonNull(b.content);
     for (String key : b.lookups) {
       Want w = wants.get(key);
-      if (w == null || w.state != State.GETTING) {
-        continue;
-      }
-      Ref ref = ref(w.tile);
-      if (!ref.block().equals(b.key)) {
+      if (w == null || w.state != State.GETTING || !blockKey(w.tile).equals(b.key)) {
         continue; // a want of another grid with the same tile key: its own block answers it
       }
-      JsonObject t = content.get(ref.place());
-      Kept k = t == null || !index.containsKey(ref) ? null : Kept.read(t);
+      long place = place(w.tile.column(), w.tile.row());
+      Kept k = content.remove(place);
       if (k == null) {
-        if (index.remove(ref) != null) { // named by the index, not in its block
-          removeTile(b);
-          dirty = true;
-        }
         notKept(w);
         continue;
       }
-      index.get(ref); // used now
-      dirty = true;
+      content.put(place, k); // used now: the block's most recently used tile
       fromCache++;
       out.add(new Outcome.Deliver(w.tile, k.image(), Set.copyOf(w.links), true));
       if (fetching() && !k.server().equals(server(settings))) {
@@ -718,232 +758,186 @@ public final class WmsCache<M extends Message> {
   }
 
   /**
-   * Writes a block whole: its tiles still in the index and the tiles to add, its own least recently
-   * used ones dropped while it is over the limit. Whether a write or a delete was sent.
+   * Writes a block whole: its tiles and the tiles to add, its own least recently used ones dropped
+   * while it is over the entry limit. Whether a write was sent.
    */
-  private boolean write(Block b) {
-    Map<Long, JsonObject> content = Objects.requireNonNull(b.content);
-    Map<Long, JsonObject> next = new LinkedHashMap<>();
-    for (var e : content.entrySet()) {
-      if (index.containsKey(new Ref(b.key, (int) (e.getKey() >> 32), (int) (long) e.getKey()))) {
-        next.put(e.getKey(), e.getValue());
-      }
-    }
+  private boolean write(Block b, PluginCache c) {
+    LinkedHashMap<Long, Kept> content = Objects.requireNonNull(b.content);
+    LinkedHashMap<Long, Kept> next = new LinkedHashMap<>(content);
     Set<Long> adding = new HashSet<>();
     for (var e : b.adds.entrySet()) {
-      if (index.containsKey(new Ref(b.key, (int) (e.getKey() >> 32), (int) (long) e.getKey()))) { // not removed since
-        next.put(e.getKey(), e.getValue());
-        adding.add(e.getKey());
-      }
+      next.remove(e.getKey());
+      next.put(e.getKey(), e.getValue()); // the newest last
+      adding.add(e.getKey());
     }
     b.adds.clear();
     long size = HEADER_BYTES;
-    for (JsonObject t : next.values()) {
-      size += tileBytes(t);
+    for (Kept k : next.values()) {
+      size += k.bytes();
     }
-    if (size > maxBlockBytes) { // the block's own least recently used tiles go until it fits
-      Iterator<Ref> it = index.keySet().iterator();
-      while (size > maxBlockBytes && it.hasNext()) {
-        Ref r = it.next();
-        JsonObject t = r.block().equals(b.key) && next.size() > 1 ? next.remove(r.place()) : null;
-        if (t != null) {
-          size -= tileBytes(t);
-          adding.remove(r.place());
-          it.remove();
-          removeTile(b);
-          dirty = true;
-        }
-      }
+    Iterator<Map.Entry<Long, Kept>> it = next.entrySet().iterator();
+    while (size > maxBlockBytes && next.size() > 1 && it.hasNext()) { // the block's own least recently used tiles go until it fits
+      Map.Entry<Long, Kept> e = it.next();
+      size -= e.getValue().bytes();
+      adding.remove(e.getKey());
+      it.remove();
     }
-    b.content = next;
-    if (next.isEmpty()) {
+    WmsGrid g = b.grid;
+    if (next.isEmpty() || g == null) { // a grid is known for every block with tiles: read or added
       return false;
     }
-    List<JsonValue> tiles = new ArrayList<>(next.values());
-    JsonObject doc = JsonObject.builder()
-        .put("version", JsonNumber.of(VERSION))
-        .put("crs", JsonNumber.of(grid.crs().code()))
-        .put("metresPerPixel", JsonNumber.of(grid.metresPerPixel()))
-        .put("tilePixels", JsonNumber.of(grid.tilePixels()))
-        .put("tiles", new JsonArray(tiles))
-        .build();
-    b.adding = adding;
+    b.before = content;
+    b.content = next;
+    b.adding = adding.size();
     b.busy = true;
-    documents.put(b.key, doc, self, r -> wrap.document(Op.PUT, b.key, r));
+    c.put(b.key, encode(g, next.values()), self, r -> wrap.cache(Op.PUT, b.key, r));
     return true;
   }
 
-  /** A fetched tile is kept in its block, the least recently used tiles removed until the limits hold. */
+  /** A fetched tile is kept in its block (with the plugin cache), or counted when it is too large for an empty block. */
   private void keep(WmsGrid.Tile tile, Bytes image, List<Outcome> out) {
-    JsonObject t = JsonObject.builder()
-        .put("column", JsonNumber.of(tile.column()))
-        .put("row", JsonNumber.of(tile.row()))
-        .put("url", JsonString.of(Objects.requireNonNull(settings.url())))
-        .put("layer", JsonString.of(Objects.requireNonNull(settings.layer())))
-        .put("format", JsonString.of(settings.format()))
-        .put("source", JsonString.of(Objects.requireNonNullElse(settings.source(), ""))) // may be empty (M10's F2)
-        .put("licence", JsonString.of(Objects.requireNonNullElse(settings.licence(), "")))
-        .put("fetched", JsonString.of(now.get().toString()))
-        .put("image", JsonString.of(Base64.getEncoder().encodeToString(image.toArray())))
-        .build();
-    if (HEADER_BYTES + tileBytes(t) > maxBlockBytes) {
+    if (cache == null) {
+      return; // fetched and drawn, not kept (function 50): the WMS line says why
+    }
+    Kept k = new Kept(tile.column(), tile.row(), now.get().toEpochMilli(), Objects.requireNonNullElse(settings.url(), ""),
+        Objects.requireNonNullElse(settings.layer(), ""), settings.format(), Objects.requireNonNullElse(settings.source(), ""), // may be empty (M10's F2)
+        Objects.requireNonNullElse(settings.licence(), ""), image);
+    if (HEADER_BYTES + k.bytes() > maxBlockBytes) {
       tooLarge++;
       log.warn("WMS: the tile {} is too large to keep ({} bytes)", tile.key(), image.size());
       return;
     }
-    Ref ref = ref(tile);
-    Block b = blocks.computeIfAbsent(ref.block(), Block::new);
-    if (index.put(ref, image.size()) == null) {
-      addTile(b);
-    }
-    b.adds.put(ref.place(), t);
-    dirty = true;
-    evict(ref, out);
+    Block b = blocks.computeIfAbsent(blockKey(tile), Block::new);
+    b.grid = tile.grid();
+    b.adds.put(place(tile.column(), tile.row()), k);
     process(b, out);
   }
 
-  /** Removes the least recently used tiles, other than {@code keep}, while there are too many tiles or blocks. */
-  private void evict(@Nullable Ref keep, List<Outcome> out) {
-    while (index.size() > MAX_TILES || liveBlocks > MAX_BLOCKS) {
-      Iterator<Ref> it = index.keySet().iterator();
-      Ref oldest = it.next();
-      if (oldest.equals(keep)) {
-        if (!it.hasNext()) {
+  private static String blockKey(WmsGrid.Tile tile) {
+    return tile.grid().blockKey(tile.column(), tile.row()); // the tile's own grid: in EPSG:3857 its round's level
+  }
+
+  private static long place(int column, int row) {
+    return ((long) column << 32) | (row & 0xFFFF_FFFFL);
+  }
+
+  // ------------------------------------------------------------------- the move (function 50)
+
+  private void onOldIndex(DocumentResult result) {
+    switch (result) {
+      case DocumentResult.Found f -> {
+        List<String> keys = oldKeys(f.value());
+        moveLeft = keys.size();
+        if (keys.isEmpty()) {
+          documents.delete(OLD_INDEX_KEY, self, r -> wrap.document(Op.OLD_INDEX_DELETE, OLD_INDEX_KEY, r));
           return;
         }
-        oldest = it.next();
+        for (String key : keys) {
+          documents.delete(key, self, r -> wrap.document(Op.OLD_DELETE, key, r));
+        }
       }
-      index.remove(oldest);
-      dirty = true;
-      Block ob = Objects.requireNonNull(blocks.get(oldest.block()));
-      ob.adds.remove(oldest.place());
-      removeTile(ob);
-      if (ob.tiles == 0) {
-        process(ob, out); // deleted
+      case DocumentResult.Failed f -> {
+        move = MoveState.DONE;
+        log.warn("WMS: the old tile cache's index could not be read: {}; tried again at the next start", f.reason());
       }
+      default -> move = MoveState.DONE; // nothing to move
     }
   }
 
-  private void addTile(Block b) {
-    if (b.tiles++ == 0) {
-      liveBlocks++;
+  private void onOldDeleted(String key, DocumentResult result) {
+    if (result instanceof DocumentResult.Failed f) {
+      moveFailed = true;
+      log.warn("WMS: the old tile document {} could not be removed: {}", key, f.reason());
+    } else {
+      moved++;
     }
+    if (--moveLeft > 0) {
+      return;
+    }
+    if (moveFailed) { // the index stays, so that the next start removes what is left
+      move = MoveState.DONE;
+      log.warn("WMS: {} old tile documents removed, some not; the rest at the next start", moved);
+      return;
+    }
+    documents.delete(OLD_INDEX_KEY, self, r -> wrap.document(Op.OLD_INDEX_DELETE, OLD_INDEX_KEY, r));
   }
 
-  private void removeTile(Block b) {
-    if (--b.tiles == 0) {
-      liveBlocks--;
+  private void onOldIndexDeleted(DocumentResult result) {
+    move = MoveState.DONE;
+    if (result instanceof DocumentResult.Failed f) {
+      log.warn("WMS: the old tile cache's index could not be removed: {}", f.reason());
+      return;
     }
+    log.info("WMS: the tiles now go into the plugin cache; the {} old tile documents are removed, and their tiles are fetched again as they are used", moved);
   }
 
-  private Ref ref(WmsGrid.Tile tile) {
-    return new Ref(grid.blockKey(tile.column(), tile.row()), tile.column(), tile.row());
-  }
-
-  // ------------------------------------------------------------------- the index
-
-  private JsonObject indexDocument() {
-    List<JsonValue> keys = new ArrayList<>();
-    Map<String, Integer> numbers = new HashMap<>();
-    List<JsonValue> tiles = new ArrayList<>(index.size());
-    for (var e : index.entrySet()) {
-      Ref r = e.getKey();
-      int n = numbers.computeIfAbsent(r.block(), k -> {
-        keys.add(JsonString.of(k));
-        return keys.size() - 1;
-      });
-      tiles.add(JsonArray.of(JsonNumber.of(n), JsonNumber.of(r.column()), JsonNumber.of(r.row()), JsonNumber.of(e.getValue())));
-    }
-    return JsonObject.builder().put("version", JsonNumber.of(VERSION)).put("blocks", new JsonArray(keys)).put("tiles", new JsonArray(tiles)).build();
-  }
-
-  private void loadIndex(DocumentResult result, List<Outcome> out) {
-    if (result instanceof DocumentResult.Found f) {
-      JsonObject doc = f.value();
-      if (doc.get("version") instanceof JsonNumber v && v.doubleValue() == VERSION) {
-        readIndex(doc);
-      } else {
-        dropOldTiles(doc);
-      }
-    } else if (result instanceof DocumentResult.Failed f) {
-      indexLost = true;
-      log.warn("WMS: the cache's index could not be read: {}; each block is read when one of its tiles is wanted", f.reason());
-    }
-    indexState = IndexState.LOADED;
-    evict(null, out);
-    for (String key : waiting) {
-      Want w = wants.get(key);
-      if (w != null && w.state == State.GETTING) {
-        lookUp(w, out);
-      }
-    }
-    waiting.clear();
-  }
-
-  private void readIndex(JsonObject doc) {
-    List<String> keys = new ArrayList<>();
-    if (doc.get("blocks") instanceof JsonArray a) {
+  /**
+   * The documents an old index names: the block documents of M10 and M11's F2 ({@code blocks}), or
+   * 1.9.0's one-tile documents ({@code tiles}, each {@code [key, size]}), those under {@link
+   * WmsGrid#PREFIX} with a sound key. A block document the index does not name stays (function 50).
+   */
+  static List<String> oldKeys(JsonObject index) {
+    Set<String> keys = new LinkedHashSet<>();
+    if (index.get("blocks") instanceof JsonArray a) {
       for (JsonValue v : a.values()) {
-        keys.add(v instanceof JsonString s && WmsGrid.isBlockKey(s.value()) && s.value().length() <= 128 && Documents.KEY_PATTERN.matcher(s.value()).matches()
-            ? s.value() : "");
+        oldKey(v, keys);
       }
     }
-    if (!(doc.get("tiles") instanceof JsonArray tiles)) {
-      return;
-    }
-    for (JsonValue v : tiles.values()) {
-      if (v instanceof JsonArray a && a.size() == 4 && whole(a.get(0)) instanceof Integer n && n < keys.size() && !keys.get(n).isEmpty()
-          && whole(a.get(1)) instanceof Integer c && whole(a.get(2)) instanceof Integer r && a.get(3) instanceof JsonNumber bytes
-          && keys.get(n).endsWith("-b" + c / WmsGrid.BLOCK + "-" + r / WmsGrid.BLOCK)) {
-        Ref ref = new Ref(keys.get(n), c, r);
-        Block b = blocks.computeIfAbsent(ref.block(), Block::new);
-        b.stored = true;
-        if (index.put(ref, (int) Math.max(0, Math.min(MAX_TILE_BYTES, bytes.doubleValue()))) == null) {
-          addTile(b);
+    if (index.get("tiles") instanceof JsonArray a) {
+      for (JsonValue v : a.values()) {
+        if (v instanceof JsonArray t && t.size() == 2) {
+          oldKey(t.get(0), keys);
         }
       }
     }
+    return List.copyOf(keys);
   }
 
-  /** 1.9.0's index names one document a tile: each is deleted, and the cache starts empty (function 32). */
-  private void dropOldTiles(JsonObject doc) {
-    int n = 0;
-    if (doc.get("tiles") instanceof JsonArray tiles) {
-      for (JsonValue v : tiles.values()) {
-        if (v instanceof JsonArray a && a.size() == 2 && a.get(0) instanceof JsonString k && k.value().startsWith(WmsGrid.PREFIX) && !WmsGrid.isBlockKey(k.value())
-            && k.value().length() <= 128 && Documents.KEY_PATTERN.matcher(k.value()).matches()) {
-          String key = k.value();
-          documents.delete(key, self, r -> wrap.document(Op.DELETE, key, r));
-          n++;
-        }
-      }
+  private static void oldKey(JsonValue v, Set<String> keys) {
+    if (v instanceof JsonString s && s.value().startsWith(WmsGrid.PREFIX) && s.value().length() <= 128 && Documents.KEY_PATTERN.matcher(s.value()).matches()) {
+      keys.add(s.value());
     }
-    dirty = true; // the new index replaces the old one
-    if (n == 0) {
-      return;
-    }
-    log.info("WMS: the cache of one tile a document is dropped ({} tiles); they are fetched again as they are used", n);
   }
 
   // ------------------------------------------------------------------- the status
 
-  /** The tiles kept. */
-  public int kept() {
-    return index.size();
+  /** The blocks in the plugin cache, as its last usage said. */
+  public long keptBlocks() {
+    return usageBlocks;
   }
 
-  /** The block documents with tiles. */
-  public int keptBlocks() {
-    return liveBlocks;
-  }
-
-  /** The kept tiles' bytes. */
+  /** The plugin cache's bytes, as its last usage said. */
   public long keptBytes() {
-    long n = 0;
-    for (int b : index.values()) {
-      n += b;
+    return usageBytes;
+  }
+
+  /** Why fetched tiles are not kept now (function 50), or null. */
+  public @Nullable String notKeeping() {
+    return cache == null ? NO_CACHE : atReserve ? DRIVE_RESERVE : null;
+  }
+
+  /**
+   * The tile count (function 50): {@code <size> MB of <limit> kept (<n> blocks)}, then {@code ; not
+   * keeping tiles (<why>)} at the drive's reserve or without the plugin cache, as the web part shows it.
+   */
+  public String keptText() {
+    String why = notKeeping();
+    return String.format(Locale.ROOT, "%.1f", usageBytes / 1_048_576.0) + " MB of " + limitText(settings.cacheMegabytes()) + " kept (" + usageBlocks
+        + (usageBlocks == 1 ? " block)" : " blocks)") + (why == null ? "" : "; not keeping tiles (" + why + ")");
+  }
+
+  /**
+   * A size in MB as the cache size's field shows it (function 48): in GB when it is at least 1 024 MB
+   * and two decimals of GB give it back exactly ({@code 2 GB}, {@code 1.5 GB}), else in MB ({@code 1500 MB}).
+   */
+  public static String limitText(long megabytes) {
+    if (megabytes >= 1024) {
+      BigDecimal gb = BigDecimal.valueOf(megabytes).divide(BigDecimal.valueOf(1024), 2, RoundingMode.HALF_UP);
+      if (gb.multiply(BigDecimal.valueOf(1024)).compareTo(BigDecimal.valueOf(megabytes)) == 0) {
+        return gb.stripTrailingZeros().toPlainString() + " GB";
+      }
     }
-    return n;
+    return megabytes + " MB";
   }
 
   public long fetchedTotal() {
@@ -1018,106 +1012,104 @@ public final class WmsCache<M extends Message> {
     queue.addAll(rest);
   }
 
-  // ------------------------------------------------------------------- helpers
+  // ------------------------------------------------------------------- the block entry
 
-  /** A block document's header, as {@link #jsonBytes} counts it at most. */
-  private static final int HEADER_BYTES = 256;
+  /** A block entry's header: the format, the version, the grid and the tile count. */
+  static final int HEADER_BYTES = 4 + 4 + 4 + 4 + 8 + 4 + 4;
 
-  /** A block's tiles by place, those of its own grid and block whose column and row are sound. */
-  private static void readBlock(String key, JsonObject doc, Map<Long, JsonObject> content) {
-    if (!(doc.get("version") instanceof JsonNumber v) || v.doubleValue() != VERSION || !(whole(doc.get("crs")) instanceof Integer crs)
-        || !(doc.get("metresPerPixel") instanceof JsonNumber mpp) || !(whole(doc.get("tilePixels")) instanceof Integer pixels)
-        || !(doc.get("tiles") instanceof JsonArray tiles)) {
-      return;
+  /**
+   * A block as its cache entry holds it (function 50, packed: owner, in PCA-fmv's session,
+   * 2026-12-08), all numbers big-endian, each text as its UTF-8 bytes' count and the bytes:
+   * {@link #MAGIC}, {@link #VERSION}, the CRS's code, the tile pixels, the metres per pixel, the
+   * Web Mercator level (-1 when none), the tile count; then each tile, the least recently used first:
+   * column, row, when fetched (ms since 1970), url, layer, format, source, licence, the image's
+   * bytes' count and the image.
+   */
+  public static Bytes encode(WmsGrid g, Iterable<Kept> tiles) {
+    int size = HEADER_BYTES;
+    int n = 0;
+    for (Kept k : tiles) {
+      size += k.bytes();
+      n++;
     }
-    for (JsonValue t : tiles.values()) {
-      if (t instanceof JsonObject o && whole(o.get("column")) instanceof Integer c && whole(o.get("row")) instanceof Integer r
-          && WmsGrid.blockKey(crs, mpp.doubleValue(), pixels, c, r).equals(key)) {
-        content.put(Ref.place(c, r), o);
+    ByteBuffer b = ByteBuffer.allocate(size);
+    b.putInt(MAGIC).putInt(VERSION).putInt(g.crs().code()).putInt(g.tilePixels()).putDouble(g.metresPerPixel()).putInt(g.webMercator() ? g.level() : -1).putInt(n);
+    for (Kept k : tiles) {
+      b.putInt(k.column()).putInt(k.row()).putLong(k.fetched());
+      for (String s : List.of(k.url(), k.layer(), k.format(), k.source(), k.licence())) {
+        byte[] t = s.getBytes(StandardCharsets.UTF_8);
+        b.putInt(t.length).put(t);
       }
+      b.putInt(k.image().size()).put(k.image().toArray());
     }
-  }
-
-  /** A whole number of 0 or more that fits an int, or null. */
-  private static @Nullable Integer whole(@Nullable JsonValue v) {
-    if (v instanceof JsonNumber n) {
-      double d = n.doubleValue();
-      if (d >= 0 && d <= Integer.MAX_VALUE && d == Math.rint(d)) {
-        return (int) d;
-      }
-    }
-    return null;
-  }
-
-  /** A tile's bytes in its block, with the comma before it. */
-  private static long tileBytes(JsonObject t) {
-    return jsonBytes(t) + 1;
+    return Bytes.of(b.array());
   }
 
   /**
-   * At least the bytes a value takes as UTF-8 JSON, however it is written: every character outside
-   * ASCII and every control character counted as a six-character escape, every number as 25.
+   * A block entry's tiles by place, in its order, those of its own grid and block that are sound
+   * images; its grid, or null when the entry cannot be read (then no tile is taken).
    */
-  static long jsonBytes(JsonValue v) {
-    return switch (v) {
-      case JsonObject o -> {
-        long n = 2;
-        for (var e : o.members().entrySet()) {
-          n += stringBytes(e.getKey()) + 2 + jsonBytes(e.getValue());
-        }
-        yield n;
+  public static @Nullable WmsGrid decode(String key, Bytes data, Map<Long, Kept> content) {
+    ByteBuffer b = ByteBuffer.wrap(data.toArray());
+    try {
+      if (b.getInt() != MAGIC || b.getInt() != VERSION) {
+        return null;
       }
-      case JsonArray a -> {
-        long n = 2;
-        for (JsonValue e : a.values()) {
-          n += jsonBytes(e) + 1;
+      int code = b.getInt();
+      int pixels = b.getInt();
+      double mpp = b.getDouble();
+      int level = b.getInt();
+      int n = b.getInt();
+      ImagerySet.Crs crs = null;
+      for (ImagerySet.Crs c : ImagerySet.Crs.values()) {
+        if (c.code() == code) {
+          crs = c;
         }
-        yield n;
       }
-      case JsonString s -> stringBytes(s.value());
-      default -> 25;
-    };
+      WmsGrid grid;
+      if (crs == ImagerySet.Crs.EPSG_3857 && level >= WebMercator.MIN_LEVEL && level <= WebMercator.MAX_LEVEL && pixels > 0) {
+        grid = new WmsGrid(crs, pixels, 0, level);
+      } else if (crs != null && crs != ImagerySet.Crs.EPSG_3857 && pixels > 0 && mpp > 0) {
+        grid = new WmsGrid(crs, pixels, mpp);
+      } else {
+        return null;
+      }
+      Map<Long, Kept> tiles = new LinkedHashMap<>();
+      for (int i = 0; i < n; i++) {
+        int column = b.getInt();
+        int row = b.getInt();
+        long fetchedAt = b.getLong();
+        String[] t = new String[5];
+        for (int j = 0; j < t.length; j++) {
+          t[j] = new String(bytes(b, MAX_TEXT_BYTES), StandardCharsets.UTF_8);
+        }
+        Bytes image = Bytes.of(bytes(b, MAX_TILE_BYTES));
+        if (column >= 0 && row >= 0 && grid.blockKey(column, row).equals(key) && isImage(image)) {
+          tiles.put(place(column, row), new Kept(column, row, fetchedAt, t[0], t[1], t[2], t[3], t[4], image));
+        }
+      }
+      content.putAll(tiles);
+      return grid;
+    } catch (BufferUnderflowException | IllegalArgumentException e) {
+      return null;
+    }
   }
 
-  private static long stringBytes(String s) {
-    long n = 2;
-    for (int i = 0; i < s.length(); i++) {
-      char c = s.charAt(i);
-      n += c == '"' || c == '\\' ? 2 : c < 0x20 || c >= 0x80 ? 6 : 1;
-    }
-    return n;
-  }
+  /** The longest text a block entry holds for a tile (an address, a source or a licence). */
+  private static final int MAX_TEXT_BYTES = 64 * 1024;
 
-  /** A kept tile: its image and the server, layer and format it came from. */
-  private record Kept(Bytes image, String server) {
-    static @Nullable Kept read(JsonObject t) {
-      if (!(t.get("image") instanceof JsonString image)) {
-        return null;
-      }
-      byte[] bytes;
-      try {
-        bytes = Base64.getDecoder().decode(image.value());
-      } catch (IllegalArgumentException e) {
-        return null;
-      }
-      if (bytes.length > MAX_TILE_BYTES || !isImage(Bytes.of(bytes))) {
-        return null;
-      }
-      return new Kept(Bytes.of(bytes), text(t, "url") + " " + text(t, "layer") + " " + text(t, "format"));
+  private static byte[] bytes(ByteBuffer b, int max) {
+    int n = b.getInt();
+    if (n < 0 || n > max || n > b.remaining()) {
+      throw new IllegalArgumentException("a length of " + n);
     }
-
-    /** A kept tile's image bytes, from its base64. */
-    static int size(JsonObject t) {
-      return t.get("image") instanceof JsonString s ? (int) Math.min(MAX_TILE_BYTES, s.value().length() / 4L * 3) : 0;
-    }
+    byte[] t = new byte[n];
+    b.get(t);
+    return t;
   }
 
   private static String server(WmsSettings s) {
     return s.url() + " " + s.layer() + " " + s.format();
-  }
-
-  private static String text(JsonObject o, String key) {
-    return o.get(key) instanceof JsonString s ? s.value() : "";
   }
 
   /** A JPEG or a PNG, by its first bytes: a WMS sends an XML exception with status 200. */

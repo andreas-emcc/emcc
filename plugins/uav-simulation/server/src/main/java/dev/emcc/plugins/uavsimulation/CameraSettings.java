@@ -1,5 +1,6 @@
 package dev.emcc.plugins.uavsimulation;
 
+import dev.emcc.plugins.uavsimulation.pose.Command;
 import dev.emcc.plugins.uavsimulation.pose.Frame;
 import dev.emcc.plugins.uavsimulation.pose.Pointing;
 import dev.emcc.plugins.uavsimulation.pose.Pose;
@@ -27,12 +28,12 @@ import org.jspecify.annotations.Nullable;
  * @param point Track a point: the point (longitude, latitude), or {@code null} before one is set
  * @param pointHeight Track a point, and Track an object when the target has no altitude: metres HAE
  * @param target Track an object: the target object's id, or {@code null} before one is chosen
- * @param azimuth Fixed angles: relative to the heading, 0 to below 360
- * @param depression Fixed angles and Sweep: positive down
+ * @param azimuth Fixed angles, and Controlled until its first command: relative to the heading, 0 to below 360
+ * @param depression Fixed angles, Sweep, and Controlled until its first command: positive down
  * @param sectorStart Sweep: the sector's start, 0 to below 360
  * @param sectorEnd Sweep: the sector's end, 0 to below 360, not the start
  * @param sweepRate Sweep: degrees a second
- * @param horizontalFov degrees
+ * @param horizontalFov degrees; a Controlled camera's command replaces it (U13)
  * @param frame the frame's size and rate
  * @param height the camera's height where the platform has no altitude, metres HAE
  * @param mission the Mission, empty for none
@@ -73,7 +74,9 @@ record CameraSettings(
     TRACK_POINT("trackPoint"),
     TRACK_OBJECT("trackObject"),
     FIXED("fixed"),
-    SWEEP("sweep");
+    SWEEP("sweep"),
+    /** M11 (brief function 28): the newest command from the camera-control channel. */
+    CONTROLLED("controlled");
 
     final String json;
 
@@ -134,13 +137,32 @@ record CameraSettings(
     }
   }
 
-  /** The settings as the pose needs them, or {@code null} when the chosen mode lacks a value (B4). */
+  /**
+   * The settings as the pose needs them, or {@code null} when the chosen mode lacks a value (B4). For
+   * the tests of the other modes: Controlled gets its setup before any command here, so the worker
+   * calls {@link #setup(Command)} with the camera's newest command.
+   */
   Pose.@Nullable Setup setup() {
+    return setup(null);
+  }
+
+  /**
+   * The settings as the pose needs them, or {@code null} when the chosen mode lacks a value (B4).
+   *
+   * @param command Controlled: the newest command, whose field of view replaces the setting (U13), or
+   *     {@code null} before the first; ignored in the other modes
+   */
+  Pose.@Nullable Setup setup(@Nullable Command command) {
+    if (mode == Mode.CONTROLLED) {
+      return new Pose.Setup(new Pointing.Controlled(command, azimuth, depression), command == null ? horizontalFov : command.horizontalFov(), frame,
+          height, mission);
+    }
     Pointing pointing = switch (mode) {
       case TRACK_POINT -> point == null ? null : new Pointing.TrackPoint(point.longitude(), point.latitude(), pointHeight);
       case TRACK_OBJECT -> target == null ? null : new Pointing.TrackObject(pointHeight);
       case FIXED -> new Pointing.FixedAngles(azimuth, depression);
       case SWEEP -> new Pointing.Sweep(sectorStart, sectorEnd, sweepRate, depression);
+      case CONTROLLED -> throw new IllegalStateException("Controlled is set up above");
     };
     return pointing == null ? null : new Pose.Setup(pointing, horizontalFov, frame, height, mission);
   }
@@ -194,7 +216,7 @@ record CameraSettings(
     if (m != null) {
       mode = m instanceof JsonString s ? Mode.of(s.value()) : null;
       if (mode == null) {
-        throw new Invalid("mode", "one of trackPoint, trackObject, fixed, sweep");
+        throw new Invalid("mode", "one of trackPoint, trackObject, fixed, sweep, controlled");
       }
     }
     Position point = point(body.get("point"), base.point);

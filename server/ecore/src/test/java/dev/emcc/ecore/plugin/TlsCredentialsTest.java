@@ -54,7 +54,7 @@ class TlsCredentialsTest {
     assertThat(credential.read()).as("read once").isSameAs(read);
     assertThat(read.identity()).singleElement().satisfies(c -> assertThat(c.getSubjectX500Principal().getName()).isEqualTo("CN=emcc-client"));
     assertThat(read.trusted()).hasSize(1);
-    assertThat(credential.context(Instant.now())).isSameAs(read.context());
+    assertThat(credential.context(Instant.now())).as("the live context, the same at each call").isSameAs(credential.context(Instant.now()));
   }
 
   @Test

@@ -5,6 +5,7 @@ import { parseFieldNumber } from '@emc2/plugin-sdk';
 import type { Notification, Unsubscribe, Uuid } from '@emc2/plugin-sdk';
 import { Model } from './model.ts';
 import type { Failure } from './model.ts';
+import { isVehicle } from './picture.ts';
 import type { SimulationPicture } from './picture.ts';
 import type { SimulatorServer } from './server.ts';
 
@@ -20,6 +21,8 @@ export interface PutState {
   /** Whether the dialog is open. */
   readonly open: boolean;
   readonly objects: readonly Uuid[];
+  /** The chosen vehicles the dialog left out (M11, function 53): flown by their MAVLink controller. */
+  readonly leftOut: number;
   readonly route: Uuid | null;
   readonly kind: GroupKind;
   /** As typed, in metres. */
@@ -37,22 +40,31 @@ export class PutOnRouteModel extends Model<PutState> {
     /** Adds the dialog over the map and returns what removes it; called each time it opens. */
     private readonly addDialog: () => Unsubscribe,
   ) {
-    super({ open: false, objects: [], route: null, kind: 'single', spacing: DEFAULT_SPACING, failure: null, busy: false });
+    super({ open: false, objects: [], leftOut: 0, route: null, kind: 'single', spacing: DEFAULT_SPACING, failure: null, busy: false });
   }
 
-  /** From the object action: the chosen objects. The route chosen last stays chosen while it exists. */
-  open(objects: readonly Uuid[]): void {
+  /**
+   * From the object action: the chosen objects. The route chosen last stays chosen while it exists.
+   * A `mavlink` vehicle is left out and counted (function 53): the shell offers the action only when
+   * every chosen object fits it, so a selection with a vehicle still opens the dialog.
+   */
+  open(chosen: readonly Uuid[]): void {
     const routes = this.picture.routes();
     const kept = this.getState().route;
     const route = routes.some((r) => r.object.id === kept) ? kept : (routes[0]?.object.id ?? null);
-    this.update({ open: true, objects, route, failure: null, busy: false });
+    const vehicle = (id: Uuid): boolean => {
+      const object = this.picture.object(id);
+      return object !== undefined && isVehicle(object);
+    };
+    const objects = chosen.filter((id) => !vehicle(id));
+    this.update({ open: true, objects, leftOut: chosen.length - objects.length, route, failure: null, busy: false });
     this.remove ??= this.addDialog();
   }
 
   close(): void {
     this.remove?.();
     this.remove = null;
-    this.update({ open: false, objects: [], failure: null, busy: false });
+    this.update({ open: false, objects: [], leftOut: 0, failure: null, busy: false });
   }
 
   dismissFailure(): void {

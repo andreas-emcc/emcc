@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DISPLAY } from '@emc2/plugin-sdk';
-import type { GraphicRendering, MilSymbol, Position, Uuid } from '@emc2/plugin-sdk';
+import type { DisplaySettings, GraphicRenderRequest, GraphicRendering, MilSymbol, Position, Uuid } from '@emc2/plugin-sdk';
 import { createFakeContext, createFakeSymbolService, fakeGraphicImage } from '@emc2/plugin-sdk/testing';
 import { initialView, MapController } from '../../src/core/controller.ts';
 import type { DrawItem } from '../../src/core/drawData.ts';
 import { registerProjections } from '../../src/core/projections.ts';
 import { DEFAULT_SETTINGS } from '../../src/core/settings.ts';
 import { FakeEngine } from '../fakeEngine.ts';
-import { FakeClock, layer, object, uuid } from '../fixtures.ts';
+import { event, FakeClock, layer, object, uuid } from '../fixtures.ts';
 
 const AXIS: MilSymbol = { standard: 'APP-6D', sidc: '10032500001514030000' };
 const BOUNDARY: MilSymbol = { standard: 'APP-6D', sidc: '10032500001101000000' };
@@ -15,7 +15,7 @@ const FAN: MilSymbol = { standard: 'APP-6D', sidc: '10032500002422000000', modif
 const A = layer(1, 10);
 
 /** A controller on a fake engine, with the fake symbology service; `settle` lets answers and slices run. */
-function setup(service = createFakeSymbolService()) {
+function setup(service = createFakeSymbolService(), display: DisplaySettings = DEFAULT_DISPLAY) {
   const { projections } = registerProjections(DEFAULT_SETTINGS.projections);
   const start = initialView(DEFAULT_SETTINGS, projections);
   if (start === null) throw new Error('no initial view');
@@ -24,7 +24,7 @@ function setup(service = createFakeSymbolService()) {
   const clock = new FakeClock();
   const ctx = createFakeContext({ pluginId: 'map-view-2d' });
   const controller = new MapController({
-    display: DEFAULT_DISPLAY,
+    display,
     engine, settings: DEFAULT_SETTINGS, projections, clock, origin: 'http://127.0.0.1:8080', log: ctx.log,
     notify: (n) => {
       ctx.notify(n);
@@ -135,6 +135,85 @@ describe('tactical graphics in the controller (brief functions 29, 31 and 32)', 
     const drop = dropped as unknown as Position;
     expect(drop[0]).toBeCloseTo(17, 6);
     expect(drop[1]).toBeCloseTo(63, 6);
+  });
+});
+
+describe('the friendly colour of graphics (SDK 1.9.0)', () => {
+  const BLUE = '#0060FF';
+  /** The service paints a friendly graphic the way the symbology renderer is to: black, or blue when asked for blue. */
+  const painting = () => {
+    const service = createFakeSymbolService();
+    const real = service.renderGraphic.bind(service);
+    const requests: GraphicRenderRequest[] = [];
+    service.renderGraphic = async (request) => {
+      requests.push(request);
+      const answer = await real(request);
+      return answer.ok ? { ...answer, lines: answer.lines.map((line) => ({ ...line, color: request.friendlyColour === 'blue' ? BLUE : '#000000' })) } : answer;
+    };
+    return { service, requests };
+  };
+  const colour = (item: Extract<DrawItem, { kind: 'graphic' }> | undefined) => item?.parts?.lines[0]?.color;
+
+  it('a friendly graphic is drawn black by default and blue after the display says blue, and black again after black', async () => {
+    const { service, requests } = painting();
+    const { engine, controller, settle } = setup(service);
+    const o = axisObject(10);
+    controller.listener.snapshot({ layers: [A], objects: [o], sequenceNo: 1 });
+    await settle();
+    expect(colour(graphicItem(engine, o.id))).toBe('#000000');
+    expect(requests.map((r) => r.friendlyColour)).toEqual(['black']);
+    controller.setDisplay({ ...DEFAULT_DISPLAY, friendlyGraphicColour: 'blue' });
+    await settle();
+    expect(colour(graphicItem(engine, o.id))).toBe(BLUE);
+    expect(requests.map((r) => r.friendlyColour)).toEqual(['black', 'blue']);
+    controller.setDisplay({ ...DEFAULT_DISPLAY, friendlyGraphicColour: 'black' });
+    await settle();
+    expect(colour(graphicItem(engine, o.id))).toBe('#000000');
+    expect(requests.map((r) => r.friendlyColour)).toEqual(['black', 'blue', 'black']);
+  });
+
+  it('asks again for no other change of the display, and keeps the drawing meanwhile', async () => {
+    const { service, requests } = painting();
+    const { engine, controller, settle } = setup(service);
+    const o = axisObject(10);
+    controller.listener.snapshot({ layers: [A], objects: [o], sequenceNo: 1 });
+    await settle();
+    controller.setDisplay({ ...DEFAULT_DISPLAY, symbolSize: 40 });
+    await settle();
+    expect(requests).toHaveLength(1);
+    controller.setDisplay({ ...DEFAULT_DISPLAY, symbolSize: 40, friendlyGraphicColour: 'blue' });
+    expect(graphicItem(engine, o.id)?.parts, 'the black drawing stays, not the marker').not.toBeNull();
+    await settle();
+    expect(requests).toHaveLength(2);
+  });
+
+  it('a display that says blue from the start asks in blue, a graphic that has just come too', async () => {
+    const { service, requests } = painting();
+    const { engine, controller, settle } = setup(service, { ...DEFAULT_DISPLAY, friendlyGraphicColour: 'blue' });
+    const first = axisObject(10);
+    controller.listener.snapshot({ layers: [A], objects: [first], sequenceNo: 1 });
+    await settle();
+    const second = axisObject(11, [[15.5, 62.2], [17.5, 62.7], [16.5, 63.2]]);
+    controller.listener.changes([event(2, second)]);
+    await settle();
+    expect(requests.map((r) => r.friendlyColour)).toEqual(['blue', 'blue']);
+    expect(colour(graphicItem(engine, first.id))).toBe(BLUE);
+    expect(colour(graphicItem(engine, second.id))).toBe(BLUE);
+  });
+
+  it('the preview of a graphic being placed is asked for in the display colour', async () => {
+    const { service, requests } = painting();
+    const t = setup(service, { ...DEFAULT_DISPLAY, friendlyGraphicColour: 'blue' });
+    void t.map.draw('line', { graphic: AXIS });
+    await Promise.resolve();
+    await Promise.resolve();
+    const xy = (lon: number, lat: number) => t.engine.projection.forward([lon, lat]) as [number, number];
+    t.engine.sketch([xy(15, 62), xy(17, 62.5), xy(16, 63)]);
+    await t.settle();
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every((r) => r.friendlyColour === 'blue')).toBe(true);
+    const parts = t.engine.dragPreview?.kind === 'graphic' ? t.engine.dragPreview.parts : null;
+    expect(parts?.lines[0]?.color).toBe(BLUE);
   });
 });
 

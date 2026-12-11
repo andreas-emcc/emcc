@@ -392,12 +392,22 @@ class ConversionHubTest {
         TsOutputTest.packet(TsOutputTest.VIDEO_PID, true, true, 0, new byte[0]),
         TsOutputTest.packet(TsOutputTest.VIDEO_PID, false, false, 1, new byte[0]),
         TsOutputTest.packet(TsOutputTest.VIDEO_PID, false, false, 2, new byte[0])));
-    StreamHub.StreamStatus status = waitForStream("cam", s -> s.bytesIn() >= 4 * 188);
-    assertThat(status.startBufferBytes()).as("the buffer from the start point on").isEqualTo(2 * 188);
+    // The stream counts a chunk in before it keeps it in the start buffer: wait for the buffer itself, not the count
+    waitForStream("cam", s -> s.bytesIn() >= 4 * 188 && s.startBufferBytes() == 2 * 188); // the buffer from the start point on
+    waitFor(() -> hub.stats(PLUGIN).size() == 1 && hub.stats(PLUGIN).getFirst().bytesOut() == 5 * 188);
     assertThat(hub.stats(PLUGIN)).singleElement().satisfies(s -> {
       assertThat(s.bytesIn()).isEqualTo(9);
       assertThat(s.bytesOut()).isEqualTo(5 * 188);
     });
+  }
+
+  @Test
+  void aStartWithoutOutputIsLoggedWithWhatMayTellWhy() { // M11 C6
+    assertThat(ConversionHub.describeStart(1_000_000L, 251_000_000L, 4096, 1234, 0.82, "Error initializing encoder"))
+        .isEqualTo("first input 250 ms after the launch, 4096 bytes in, ffmpeg's CPU time 1234 ms, the machine's CPU load 82 %; "
+            + "ffmpeg said: Error initializing encoder");
+    assertThat(ConversionHub.describeStart(0, 0, 0, -1, -1, "")).isEqualTo(
+        "first input unknown after the launch, 0 bytes in, ffmpeg's CPU time unknown, the machine's CPU load unknown; ffmpeg said: nothing");
   }
 
   @Test

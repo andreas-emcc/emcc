@@ -1,5 +1,7 @@
 package dev.emcc.plugins.fmv.out.imagery;
 
+import dev.emcc.plugins.fmv.out.geo.Sweref99Tm;
+import dev.emcc.plugins.fmv.out.geo.WebMercator;
 import dev.emcc.sdk.folder.LocalFolder;
 import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonNumber;
@@ -47,10 +49,14 @@ public record ImagerySet(String folder, String name, String source, String licen
   /** The widest and tallest tile, in pixels. */
   public static final int MAX_TILE_PIXELS = 8192;
 
-  /** The CRSs a set may be in. */
+  /**
+   * The CRSs of the imagery: a set may be in EPSG:4326 or EPSG:3006; EPSG:3857 is a WMS source's
+   * only (M11, the brief's function 47), never a set's.
+   */
   public enum Crs {
     EPSG_4326("EPSG:4326", 4326),
-    EPSG_3006("EPSG:3006", 3006);
+    EPSG_3006("EPSG:3006", 3006),
+    EPSG_3857("EPSG:3857", 3857);
 
     private final String text;
     private final int code;
@@ -67,6 +73,40 @@ public record ImagerySet(String folder, String name, String source, String licen
     /** The EPSG code, e.g. for the cache's keys (section 10.5 point 17). */
     public int code() {
       return code;
+    }
+
+    /** Whether an {@code imagery.json} may name it (function 47: the folder's sets stay EPSG:4326 and EPSG:3006). */
+    public boolean ofSets() {
+      return this != EPSG_3857;
+    }
+
+    /** The CRS coordinates {@code {x, y}} of a longitude and latitude. */
+    public void project(double lonDeg, double latDeg, double[] out) {
+      switch (this) {
+        case EPSG_3006 -> Sweref99Tm.forward(lonDeg, latDeg, out);
+        case EPSG_3857 -> WebMercator.forward(lonDeg, latDeg, out);
+        case EPSG_4326 -> {
+          out[0] = lonDeg;
+          out[1] = latDeg;
+        }
+      }
+    }
+
+    /** The longitude and latitude {@code {lon, lat}} of CRS coordinates. */
+    public void unproject(double x, double y, double[] out) {
+      switch (this) {
+        case EPSG_3006 -> Sweref99Tm.inverse(x, y, out);
+        case EPSG_3857 -> WebMercator.inverse(x, y, out);
+        case EPSG_4326 -> {
+          out[0] = x;
+          out[1] = y;
+        }
+      }
+    }
+
+    /** Whether its units are metres, not degrees. */
+    public boolean metres() {
+      return this != EPSG_4326;
     }
   }
 
@@ -121,7 +161,7 @@ public record ImagerySet(String folder, String name, String source, String licen
     String crsText = text(o, "crs", 16);
     Crs crs = null;
     for (Crs c : Crs.values()) {
-      if (c.text().equalsIgnoreCase(crsText)) {
+      if (c.ofSets() && c.text().equalsIgnoreCase(crsText)) {
         crs = c;
       }
     }

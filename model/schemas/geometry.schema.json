@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:geometry",
   "title": "emc2 geometry",
-  "description": "Geometry of a map object. GeoJSON geometry types (RFC 7946) plus emc2 types for shapes GeoJSON lacks. All positions are WGS84 [longitude, latitude] or [longitude, latitude, altitude]. Distances are metres on the WGS84 ellipsoid (geodesic); bearings are degrees clockwise from true north. The edge between two consecutive positions is the shorter geodesic between them, whatever the map projection (model/README.md, rule 10). Data model 1.11.0 (PDA), see model/README.md.",
+  "description": "Geometry of a map object. GeoJSON geometry types (RFC 7946) plus emc2 types for shapes GeoJSON lacks. All positions are WGS84 [longitude, latitude] or [longitude, latitude, altitude]. Distances are metres on the WGS84 ellipsoid (geodesic); bearings are degrees clockwise from true north. The edge between two consecutive positions is the shorter geodesic between them, whatever the map projection (model/README.md, rule 10). Data model 1.13.0 (PDA), see model/README.md.",
   "oneOf": [
     { "$ref": "#/$defs/point" },
     { "$ref": "#/$defs/multiPoint" },

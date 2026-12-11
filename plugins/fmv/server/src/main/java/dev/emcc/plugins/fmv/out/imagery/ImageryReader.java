@@ -1,6 +1,5 @@
 package dev.emcc.plugins.fmv.out.imagery;
 
-import dev.emcc.plugins.fmv.out.geo.Sweref99Tm;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.folder.FolderResult;
@@ -649,12 +648,7 @@ public final class ImageryReader<M extends Message> {
   }
 
   private static void project(ImagerySet set, double lon, double lat, double[] xy) {
-    if (set.crs() == ImagerySet.Crs.EPSG_3006) {
-      Sweref99Tm.forward(lon, lat, xy);
-    } else {
-      xy[0] = lon;
-      xy[1] = lat;
-    }
+    set.crs().project(lon, lat, xy);
   }
 
   /** The set's folder of a path {@code <set>/...}. */

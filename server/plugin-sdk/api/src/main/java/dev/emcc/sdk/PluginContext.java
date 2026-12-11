@@ -200,4 +200,15 @@ public interface PluginContext {
    * {@code 0.0.0} unless a test sets it).
    */
   String pluginVersion();
+
+  /**
+   * SDK 1.13.0 (CR-0062 part 1, owner APP A): the plugin's own cache in the persistence manager,
+   * binary entries with no size limit but the plugin's own ({@link
+   * dev.emcc.sdk.cache.PluginCache}). The test kit's {@code FakePluginContext} gives a {@code
+   * FakeCache}.
+   *
+   * <p>Abstract since ECore gives it (C8, 2026-12-08; a default method that threw until then, as
+   * {@link #folders()} and {@link #compute()} were).
+   */
+  dev.emcc.sdk.cache.PluginCache cache();
 }

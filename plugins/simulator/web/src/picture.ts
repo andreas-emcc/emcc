@@ -155,6 +155,20 @@ export class SimulationPicture {
   }
 }
 
+/** The plugin whose vehicles and layers the simulator leaves alone (M11, brief function 53). */
+export const MAVLINK = 'mavlink';
+
+/** A `mavlink` vehicle (function 53): a symbol whose `extensions.mavlink.vehicle` is set. A user never puts one on a route. */
+export function isVehicle(object: MapObject): boolean {
+  const vehicle = object.extensions?.[MAVLINK]?.['vehicle'];
+  return object.type === 'core.symbol' && vehicle !== undefined && vehicle !== null;
+}
+
+/** A layer `mavlink` made (function 53): left out of scenarios and never deleted by "As new". */
+export function isMavlinkLayer(layer: Layer): boolean {
+  return layer.meta.created.by.plugin === MAVLINK;
+}
+
 /** A route's name: its own, else "Unnamed route". */
 export function routeName(object: MapObject): string {
   const name = object.properties?.name?.trim() ?? '';

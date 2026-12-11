@@ -48,6 +48,13 @@ describe("the shell's CSS", () => {
     expect(item).not.toMatch(/overflow/);
   });
 
+  it("shows the certificate check's pairs in two columns, long values wrapped, and one column below 760 px (CR-0064)", () => {
+    expect(rule('.settings-certificate-checked dl')).toContain('grid-template-columns: max-content minmax(0, 1fr)');
+    expect(rule('.settings-certificate-checked dl')).toContain('align-items: baseline');
+    expect(rule('.settings-certificate-checked dd')).toContain('overflow-wrap: anywhere');
+    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.settings-certificate-checked dl \{\s*display: block;/);
+  });
+
   it('keeps the view tabs in one row: the right of the top bar gives way, not the tabs', () => {
     expect(rule('.view-nav')).toContain('flex: 1 0 auto');
   });

@@ -318,6 +318,24 @@ describe('a plugin\'s settings tab', () => {
     await waitFor(() => { expect(calls.at(-1)?.body).toEqual({ group: { streams: [{ name: 'north', port: 1 }] } }); });
   });
 
+  it('names a nested list\'s entries by the schema\'s noun, as the top-level list does (U1 on M11 RC1, mavlink)', async () => {
+    const schema = {
+      type: 'object',
+      properties: { link: { type: 'object', properties: {
+        vehicles: {
+          type: 'array', title: 'Vehicles', 'x-emc2': { item: { name: 'name', noun: 'vehicle' } },
+          items: { type: 'object', properties: { name: { type: 'string' } } },
+        },
+      } } },
+    };
+    const { services } = server(schema, { link: { vehicles: [{ name: 'Hawk 1' }, { name: 'Hawk 2' }] } });
+    await showForm(services, 'mavlink');
+
+    expect(await screen.findByRole('button', { name: 'Vehicle 1: Hawk 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Move Vehicle 2 up' })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Vehicles 1');
+  });
+
   it('marks required values, and keeps focus on the list when entries are added, moved and removed', async () => {
     const schema = {
       type: 'object',

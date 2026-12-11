@@ -1,6 +1,6 @@
 # Installation
 
-This part is about getting emcc onto a computer and running: what the release holds, how to start it, how to run it as a Windows service, and what you may bring yourself (Java, ffmpeg, plugins).
+This part is about getting emcc onto a computer and running: what the release holds, how to start it, how to run it as a Windows service, what you may bring yourself (Java, ffmpeg, plugins), the option of keeping the live picture in PostgreSQL, and your own 3D models for the simulated camera: see [The picture in PostgreSQL](02-07-postgresql.md) and [3D models for the simulated camera](02-08-models.md).
 
 emcc comes as a zip file for Windows x64. You unpack it, and everything that emcc needs is in the folder, including a Java runtime: you install nothing. The release has no installer and writes nothing outside its own folder, except for the Windows service, which you install yourself if you want it.
 

@@ -9,7 +9,7 @@ emcc uses certificates in two places, and they are separate things.
 
 emcc does not make certificates: your organisation, or the TAK Server's administrator, issues them. Every certificate is kept in `settings/credentials/`, with a small `.properties` file that names it and holds its password, and the folder is private to the account that runs emcc and to administrators ([The credentials folder](03-02-credentials.md)). A secret is never put in `emcc.properties`, on a command line or in a link's settings.
 
-The Monitor shows every certificate that emcc uses, with its subject, its issuer and the date it expires, and marks one that expires within 30 days: see [Reading the Monitor](06-01-reading.md).
+The Monitor shows every certificate that emcc uses, with its subject, its issuer and the date it expires, and marks one that expires within 30 days: see [Reading the Monitor](06-01-reading.md). **Settings › Certificates** shows each of them whole, with its properties and the links that use it: see [Certificates in Settings](05-03-settings-certificates.md).
 
 ## What a certificate must have
 
@@ -20,4 +20,6 @@ The Monitor shows every certificate that emcc uses, with its subject, its issuer
 
 ## Renewing
 
-A renewed **HTTPS** certificate is picked up without a restart: replace the files, and the server reads them again. A **TLS credential for a link** is read when the server starts, so a renewed one needs a restart of the server.
+The easiest way is **Replace…** in [Certificates in Settings](05-03-settings-certificates.md). A replaced **HTTPS** certificate applies at once to every new connection, and a replaced **TLS credential for a link** applies at once to every new connection of a link; a link that is connected keeps the old one until it connects again. The first HTTPS certificate applies at the next start.
+
+If you replace the files by hand, a renewed **HTTPS** certificate is picked up without a restart: replace the files, and the server reads them again. A **TLS credential for a link** that you changed by hand is read when the server starts, so it needs a restart of the server.

@@ -8,6 +8,7 @@ These settings are the defaults for the map's Display settings. They apply to ev
 |---|---|---|
 | Symbol size | How big symbols are drawn, in pixels, from 16 to 96 | 30 px |
 | Speed vector | The length of the line from a moving symbol, as the time of travel it shows. A step from the list: Off, 5 s, 10 s, 15 s, 30 s, 1 min, 2 min, 5 min, 10 min, 20 min or 30 min | Off |
+| Friendly control measures | The colour of the tactical graphics of your own side (Friend and Assumed friend): Black, or Blue | Black |
 | Labels | The text of each of the five places Top left, Top right, Bottom left, Bottom right and Below: None, or Name, Unique designation, Higher formation, Additional information, Staff comments, Type, Date-time group, Altitude or depth or Speed | Unique designation at the top right, Name below, the other places None |
 | Direction arrow | Draw the arrow that shows the way a symbol heads | On |
 | FMV camera and view | Draw a dotted line from an FMV camera to its field of view | Off |

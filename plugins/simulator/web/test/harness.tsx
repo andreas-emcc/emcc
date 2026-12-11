@@ -133,6 +133,8 @@ export async function activated(
     settings: { outputStaleSeconds: 5 },
     workspaces: [SIMULATION_INFO],
     workspace: SIMULATION,
+    // uav-simulation's scenario service (function 55): its get rejects at once while no fake provides it.
+    uses: ['uav-simulation.scenario'],
     ...(options.declaredFields === undefined ? {} : { declaredFields: options.declaredFields }),
     ...(options.fieldSets === undefined ? {} : { fieldSets: options.fieldSets }),
     ...(options.dataTypes === undefined ? {} : { dataTypes: options.dataTypes }),

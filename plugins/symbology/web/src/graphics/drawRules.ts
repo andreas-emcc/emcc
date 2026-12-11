@@ -104,7 +104,10 @@ export const DRAW_RULES: Readonly<Record<string, DrawRule>> = {
   ELLIPSE1: CENTRE_DISTANCE_AZIMUTH,
   RECTANGULAR1: { points: ['the middle of one side', 'the middle of the opposite side'], required: ['distances'], roles: true },
   RECTANGULAR2: CENTRE_DISTANCE_AZIMUTH,
-  RECTANGULAR3: { points: ['the centre', 'the orientation of the rectangle'], required: ['distances'], roles: true },
+  // Checked against mil-sym-ts (MCA, 2026-12-11): as RECTANGULAR1, the two points are the middles of the
+  // rectangle's ends and the first distance is its width (a second is ignored). APP-6E's variant (AEGIS
+  // only) is drawn as the straight line between the points; both refuse without a distance.
+  RECTANGULAR3: { points: ['the middle of one side', 'the middle of the opposite side'], required: ['distances'], roles: true },
   CIRCULAR1: CENTRE_DISTANCE,
   CIRCULAR2: WEAPON,
   ARC1: { points: ['the weapon or sensor'], required: ['distances', 'azimuths'] },

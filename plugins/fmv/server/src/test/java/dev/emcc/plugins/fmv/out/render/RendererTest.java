@@ -134,6 +134,7 @@ class RendererTest {
     byte[] out = new byte[r.pictureBytes()];
     int missing = r.render(pose, new Terrain(), GroundFallback.SEA_LEVEL, null, new Renderer.Options(true, false), out);
     assertThat(missing).isEqualTo(640 * 360);
+    assertThat(r.groundPixels()).isEqualTo(640 * 360); // all ground, all grey (M11 F1)
     assertThat(out[180 * 640 + 320] & 0xFF).isEqualTo(Imagery.GREY_LUMA);
     assertThat(out[640 * 360 + 90 * 320 + 160] & 0xFF).isEqualTo(Imagery.NEUTRAL_CHROMA);
 
@@ -144,6 +145,25 @@ class RendererTest {
     assertThat(out[10 * 640 + 320] & 0xFF).isEqualTo(Renderer.SKY_Y);
     assertThat(out[350 * 640 + 320] & 0xFF).isEqualTo(Imagery.GREY_LUMA);
     assertThat(missing).isBetween(640 * 150, 640 * 180);
+    // the sky is not ground: every ground pixel is grey, and the grey ones are all of the ground (M11 F1)
+    assertThat(r.groundPixels()).isEqualTo(missing);
+  }
+
+  @Test
+  void anObliqueViewPastTheImageryHasImageryOnPartOfItsGroundAndTheSkyIsNotGround() {
+    // M11 F1 (the ITA's RC1 phase 4): 6° down at 700 m, the near ground on the test image (±4 km round the
+    // crossing, 2.9 km ahead), the far ground beyond it, and the top rows sky
+    Pose aimed = TestImages.looking(TestImages.CROSS_LON, TestImages.CROSS_LAT, 0, 225, 2900, 700, 30, 640, 360, 25);
+    Pose oblique = new Pose(aimed.camera(), aimed.time(), aimed.platform(), new Pose.Pointing(aimed.pointing().azimuth(), 6, 0), 25, 14.25, 640,
+        360, 25, null);
+    Renderer r = new Renderer(640, 360);
+    byte[] out = new byte[r.pictureBytes()];
+    int missing = r.render(oblique, new Terrain(), GroundFallback.SEA_LEVEL, imagery, new Renderer.Options(true, false), out);
+    int ground = r.groundPixels();
+    assertThat(ground).isGreaterThan(640 * 300).isLessThan(640 * 360); // some rows of sky at the top
+    assertThat(out[2 * 640 + 320] & 0xFF).isEqualTo(Renderer.SKY_Y);
+    assertThat(missing).isPositive().isLessThan(ground);
+    assertThat(out[350 * 640 + 320] & 0xFF).isNotEqualTo(Imagery.GREY_LUMA); // the near ground has imagery
   }
 
   @Test

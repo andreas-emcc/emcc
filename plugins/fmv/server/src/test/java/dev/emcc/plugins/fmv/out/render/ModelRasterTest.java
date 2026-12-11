@@ -494,17 +494,31 @@ class ModelRasterTest {
         // robust on a shared machine (AKR A's run failed once at 41.1 ms with other processes busy): the
         // median of 40 frames is measured again, up to ATTEMPTS times, and the best one must keep the bound
         double best = Double.MAX_VALUE;
-        for (int attempt = 1; attempt <= ATTEMPTS && best >= 40; attempt++) {
+        for (int attempt = 1; attempt <= ATTEMPTS && best >= bound(); attempt++) {
           best = Math.min(best, medianFrame(renderer, raster, pose, scene, out, places.size(), what, attempt));
         }
-        // with 4 samples a pixel and the ground tracks' shadows (AKF A): the frame's bound is the criterion's
-        assertThat(best).as("%s: within the frame period at 25 frames a second", what).isLessThan(40);
+        // with 4 samples a pixel and the ground tracks' shadows (AKF A)
+        assertThat(best).as("%s: within %s", what, BENCHMARK ? "the frame period at 25 frames a second" : "two frame periods (fmv.benchmark not set)")
+            .isLessThan(bound());
       }
     }
   }
 
   /** How many times criterion 64 measures a case at most before it fails. */
   private static final int ATTEMPTS = 3;
+
+  /**
+   * Whether criterion 64 holds the frame period itself, 40 ms: only on a quiet machine, with {@code
+   * -Dfmv.benchmark=true}. Otherwise it records the times and fails past two frame periods, 80 ms, a
+   * regression and not the load of other processes (the owner, 2026-12-07, in PCA-fmv's session, on
+   * the CDA's report: one model filling the frame took 41 ms in every run of a busy machine, and its
+   * CPU time is as long, so the frame really costs that much there).
+   */
+  private static final boolean BENCHMARK = Boolean.getBoolean("fmv.benchmark");
+
+  private static double bound() {
+    return BENCHMARK ? 40 : 80;
+  }
 
   /** The median ground and models of 40 frames, after 20 to warm up, in milliseconds. */
   private static double medianFrame(Renderer renderer, ModelRaster raster, Pose pose, ModelRaster.Scene scene, byte[] out, int expected, String what,
@@ -527,7 +541,8 @@ class ModelRasterTest {
     Arrays.sort(models);
     double g = ground[20] / 1e6;
     double m = models[20] / 1e6;
-    System.out.printf(Locale.ROOT, "criterion 64, %s (attempt %d): the ground %.1f ms, the models %.1f ms (median of 40, 1280 × 720)%n", what, attempt, g, m);
+    System.out.printf(Locale.ROOT, "criterion 64, %s (attempt %d): the ground %.1f ms, the models %.1f ms (median of 40, 1280 × 720; bound %.0f ms)%n", what, attempt, g,
+        m, bound());
     return g + m;
   }
 }

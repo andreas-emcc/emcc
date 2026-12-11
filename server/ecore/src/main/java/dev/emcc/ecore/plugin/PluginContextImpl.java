@@ -72,6 +72,7 @@ final class PluginContextImpl implements PluginContext {
   private final Conversions conversions;
   /** SDK 1.9.0 (ADR-0064): its compute tasks. */
   private final PluginComputes computes;
+  private final dev.emcc.sdk.cache.PluginCache cache;
 
   /**
    * Every member of the SDK's context, SDK 1.2.0's five included, so that none falls back to the
@@ -97,17 +98,18 @@ final class PluginContextImpl implements PluginContext {
     this(manifest, runtime, loader, statuses, endpoints, http, defaultLabel, limits, settings, dataTypes, store, documents, listeners,
         connections, channels, classifications, declaredFields, workspaces, fieldSets, relationKinds, folders, streams, conversions,
         new PluginComputes(manifest.id(), 0, "", 0, new ComputeHub(1), runtime, loader, java.time.Clock.systemUTC(), folders,
-            TaskEngine.Watch.NONE)); // a plugin without compute threads (tests)
+            TaskEngine.Watch.NONE), PluginCaches.none()); // a plugin without compute threads or a cache (tests)
   }
 
-  /** With its compute tasks (SDK 1.9.0, ADR-0064). */
+  /** With its compute tasks (SDK 1.9.0, ADR-0064) and its cache (SDK 1.13.0, CR-0062 part 1). */
   PluginContextImpl(
       PluginManifest manifest, WorkerRuntime runtime, ClassLoader loader, PluginStatuses statuses,
       PluginEndpoints endpoints, OutboundHttp http, SecurityLabel defaultLabel, OwnerLimits limits,
       PluginSettings settings, List<DataType> dataTypes, @Nullable Store store, Documents documents, Listeners listeners,
       Connections connections, Channels channels, Classifications classifications, List<DeclaredField> declaredFields,
       List<Workspace> workspaces, List<FieldSet> fieldSets, List<RelationKind> relationKinds, LocalFolders folders, Streams streams, Conversions conversions,
-      PluginComputes computes) {
+      PluginComputes computes, dev.emcc.sdk.cache.PluginCache cache) {
+    this.cache = Objects.requireNonNull(cache, "cache");
     this.computes = Objects.requireNonNull(computes, "computes");
     this.manifest = manifest;
     this.runtime = runtime;
@@ -248,6 +250,11 @@ final class PluginContextImpl implements PluginContext {
       throw new IllegalStateException("this ECore runs without an object store");
     }
     return store;
+  }
+
+  @Override
+  public dev.emcc.sdk.cache.PluginCache cache() {
+    return cache;
   }
 
   @Override

@@ -55,7 +55,7 @@ describe('the Settings list by category (SDK 1.6.0, T-174)', () => {
 
     expect(headings()).toEqual(['Data Links', 'Map and Symbols', 'General']); // the empty ones left out
     expect(list().getAllByRole('tab').map((t) => t.textContent)).toEqual([
-      'AIS', 'GMTI', 'Symbology', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Bookmarks', 'Odd',
+      'AIS', 'GMTI', 'Symbology', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates', 'Bookmarks', 'Odd',
     ]);
     expect(list().getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true'); // still the default
     expect(list().getByRole('tab', { name: 'GMTI' }).getAttribute('aria-describedby')).toBe('settings-category-data-links');
@@ -72,7 +72,7 @@ describe('the Settings list by category (SDK 1.6.0, T-174)', () => {
 describe('the Settings list (ADR-0031 point 2)', () => {
   it('lists General, Data types, Layers, then each plugin with settings by name, and shows the first', () => {
     shell();
-    expect(list().getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Coordinates', 'Symbology']);
+    expect(list().getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates', 'Coordinates', 'Symbology']);
     expect(screen.getByRole('tablist', { name: 'Settings' }).getAttribute('aria-orientation')).toBe('vertical');
     expect(list().getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true');
     expect(within(entry()).getByRole('heading', { level: 2, name: 'General' })).toBeTruthy();
@@ -91,7 +91,7 @@ describe('the Settings list (ADR-0031 point 2)', () => {
   it('is one tab stop: Up, Down, Home and End choose the entries and move the focus', () => {
     shell();
     const tab = (name: string) => list().getByRole('tab', { name });
-    expect(list().getAllByRole('tab').map((t) => t.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1]);
+    expect(list().getAllByRole('tab').map((t) => t.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1, -1]);
     fireEvent.keyDown(tab('General'), { key: 'ArrowDown' });
     expect(document.activeElement).toBe(tab('Display'));
     expect(within(entry()).getByText('The display settings are not available here.')).toBeTruthy(); // nor the display settings
@@ -110,6 +110,9 @@ describe('the Settings list (ADR-0031 point 2)', () => {
     expect(window.location.hash).toBe('#settings/transfer');
     expect(within(entry()).getByRole('button', { name: 'Export' })).toBeTruthy();
     fireEvent.keyDown(tab('Export and import'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(tab('Certificates'));
+    expect(window.location.hash).toBe('#settings/certificates');
+    fireEvent.keyDown(tab('Certificates'), { key: 'ArrowDown' });
     expect(document.activeElement).toBe(tab('Coordinates'));
     expect(window.location.hash).toBe('#settings/plugin/coordinates');
     fireEvent.keyDown(tab('Coordinates'), { key: 'End' });
@@ -182,7 +185,7 @@ describe('the Settings list (ADR-0031 point 2)', () => {
     });
     expect(list().getByRole('tab', { name: 'Symbology' }).getAttribute('aria-selected')).toBe('true');
     act(() => { store.setPlugins([pluginEntry('symbology', { name: 'Symbology', hasSettings: true, active: false })]); });
-    expect(list().getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import']);
+    expect(list().getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates']);
     expect(list().getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true');
   });
 });

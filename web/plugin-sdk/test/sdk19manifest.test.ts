@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,12 +44,18 @@ describe('manifestProblem', () => {
   });
 
   it('refuses schemas of another SDK version, and says when they are missing', () => {
+    // its two folders are removed again, whatever the test's outcome (the ITA's note, 2026-12-02)
     const other = mkdtempSync(join(tmpdir(), 'emcc-schemas-'));
-    for (const f of readdirSync(modelSchemas).filter((f) => f.endsWith('.schema.json'))) {
-      writeFileSync(join(other, f), readFileSync(join(modelSchemas, f), 'utf8').replaceAll('(PDA)', '(old)'));
-    }
-    expect(() => manifestProblem(minimal, { schemasDir: other })).toThrow(`not SDK ${SDK_VERSION}'s`);
     const empty = mkdtempSync(join(tmpdir(), 'emcc-schemas-'));
-    expect(() => manifestProblem(minimal, { schemasDir: empty })).toThrow(MANIFEST_SCHEMA_ID);
+    try {
+      for (const f of readdirSync(modelSchemas).filter((f) => f.endsWith('.schema.json'))) {
+        writeFileSync(join(other, f), readFileSync(join(modelSchemas, f), 'utf8').replaceAll('(PDA)', '(old)'));
+      }
+      expect(() => manifestProblem(minimal, { schemasDir: other })).toThrow(`not SDK ${SDK_VERSION}'s`);
+      expect(() => manifestProblem(minimal, { schemasDir: empty })).toThrow(MANIFEST_SCHEMA_ID);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 });

@@ -120,7 +120,8 @@ describe('TypeScript model types match model/examples/valid', () => {
       const state = doc.state as Json | null;
       if (state) (doc.entityType === 'object' ? objectContent(state, `${file}.state`, MAP_OBJECT) : layerContent(state, `${file}.state`, LAYER));
     } else if (file.startsWith('change-rejection-')) keys(doc, CHANGE_REJECTION, file);
-    else if (!file.startsWith('manifest-')) problems.push(`unknown example prefix: ${file}`);
+    // Not exchanged documents: a plugin's manifest and an admin's models.json (CR-0063, model-table).
+    else if (!file.startsWith('manifest-') && !file.startsWith('model-table')) problems.push(`unknown example prefix: ${file}`);
     expect(problems).toEqual([]);
   });
 });

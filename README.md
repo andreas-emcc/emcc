@@ -15,10 +15,11 @@ emcc is a web-based proof of concept of a military command and control (C2) syst
 - **A shared live picture.** A change made by one user reaches every other user's map at once. The server holds the master copy and checks every change against the user's permissions.
 - **Symbols and tactical graphics.** APP-6 unit symbols, and tactical graphics such as boundaries, phase lines, axes of advance, objectives and minefields.
 - **Layers with security labels.** Every layer and object carries a security label according to STANAG 4774.
-- **Links to other systems.** Cursor on Target (CoT) in and out, AIS, ADS-B, GMTI (STANAG 4607), NATO Vector Graphics (NVG) and full motion video (STANAG 4609, in and out), each as a plugin.
+- **Links to other systems.** Cursor on Target (CoT) in and out, AIS, ADS-B, GMTI (STANAG 4607), NATO Vector Graphics (NVG), full motion video (STANAG 4609, in and out) and MAVLink, each as a plugin. Over MAVLink, a ground control station such as QGroundControl flies the simulated UAVs, with missions and the camera.
 - **A simulator** with routes, convoys, formations, sensors and events, sending its tracks out through the same links, and simulated cameras on its tracks, as on a UAV, whose video emcc draws from orthophotos and height data that you add, and sends as STANAG 4609. A full motion video stream has the possibility to view 3D objects based on other units in the simulation.
 - **Polar maps and military grids:** Web Mercator, Arctic and Antarctic projections; DMS, decimal degrees, UTM/UPS and MGRS.
 - **Terrain:** range and bearing, viewsheds and height maps from DTED height data that you add.
+- **The picture in files or in a database.** By default the map's layers and objects are kept in files; PostgreSQL with PostGIS is an option. emcc needs no database.
 - **Works without internet.** The browser talks only to the emcc server, and Natural Earth maps ship with the server.
 
 The server is Java 25 with a plain-Java core and a thin Spring Boot edge; the web client is TypeScript with OpenLayers. Everything beyond the core is a plugin, built on a Java and a TypeScript plugin SDK.
@@ -111,7 +112,6 @@ I have lots of ideas that are piled up in my own backlog. These are a few of the
 - Load testing functionality (a ramp-up generation mechanism for creating simulated data to send to external systems)
 - ORBAT handling
 - Holdings for units (nominal and actual)
-- Implementation of the MAVLink protocol for external applications to control simulated drones
 - Built-in XMPP chat supporting STANAG 4774 and 4778
 - 3D view (mostly for the wow effect in demos...)
 - Support for using a local LLM to control emcc and analyse data stored

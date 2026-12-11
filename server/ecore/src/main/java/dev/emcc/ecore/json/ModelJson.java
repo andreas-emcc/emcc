@@ -81,7 +81,7 @@ public final class ModelJson {
    * not carry it; the persistence manager and the live picture protocol record it (model README,
    * "Versioning").
    */
-  public static final String DATA_MODEL = "1.11.0";
+  public static final String DATA_MODEL = "1.13.0";
 
   private static final DateTimeFormatter TIMESTAMP =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
@@ -201,7 +201,7 @@ public final class ModelJson {
         case CHANGE_REQUEST -> changeRequest(json);
         case CHANGE_EVENT -> changeEvent(json);
         case CHANGE_REJECTION -> changeRejection(json);
-        case PLUGIN_MANIFEST -> throw new IllegalArgumentException("manifests are not model types");
+        case PLUGIN_MANIFEST, MODEL_TABLE -> throw new IllegalArgumentException(document.schemaId() + " is not a model type");
       };
     } catch (IllegalArgumentException | NullPointerException | DateTimeParseException | ArithmeticException e) {
       throw new InvalidDocumentException("invalid " + document.schemaId(), List.of(new Problem("", String.valueOf(e.getMessage()))));

@@ -1,10 +1,14 @@
 package dev.emcc.plugins.simulator;
 
+import dev.emcc.sdk.json.JsonNull;
+import dev.emcc.sdk.json.JsonObject;
+import dev.emcc.sdk.json.JsonValue;
 import dev.emcc.sdk.model.ChangeEvent;
 import dev.emcc.sdk.model.EntityType;
 import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
+import dev.emcc.sdk.model.MapObjectContent;
 import dev.emcc.sdk.model.Operation;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,6 +33,9 @@ final class Picture {
 
   static final String WORKSPACE = "simulator.simulation";
 
+  /** The plugin whose vehicles and layers the simulator leaves alone (M11, function 53). */
+  static final String MAVLINK = "mavlink";
+
   /** Changes kept while a restarted worker waits for its query; beyond that it waits for the next answer instead. */
   static final int MAX_WAITING = 100_000;
 
@@ -44,9 +51,27 @@ final class Picture {
     return loaded;
   }
 
-  /** Whether Simulation has layers (function 2: the first layer, from M4). */
+  /** Whether Simulation has layers (function 2: the first layer, from M4); from M11 {@code mavlink}'s do not count (function 53). */
   boolean hasLayers() {
-    return !layers.isEmpty();
+    return layers.values().stream().anyMatch(l -> !isMavlinkLayer(l));
+  }
+
+  /** A layer {@code mavlink} made (function 53): its creator is the plugin {@code mavlink}. */
+  static boolean isMavlinkLayer(Layer layer) {
+    return MAVLINK.equals(layer.meta().created().by().plugin());
+  }
+
+  /**
+   * A {@code mavlink} vehicle (function 53, ADR-0069): a symbol whose {@code extensions.mavlink.vehicle}
+   * is set, the field {@code mavlink} declares read only for others. The simulator never moves one.
+   */
+  static boolean isVehicle(@Nullable MapObject object) {
+    if (object == null || !MapObjectContent.SYMBOL.equals(object.content().type())) {
+      return false;
+    }
+    JsonObject own = object.content().extensions().get(MAVLINK);
+    JsonValue vehicle = own == null ? null : own.get("vehicle");
+    return vehicle != null && !(vehicle instanceof JsonNull);
   }
 
   /** Snapshots after the first one: each means the subscription fell behind or the store restarted. */

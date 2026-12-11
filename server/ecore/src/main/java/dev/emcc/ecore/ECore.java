@@ -9,9 +9,13 @@ import dev.emcc.ecore.persistence.FileStore;
 import dev.emcc.ecore.persistence.MemoryStore;
 import dev.emcc.ecore.persistence.PersistMsg;
 import dev.emcc.ecore.persistence.PersistenceWorker;
+import dev.emcc.ecore.persistence.PictureHealthBoard;
 import dev.emcc.ecore.persistence.PictureStore;
+import dev.emcc.ecore.persistence.PictureStores;
 import dev.emcc.ecore.plugin.PluginHost;
 import dev.emcc.ecore.plugin.PluginStatuses;
+import dev.emcc.ecore.plugin.model3d.ModelFolder;
+import dev.emcc.ecore.plugin.model3d.ShippedModels;
 import dev.emcc.ecore.runtime.Owner;
 import dev.emcc.ecore.runtime.Overflow;
 import dev.emcc.ecore.runtime.RuntimeConfig;
@@ -22,6 +26,7 @@ import dev.emcc.ecore.runtime.WorkerRuntime;
 import dev.emcc.ecore.store.ChangeOutcome;
 import dev.emcc.ecore.persistence.ConfigStore;
 import dev.emcc.ecore.persistence.Configuration;
+import dev.emcc.ecore.persistence.PluginCacheStore;
 import dev.emcc.ecore.persistence.PluginDocumentStore;
 import dev.emcc.ecore.persistence.UserDocumentStore;
 import dev.emcc.ecore.store.DataTypes;
@@ -119,7 +124,7 @@ public final class ECore implements AutoCloseable {
         config.runtime().listener(RuntimeListener.all(List.of(config.runtime().listener(), statuses))));
     PictureStore pictureStore = null;
     try {
-      pictureStore = config.dataDirectory() == null ? new MemoryStore() : new FileStore(config.dataDirectory(), json);
+      pictureStore = PictureStores.open(config.picture(), config.dataDirectory(), json, config.clock());
       PictureStore.Stored stored = pictureStore.load();
       PictureState picture = PictureState.of(stored.snapshot());
       stored.journal().forEach(picture::apply);
@@ -136,11 +141,12 @@ public final class ECore implements AutoCloseable {
 
       Owner persistenceOwner = runtime.owner(PERSISTENCE_OWNER);
       PictureStore files = pictureStore;
+      PictureHealthBoard pictureHealth = new PictureHealthBoard(pictureStore.health());
       long sequenceNo = picture.sequenceNo();
       int journalLength = stored.journal().size();
       WorkerHandle<PersistMsg> persistence = persistenceOwner.spawn(
           WorkerOptions.<PersistMsg>of("persistence",
-                  () -> new PersistenceWorker(files, objectStore, sequenceNo, journalLength, config.compactEvery()))
+                  () -> new PersistenceWorker(files, objectStore, sequenceNo, journalLength, config.compactEvery(), pictureHealth))
               .mailbox(100_000, Overflow.DROP_NEWEST)
               .budget(WorkerOptions.MAX_BUDGET));
       persistenceOwner.subscribe(ObjectStore.CHANGES, persistence, c -> new PersistMsg.Changed(c.event(), c.notSaved()));
@@ -155,15 +161,20 @@ public final class ECore implements AutoCloseable {
       LiveGateway live = new LiveGateway(
           runtime, objectStore, json, config.clock(), config.liveSessions(), config.liveMaxBudget(), workspaces);
 
+      // CR-0063: the admin's models over the shipped ones, read once, before any plugin starts
+      ModelFolder.Loaded models = ModelFolder.read(
+          config.models(), ShippedModels.library(), json, config.clock());
       Path pluginsDirectory = config.pluginsDirectory();
       Configuration configuration = new Configuration(new ConfigStore(config.dataDirectory(), json));
       PluginHost plugins = new PluginHost(pluginsDirectory == null ? Path.of("") : pluginsDirectory, runtime, statuses,
           config.defaultLabel(), json, config.pluginLimits(), new PluginHost.Services(
               objectStore, new PluginDocumentStore(config.dataDirectory(), json), dataTypes, configuration, config.listeners(),
               config.classificationOrders(), config.maxChannelsPerPlugin(), declaredFields, workspaces, config.streams(), config.conversions(),
-              config.computeCap()));
+              config.computeCap(), models.library(), PluginCacheStore.of(config.dataDirectory(), config.cacheFreeBytes())));
       Monitor monitor = new Monitor(runtime, plugins, live, storeCounts, config.clock(), startedAt, () -> state.get().name(),
           config.allocationSampling() ? Allocation.sampling() : Allocation.totalOnly());
+      monitor.picture(pictureHealth::current);
+      monitor.models(models.report());
       OtlpExport.Settings otlpSettings = config.otlp();
       OtlpExport otlp = otlpSettings == null ? null : new OtlpExport(otlpSettings, monitor::snapshot, runtime, config.clock(), startedAt);
       if (otlp != null) {

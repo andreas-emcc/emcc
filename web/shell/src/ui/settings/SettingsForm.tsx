@@ -18,6 +18,7 @@ import { FormContext, type DrawnFields, type FormContextValue } from './form-con
 import { FieldEditor, Properties } from './SchemaForm.tsx';
 import { SaveFoot } from './SaveFoot.tsx';
 import { changedValues, sameJson, valueAt, type Field, type Json, type JsonObject } from './schema.ts';
+import { inFormWords } from './problemWords.ts';
 
 export interface SettingsFormProps {
   /** The draft's key, e.g. `plugin/coordinates`. */
@@ -91,7 +92,7 @@ export function SettingsForm({ draftKey, field, current, drafts, save, reset, la
     const problems = outcome?.problems ?? [];
     return {
       idPrefix,
-      problemsAt: (pointer) => problems.filter((p) => p.path === pointer).map((p) => p.problem),
+      problemsAt: (pointer) => problems.filter((p) => p.path === pointer).map((p) => inFormWords(p.problem)),
       problemsUnder: (pointer) => problems.filter((p) => p.path === pointer || p.path.startsWith(`${pointer}/`)),
       needsAttention: (pointer) => [...problems.map((p) => p.path), ...invalid].some((at) => at === pointer || at.startsWith(`${pointer}/`)),
       setInvalid: markInvalid,
@@ -169,7 +170,7 @@ export function SettingsForm({ draftKey, field, current, drafts, save, reset, la
             <p>{outcome.message}</p>
             {outcome.problems.length > 0 && (
               <ul>
-                {outcome.problems.map((p, i) => <li key={i}>{p.path === at ? plain(p.problem) : `${p.path}: ${plain(p.problem)}`}</li>)}
+                {outcome.problems.map((p, i) => <li key={i}>{p.path === at ? plain(inFormWords(p.problem)) : `${p.path}: ${plain(inFormWords(p.problem))}`}</li>)}
               </ul>
             )}
           </div>

@@ -1,6 +1,6 @@
 # cot
 
-Cursor on Target (CoT) for emc2. Owner: PCA-cot. Brief: `docs/plugins/briefs/cot.md` (T-040 and T-084). Server part only, on SDK 1.3.0 (`sdkVersion` `^1.3.0`).
+Cursor on Target (CoT) for emc2. Owner: PCA-cot. Brief: `docs/plugins/briefs/cot.md` (T-040 and T-084). Server part only, on SDK 1.12.0 (`sdkVersion` `^1.12.0`).
 
 **This version receives and sends CoT** over links: a TCP or TLS client to a TAK Server, UDP, and multicast. It sends the objects of chosen layers (brief functions 14 and 17 to 21), and every output link is an **output channel** that other plugins, above all the simulator, hand tracks to (function 15; see "Sending").
 

@@ -38,7 +38,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Its {@code self()} posts into the scripted inbox; {@code startChild} records the child without
  * running it; {@code tls} needs {@link #tlsCredentials}, and refuses {@link #expiredTlsCredentials}
- * and {@link #unreadableTlsCredentials} as ECore does.
+ * and {@link #unreadableTlsCredentials} as ECore does; {@code keyedSha256} needs {@link #key} (SDK 1.12.0).
  *
  * @param <I> the type of the task's inbox items
  */
@@ -59,6 +59,7 @@ public final class FakeTaskContext<I extends Message> implements TaskContext<I> 
   private final Map<String, String> details = new LinkedHashMap<>();
   private final Map<String, SSLContext> credentials = new LinkedHashMap<>();
   private final Map<String, String> refusedCredentials = new LinkedHashMap<>();
+  private final Map<String, byte[]> keys = new LinkedHashMap<>();
   private final List<LogEntry> log = new ArrayList<>();
   private @Nullable SocketAddress listening;
   private @Nullable SocketAddress peer;
@@ -129,6 +130,16 @@ public final class FakeTaskContext<I extends Message> implements TaskContext<I> 
   public FakeTaskContext<I> unreadableTlsCredentials(String credentialsName, String reason) {
     refusedCredentials.put(Objects.requireNonNull(credentialsName), FakeTls.unreadable(credentialsName, reason));
     credentials.remove(credentialsName);
+    return this;
+  }
+
+  /**
+   * SDK 1.12.0 (CR-0061 part 5): a key the task hashes with by name ({@code keyedSha256(name, data)}),
+   * as local server configuration would give it: {@code TaskContext.KEY_BYTES} (32) bytes. The fake
+   * computes SHA-256(key ‖ data) as ECore does; a name not set up here fails as in ECore.
+   */
+  public FakeTaskContext<I> key(String keyName, byte[] key) {
+    keys.put(keyName, FakeKeys.checked(keyName, key));
     return this;
   }
 
@@ -276,6 +287,11 @@ public final class FakeTaskContext<I extends Message> implements TaskContext<I> 
   @Override
   public SSLContext sslContext(String credentialsName) {
     return FakeTls.context(credentials, refusedCredentials, credentialsName, "FakeTaskContext.tlsCredentials");
+  }
+
+  @Override
+  public byte[] keyedSha256(String key, byte[] data) {
+    return FakeKeys.keyedSha256(keys, key, data, "FakeTaskContext.key");
   }
 
   @Override

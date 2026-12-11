@@ -105,6 +105,14 @@ public final class Degrader {
     return models;
   }
 
+  /**
+   * The last frame's ground pixels (the sky's left out), scaled to the frame's size as {@link
+   * #render}'s pixels without imagery are, so that their share is known (M11 F1).
+   */
+  public int groundPixels() {
+    return (int) ((long) small.groundPixels() * width * height / (small.width() * small.height()));
+  }
+
   /** How long the last frame's models took to draw, in nanoseconds. */
   public long modelNanos() {
     return modelNanos;

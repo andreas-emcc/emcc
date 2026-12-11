@@ -12,6 +12,7 @@
 - **Updated 2026-11-11 for M7 (T-156; the M7 plan's Q1 A, the ACA's note on ADR-0010; CR-0041 part G): function 32, criterion 46.** `cot` declares the palette "CoT" from its APP-6D and APP-6E table. Waits for SDK 1.6.0 part G. **Category** (T-174): `data-links`. **Approved by the owner (2026-11-11, RJ A)**, with C1 accepted.
 - **Updated 2026-11-17 for M9 (D6p, for PCA-cot's K1; ADR-0062 point 3; SDK 1.9.0 part P point 1, CR-0048): function 33, the setting `links[].tlsCredential`, criterion 47, out of scope (M9).** A `tls` link picks its TLS credential in Settings; empty uses the link's name, as before, so existing installations keep working. No data model change; the SDK calls do not change. **Approved by the owner (2026-11-17, AAQ A).**
 - **Updated 2026-11-17 after the CDA's C3** (`cda/c3-tls-names` `e74ba83a`): function 33 names the keys `emc2.tls.<name>.*`, the form's select ("(the link's name)", the sorted names from `GET /api/settings/tls-credentials`, "<name> (missing)"), and an expired or unreadable credential refused by `task.tls` with an `IllegalStateException` that names the date, shown in the link's status.
+- **Updated 2026-12-07 for M11 (N4; M11's plan point 22; owner Q16 B, ANR; Q20 A, ANV): function 34, criterion 48.** The store's ids by the SDK's `Ids.uuidV7()`; `cot`'s own `UuidV7` goes; `sdkVersion` `^1.12.0`. No behaviour change. **Approved by the owner (2026-12-07, API A).**
 - Read also: ADR-0023 (data types and data sources), ADR-0004 and overview 4.2 (listeners, C5, C6), ADR-0007 and ADR-0018 (extensions), `docs/architecture/ideas/atak-plugin-interop.md` sections 6.3, 7 and 11, `model/examples/valid/object-track-from-cot.json`.
 - Updated 2026-10-10: one track from two streams (function 5; ACA review N3), approved by the owner at the SDK v1 freeze (2026-10-10).
 - **Renamed 2026-10-11 from `cot-in` (owner's decision):** plugin id, extension namespace and folder `cot`, data type `cot.cot`. The plugin is to handle CoT both in and out; M1 builds only the ingoing side. New: "Later: outgoing" and criterion 13, approved by the owner (2026-10-11).
@@ -70,7 +71,7 @@ It is the first plugin with a **listener** (blocking network I/O in ECore, rule 
      - Its `dataSource` stays the stream that created it, and so does its layer: an event from another stream updates it in place and never moves it.
      - This deliberately differs from the interop note's draft (`tak:<source>`, section 7), which would make one object per stream. `meta.created.by.system` and `meta.modified.by.system` still name the stream each change came from.
      - **Consequence for filters:** hiding one data source (later, ADR-0023) also hides tracks that another stream reports too, because such a track keeps the first stream's `dataSource`. The README says so.
-   - An event whose uid is known **updates** the object: the complete core content, with `baseVersion`, as for every update (model rule 5). An event for an unknown uid **creates** one, with a new UUID v7 id.
+   - An event whose uid is known **updates** the object: the complete core content, with `baseVersion`, as for every update (model rule 5). An event for an unknown uid **creates** one, with a new UUID v7 id (from M11 the SDK's, function 34).
    - An event older than the last one applied for that uid (by `@time`) is dropped, so a late or repeated event never moves an object back.
    - Events for the same uid **from the same link** are **coalesced** in the worker's mailbox (latest wins; owner, 2026-10-29), so a burst from one device costs one change request, and one link's event never replaces another link's there.
    - **At start** the plugin finds its existing objects through the SDK's object access (by `externalRef`), so a restart never duplicates objects.
@@ -328,6 +329,12 @@ Built against SDK 1.9.0 part P (`sdk-v1.md`, "SDK 1.9.0", point 1; CR-0048), `sd
     - **The texts:** `links`' and `transport`'s descriptions say "the link's TLS credential, or the link's name" instead of "named like the link" (ADR-0060's texts, X1).
     - **Nothing else changes:** the stable link id (CR-0047) is not the credential's key; the name stays the fallback, so a link renamed without a picked credential still needs its credential renamed.
 
+## Functions (M11)
+
+Built against SDK 1.12.0 (`sdk-v1.md`, "SDK 1.12.0"; CR-0061 part 1), `sdkVersion` `^1.12.0`.
+
+34. **Store ids by the SDK** (N4; M11's plan point 22; owner Q16 B, ANR; Q20 A, ANV): the ids of the objects and layers `cot` makes (a new object, function 5; a link's layer) come from **`Ids.uuidV7(clock.millis())`**, the SDK's generator with `cot`'s own clock. **`cot`'s own `UuidV7` class goes,** and its tests with it (the SDK's tests cover the generator). Both are RFC 9562 version 7, so nothing a user or a receiver sees changes. Ids that never reach the store (a link's generation, an input pipe's run) stay `UUID.randomUUID()`.
+
 ## Out of scope (M9)
 
 - The credentials' files, PEM, `%emcc%/` paths, the Monitor's expiry list and the old keys' deprecation: ECore's (the CDA; ADR-0062 points 2 and 4).
@@ -563,6 +570,7 @@ From M6 (function 30):
 45. **A moved track stays** (M6, T-155): through the test kit, a track a user moved into another layer (`applyAs`, an update with a new `layerId`) is updated there by the next report, while a new one goes to the link's layer, and an event from a second link keeps it there too; a copy of it, a create without `externalRef`, is not updated.
 46. **(M7) The palette** (function 32): the manifest validates with `symbolPalettes` (one palette, 147 symbols); its codes equal the table's rows with identity friend, in order; each code, encoded through an `out` link with the identity friend, gives the row's CoT type; the test fails when one row is removed from the manifest only.
 47. **(M9) The TLS credential** (function 33): the manifest validates with `links[].tlsCredential` (the kind on a string without `enum` or `pattern`, greyed unless `tls`) and passes the template's guard (`settingsTextProblem`, `settingsHintsProblem`); through the test kit (`FakePluginContext.Builder.tlsCredentials`), a `tls` link with an empty credential connects with the credential named like the link, and one with `tak-ca` with `tak-ca` only, also after the link is renamed; with a picked name the server lacks, the link fails before it connects, and its status names the credential and no path; a `tcp` link with a stored credential ignores it; changing a `tls` link's credential restarts its task with the new one. **With the ESA's TAK Server** (ITA): a TLS link with a picked credential, then renamed, keeps receiving.
+48. **(M11) Store ids** (function 34): with the test kit and a fixed clock, a new object's id and a new layer's id are version 7 (version 7, variant `10`) and carry the clock's time in their first 48 bits; the plugin has no `UuidV7` class; the manifest declares `^1.12.0`.
 
 
 ## Open questions for the owner

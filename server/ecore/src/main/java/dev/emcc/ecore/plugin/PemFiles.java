@@ -46,7 +46,12 @@ final class PemFiles {
   record Block(String label, boolean headers, byte[] der) {}
 
   static List<Block> read(Path file) throws IOException {
-    String text = Files.readString(file, StandardCharsets.ISO_8859_1); // any byte reads; PEM itself is ASCII
+    return read(Files.readAllBytes(file));
+  }
+
+  /** The blocks of PEM text given as bytes (CR-0064: an upload, checked before anything is written). */
+  static List<Block> read(byte[] bytes) throws IOException {
+    String text = new String(bytes, StandardCharsets.ISO_8859_1); // any byte reads; PEM itself is ASCII
     List<Block> blocks = new ArrayList<>();
     Matcher m = BLOCK.matcher(text);
     while (m.find()) {
@@ -64,9 +69,14 @@ final class PemFiles {
 
   /** Every {@code CERTIFICATE} in the file, in order. */
   static List<X509Certificate> certificates(Path file) throws IOException, GeneralSecurityException {
+    return certificates(Files.readAllBytes(file));
+  }
+
+  /** Every {@code CERTIFICATE} in PEM text, in order. */
+  static List<X509Certificate> certificates(byte[] bytes) throws IOException, GeneralSecurityException {
     CertificateFactory factory = CertificateFactory.getInstance("X.509");
     List<X509Certificate> out = new ArrayList<>();
-    for (Block b : read(file)) {
+    for (Block b : read(bytes)) {
       if (b.label().equals("CERTIFICATE") || b.label().equals("TRUSTED CERTIFICATE")) {
         out.add((X509Certificate) factory.generateCertificate(new ByteArrayInputStream(b.der())));
       }
@@ -79,7 +89,12 @@ final class PemFiles {
 
   /** The file's private key. */
   static PrivateKey privateKey(Path file, @Nullable String password) throws IOException, GeneralSecurityException {
-    for (Block b : read(file)) {
+    return privateKey(Files.readAllBytes(file), password);
+  }
+
+  /** The private key in PEM text. */
+  static PrivateKey privateKey(byte[] bytes, @Nullable String password) throws IOException, GeneralSecurityException {
+    for (Block b : read(bytes)) {
       switch (b.label()) {
         case "PRIVATE KEY" -> {
           return key(b.der());

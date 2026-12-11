@@ -1,5 +1,5 @@
 /**
- * TypeScript types of the common data model 1.11.0 (`model/`, ADR-0007). Written by hand and checked
+ * TypeScript types of the common data model 1.13.0 (`model/`, ADR-0007). Written by hand and checked
  * against `model/examples/` by the SDK's contract test. Coordinates are always
  * **longitude, latitude**.
  *
@@ -360,10 +360,14 @@ export interface ChangeEvent {
  * Why the object store refused a request (`model/schemas/change-rejection.schema.json`). SDK 1.3.0
  * adds `LAYER_LOCKED` (ADR-0042): a user's change to a locked layer's content. Its one detail names
  * the layer; its path is `/data/layerId` when the request carries the layer's id there, else empty.
+ * SDK 1.12.0 adds `STORE_UNAVAILABLE` (ADR-0068): the object store cannot save changes now, because
+ * its database has been away past the limit. The request was not applied; send it again later, no
+ * sooner than a few seconds. It has no details. Map the codes with a fallback for any other code, so
+ * a later SDK's new code does not break the plugin.
  */
 export type RejectionCode =
   | 'VALIDATION_FAILED' | 'ENTITY_NOT_FOUND' | 'ENTITY_EXISTS' | 'EXTERNAL_REF_EXISTS' | 'LAYER_NOT_FOUND' | 'LAYER_NOT_EMPTY' | 'PERMISSION_DENIED' | 'INTERNAL_ERROR'
-  | 'LAYER_LOCKED';
+  | 'LAYER_LOCKED' | 'STORE_UNAVAILABLE';
 
 /** Sent to the requester when the object store does not apply a request. */
 export interface ChangeRejection {

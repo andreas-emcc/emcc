@@ -263,11 +263,11 @@ export function isItemList(schema: SettingsSchema): boolean {
  * The columns after an item's name (part D point 3): `item.columns`, else up to three properties of the
  * items that are short by type, in schema order, without the name, the state and the id.
  *
- * **Deprecated from SDK 1.11.0** (CR-0060 part 2): use {@link itemTableColumns} and {@link itemCell}, which
- * also give a {@link SettingsColumn} and leave out what the form hides. This one gives the string
- * columns only, and the values whatever the form shows. It carries no `@deprecated` tag yet: the
- * shell's and the plugins' lint (`no-deprecated`) would fail before their owners move; the tag
- * comes when no caller is left.
+ * It gives the string columns only, and the values whatever the form shows. It works as in 1.11.0.
+ *
+ * @deprecated since SDK 1.11.0 (CR-0060 part 2; tagged in 1.12.0, CR-0061 part 3): use
+ * {@link itemTableColumns} and {@link itemCell}, which also give a {@link SettingsColumn} and leave
+ * out what the form hides.
  */
 export function itemColumns(list: SettingsSchema): readonly string[] {
   const item = annotation(list).item;
@@ -371,6 +371,23 @@ export function settingsConditionHolds(
     return value === undefined || c.in.some((v) => jsonEqual(v, value));
   };
   return holds(condition as SettingsCondition);
+}
+
+/**
+ * SDK 1.12.0 (CR-0061 part 2): why the form cannot use a condition, or `null` when it can, with
+ * {@link settingsConditionHolds}' arguments: the condition, the schemas of the field's siblings, and the
+ * field itself (`self`), which a condition may not name. The reason is in the words the hints check
+ * uses after the key, e.g. `allOf/1 names mode, not a sibling` or `needs 2 to 8 conditions in anyOf`.
+ * `settingsConditionHolds` gives `null` exactly when this gives a reason: one check for both.
+ *
+ * @example
+ * settingsConditionProblem({ property: 'mode', in: [] }, links.items.properties) // 'needs 1 to 32 values in in'
+ * settingsConditionProblem({ property: 'mode', in: ['udp'] }, links.items.properties) // null
+ */
+export function settingsConditionProblem(
+  condition: unknown, properties: Readonly<Record<string, SettingsSchema>>, self?: string,
+): string | null {
+  return conditionProblem(condition, Object.keys(properties), self ?? null);
 }
 
 const capital = (s: string) => (s === '' ? s : s[0]!.toUpperCase() + s.slice(1));

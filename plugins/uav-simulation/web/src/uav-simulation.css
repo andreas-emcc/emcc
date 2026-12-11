@@ -58,6 +58,17 @@
   color: var(--emc2-color-muted);
 }
 
+/* Controlled's start (M11, function 30): Fixed angles' fields, shown greyed: muted text, as looks.md has a disabled control. */
+.uav-simulation-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+}
+
+.uav-simulation-start input {
+  color: var(--emc2-color-muted);
+}
+
 /* Function 16: "Select on map" beside the point's latitude. */
 .uav-simulation-point {
   display: flex;

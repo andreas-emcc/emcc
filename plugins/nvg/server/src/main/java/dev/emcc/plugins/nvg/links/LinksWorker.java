@@ -32,6 +32,7 @@ import dev.emcc.sdk.model.Actor;
 import dev.emcc.sdk.model.ChangeEvent;
 import dev.emcc.sdk.model.EntityType;
 import dev.emcc.sdk.model.Extensions;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
@@ -391,7 +392,7 @@ public final class LinksWorker implements Handler<LinksMsg> {
     }
     // Make the layer in View, with the link's label; keep it by its name (shared by links that name it).
     st.found = found;
-    UUID id = UUID.randomUUID();
+    UUID id = Ids.uuidV7(); // a store id: version 7 (brief, section 5, M11)
     double top = found.layers().stream().mapToDouble(l -> l.content().drawOrder()).max().orElse(0) + 1;
     SecurityLabel label = st.cfg.label() != null ? st.cfg.label() : context.defaultLabel();
     String name = choice.name();

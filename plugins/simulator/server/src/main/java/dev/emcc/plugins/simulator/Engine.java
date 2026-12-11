@@ -31,6 +31,7 @@ import dev.emcc.sdk.model.EntityType;
 import dev.emcc.sdk.model.Extensions;
 import dev.emcc.sdk.model.FieldValue;
 import dev.emcc.sdk.model.Geometry;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
 import dev.emcc.sdk.model.MapObjectContent;
@@ -459,7 +460,7 @@ final class Engine implements Handler<EngineMsg> {
       return;
     }
     LayerContent content = new LayerContent(FIRST_LAYER, 0, true, context.defaultLabel(), Extensions.empty(), Picture.WORKSPACE);
-    context.store().submit(Change.createLayer(UUID.randomUUID(), content), MOVE_TIMEOUT, ctx.self(), EngineMsg.LayerCreated::new);
+    context.store().submit(Change.createLayer(Ids.uuidV7(), content), MOVE_TIMEOUT, ctx.self(), EngineMsg.LayerCreated::new);
   }
 
   private void found(QueryResult result, WorkerContext<EngineMsg> ctx) {
@@ -648,6 +649,9 @@ final class Engine implements Handler<EngineMsg> {
         int index = 0;
         for (Member member : group.members()) {
           MapObject object = picture.object(member.id());
+          if (Picture.isVehicle(object)) {
+            continue; // flown by MAVLink (function 53): never written, kept on the list, left out of its group
+          }
           if (!isTrack(object)) {
             if (!route.givenUp.contains(member.id())) {
               gone.add(member.id());
@@ -694,7 +698,7 @@ final class Engine implements Handler<EngineMsg> {
       }
       if (picture.object(old.id) == null) {
         counts.deleted++;
-      } else {
+      } else if (!Picture.isVehicle(picture.object(old.id))) { // a track that became a vehicle is not stopped either (function 53)
         stopDue.add(old.id);
       }
     }
@@ -894,6 +898,12 @@ final class Engine implements Handler<EngineMsg> {
       default -> throw new Refusal(400, "'kind' must be single, convoy or formation");
     };
     List<UUID> ids = trackIds(body);
+    for (UUID id : ids) {
+      MapObject object = picture.object(id);
+      if (Picture.isVehicle(object)) { // refused whole, nothing changed (function 53, M11-S5)
+        throw new Refusal(409, "a MAVLink vehicle is flown by its controller, not put on a route: " + name(object, id));
+      }
+    }
     List<Group> add = new ArrayList<>();
     switch (kind) {
       case SINGLE -> ids.forEach(id -> add.add(Group.single(id)));
@@ -1583,11 +1593,11 @@ final class Engine implements Handler<EngineMsg> {
       return;
     }
     if (!request.user().has(RUN_PERMISSION)) {
-      respond(request, 403, error("importing a scenario needs " + RUN_PERMISSION + " as well"));
+      respond(request, 403, error("importing a simulation needs " + RUN_PERMISSION + " as well"));
       return;
     }
     if (running()) {
-      respond(request, 409, error("pause or reset the simulation before importing a scenario"));
+      respond(request, 409, error("pause or reset the simulation before importing one"));
       return;
     }
     JsonObject body = request.body() instanceof JsonObject o ? o : JsonObject.builder().build();
@@ -1924,6 +1934,12 @@ final class Engine implements Handler<EngineMsg> {
   private static String name(Route route) {
     var properties = route.object.content().properties();
     return properties != null && properties.name() != null ? properties.name() : "a route";
+  }
+
+  /** An object's name, else its id. */
+  private static String name(@Nullable MapObject object, UUID id) {
+    var properties = object == null ? null : object.content().properties();
+    return properties != null && properties.name() != null && !properties.name().isBlank() ? properties.name().strip() : id.toString();
   }
 
   private static String firstProblem(Route route) {

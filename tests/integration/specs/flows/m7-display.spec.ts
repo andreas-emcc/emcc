@@ -172,7 +172,9 @@ async function setDetectionFade(server: { baseUrl: string }, fade?: unknown): Pr
   const detectionFade = fade ?? { ...values.detectionFade, on: false };
   const put = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, detectionFade }) });
   expect(put.status, `gmti's detectionFade: ${await put.clone().text()}`).toBe(200);
-  expect((await (await fetch(url)).json()).values.detectionFade, 'detectionFade stored').toEqual(detectionFade);
+  // A fade turned off is stored as {"on": false}: its fields hidden then are dropped (C5, ALR A; pca-gmti/fade-off).
+  const stored = detectionFade.on === false ? { on: false } : detectionFade;
+  expect((await (await fetch(url)).json()).values.detectionFade, 'detectionFade stored').toEqual(stored);
   return values.detectionFade;
 }
 

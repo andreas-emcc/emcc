@@ -23,6 +23,7 @@ Above the list is the field **Find a setting**. Write a part of a category's nam
 - **Defaults.** Under each field a short line says what it does, its limits and its default. A small **i** at the end of the line opens a longer text. A star after the name, as in **Name\***, means that the field is required. A setting that you leave empty, or that says "Not set", uses its default.
 - **Groups.** The fields of a page are grouped under headings, for example Connection, Picture and Classification. The arrow at a heading folds the group or opens it. A group named **Advanced** is folded at first. It holds settings that you seldom need to change, and its line says how many settings it holds and that they are all at their defaults.
 - **A setting that may be missing.** Some settings, for example a **Security label**, are only in force when you set them. Until then the page says that the plugin's default applies and offers a button, for example **Set Security label**. Click it to get the fields. The button **Use the default**, at the foot of such a group, takes the setting away again, so that the default applies. It is at the foot of the group, and the Set button that replaces it is named for the group, for example **Set Security label**.
+- **What a missing setting gives.** A field that is not set, because its group was taken away with **Use the default** or was never set, gives the plugin and every browser the default that the field has in the plugin's description of its settings. A field that has no default of its own stays missing, and so does everything inside a group that has none. A field that its form hides gets no default. The page and the export show what is stored, so a default does not appear there as a value. *How it was tried.* In the M11 release candidate, GMTI's Detection fade was taken away with a save that left the group out: the page's values and the export did not have it, `ecore-config.json` did not, and what the browsers get had it with its defaults (on, from 10 s, 5 %, invisible at 100 s).
 - **Choosing a layer.** A setting that names a layer has a list of the layers and a **+** button next to it. Click **+**, type a name and click **Create**: the layer is made at once, on top, in the View workspace, and is chosen for the setting.
 
 ![A new layer made from a setting](images/settings-new-layer.png "The + button next to a layer list opens a box for the name of a new layer.")
@@ -65,12 +66,14 @@ The plugins that connect to other systems keep their links in a list: ADS-B, AIS
 | | [Draw symbols](05-12-draw-symbols.md) | The standard and size of new symbols |
 | | [Draw tactical graphics](05-13-draw-tactical.md) | What new tactical graphics start with |
 | Simulation | [Simulator](05-18-simulator.md) | How long sent tracks stay valid, and the colours of sensors |
+| | [MAVLink](05-26-mavlink.md) | Links to ground control stations, and the vehicles that they may fly |
 | General | [General](05-01-general.md) | The default look |
 | | [Display](05-02-display.md) | The default Display settings of the map |
 | | [Data types](05-03-data-types.md) | When objects expire and are removed |
 | | [Layers](05-04-layers.md) | The classification of each layer, and listing and emptying a layer |
 | | [Labeling](05-22-labeling.md) | Premade security labels |
 | | [Export and import](05-25-export-import.md) | Save the settings to a file, and apply a file from this or another installation |
+| | [Certificates](../admin/05-03-settings-certificates.md) | Every certificate installed on the server, read only. It is in the Administrators Manual |
 | | [Bookmarks](05-08-bookmarks.md) | How many bookmarks a user may have |
 | | [Objects](05-16-objects.md) | The size of a page in the Objects list |
 

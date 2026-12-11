@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "symbols": [
+    { "symbolSet": "30", "entity": "1201", "model": "corvette", "comment": "surface combatants" },
+    { "symbolSet": "01", "entity": "110300", "model": "uav-small" },
+    { "symbolSet": "10", "entity": "1205", "model": "cv90" },
+    { "symbolSet": "10", "entity": "1205", "identity": ["5", "6"], "model": "bmp-2", "comment": "suspect and hostile armour" },
+    { "symbolSet": "15", "entity": "14", "model": "truck", "comment": "a shipped model, by its id" }
+  ]
+}

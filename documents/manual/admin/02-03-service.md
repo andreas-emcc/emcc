@@ -34,7 +34,7 @@ By default the service runs as a **virtual service account**, `NT SERVICE\emcc`.
 
 - read access to the emcc folder;
 - change access to `data/` and `logs/`;
-- read access to `settings/credentials/`, which the script limits to this account, the administrators and SYSTEM.
+- change access to `settings/credentials/`, which the script limits to this account, the administrators and SYSTEM. The account **writes** there when an administrator imports a certificate in Settings (see [Certificates in Settings](05-03-settings-certificates.md)); it never needs to write there otherwise.
 
 You may choose another account, for example a domain account that your organisation uses for services. The install script does not take an account: it installs the service with the virtual account. Change the account afterwards in the **Services** console, and give the new account the same access with `icacls`, as the install script does. The command for `settings/credentials` is in [emcc.properties](03-01-emcc-properties.md).
 

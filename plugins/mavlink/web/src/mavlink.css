@@ -1,0 +1,52 @@
+/* The Vehicles panel's arrangement (ADR-0034): every class starts with the plugin id, and every
+   colour, size and space comes from the shell's design tokens. The shared components bring their own
+   CSS; this file only arranges content. */
+.mavlink-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  padding-block: var(--emc2-space-padding);
+}
+
+.mavlink-link + .mavlink-link {
+  border-top: 1px solid var(--emc2-color-border);
+}
+
+.mavlink-link-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--emc2-space-gap);
+}
+
+.mavlink-link-name,
+.mavlink-vehicle-name {
+  font-weight: 600;
+}
+
+.mavlink-muted {
+  margin: 0;
+  color: var(--emc2-color-muted);
+}
+
+.mavlink-warning {
+  color: var(--emc2-color-warning);
+}
+
+.mavlink-vehicle {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--emc2-space-gap) / 2);
+  width: 100%;
+}
+
+.mavlink-vehicle-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--emc2-space-gap);
+}
+
+.mavlink-vehicle-actions {
+  display: flex;
+  justify-content: flex-end;
+}

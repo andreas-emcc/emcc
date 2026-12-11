@@ -22,13 +22,16 @@ import dev.emcc.sdk.model.Geometry;
 import dev.emcc.sdk.model.MapObject;
 import dev.emcc.sdk.model.MapObjectContent;
 import dev.emcc.sdk.model.Meta;
+import dev.emcc.sdk.model.Modifiers;
 import dev.emcc.sdk.model.Position;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.model.Style;
 import dev.emcc.sdk.model.Symbol;
 import dev.emcc.sdk.model.SymbolStandard;
+import dev.emcc.sdk.model.TextModifier;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -102,6 +105,88 @@ class MappingTest {
     // NV3: ANET's APP-6D, 30 digits whose last ten are zeros.
     assertThat(in("<point uri=\"u\" x=\"15.2\" y=\"58.4\" symbol=\"app06:100340000013100000000000000000\"/>").symbol())
         .isEqualTo(new Symbol(SymbolStandard.APP_6D, "10034000001310000000", null));
+  }
+
+  @Test
+  void a30DigitApp6dCodeWithACountryInItsLastTenIsItsFirst20AndGoesBackAsItCame() {
+    // An external system writes version-10 codes of 30 digits with an ISO country number in digits 21 to 23
+    // (2026-12-07; here Norway's, 578). They were the unknown symbol before.
+    String symbol = "app06:100310000012110000005780000000";
+    MapObjectContent c = in("<point uri=\"u\" x=\"15.2\" y=\"58.4\" symbol=\"" + symbol + "\"/>");
+    assertThat(c.symbol()).isEqualTo(new Symbol(SymbolStandard.APP_6D, "10031000001211000000", null));
+    assertThat(c.extensions().get("nvg").getString("symbol")).isEqualTo(symbol);
+    assertThat(out("<point uri=\"u\" x=\"15.2\" y=\"58.4\" symbol=\"" + symbol + "\"/>").attribute("symbol")).isEqualTo(symbol);
+    // A graphic too: its symbol set (25) makes it a core.multipoint.
+    MapObjectContent g = in("<polyline uri=\"g\" points=\"15.2,58.4 15.6,58.9\" symbol=\"app06:100325000014010000005780000000\"/>");
+    assertThat(g.type()).isEqualTo(MapObjectContent.MULTIPOINT);
+    assertThat(g.symbol()).isEqualTo(new Symbol(SymbolStandard.APP_6D, "10032500001401000000", null));
+  }
+
+  @Test
+  void aCorridorWithAGraphicsCodeIsTheGraphicWithItsWidthAsAmAndGoesBackAsACorridor() {
+    // Owner, 2026-12-07: an air corridor (APP-6D 25 170300, mil-sym-ts's Corridor1: its centre line and AM).
+    // The 30-digit forms were skipped as "bad geometry" before: the code went into extensions.nvg twice.
+    for (String symbol : List.of("app06:100325000017030000005780000000", "app06:100325000017030000000000000000", "app6d:10032500001703000000")) {
+      String corridor = "<corridor uri=\"c\" points=\"15.2,58.4 15.6,58.9 16.1,58.9\" width=\"2000\" symbol=\"" + symbol + "\"/>";
+      MapObjectContent c = in(corridor);
+      assertThat(c.type()).isEqualTo(MapObjectContent.MULTIPOINT);
+      assertThat(((Geometry.LineString) c.geometry()).coordinates())
+          .containsExactly(Position.of(15.2, 58.4), Position.of(15.6, 58.9), Position.of(16.1, 58.9));
+      assertThat(c.symbol().sidc()).isEqualTo("10032500001703000000");
+      assertThat(c.symbol().modifiers().distances()).containsExactly(2000.0);
+      Item back = out(corridor);
+      assertThat(back.kind()).isEqualTo(Kind.CORRIDOR);
+      assertThat(back.attribute("points")).isEqualTo("15.2,58.4 15.6,58.9 16.1,58.9");
+      assertThat(Double.parseDouble(back.attribute("width"))).isEqualTo(2000.0);
+      assertThat(back.attribute("symbol")).isEqualTo(symbol);
+    }
+    // Without a graphic's code it stays a shape.
+    assertThat(in("<corridor uri=\"c\" points=\"15.2,58.4 15.6,58.9\" width=\"2000\"/>").geometry()).isInstanceOf(Geometry.Corridor.class);
+  }
+
+  @Test
+  void aCircleWithAGraphicsCodeIsTheGraphicWithItsRadiusAsAmAndGoesBackAsACircle() {
+    // Owner, 2026-12-07: a circular target (APP-6D 25 240803, mil-sym-ts's Circular1: its centre and AM).
+    String symbol = "app06:100325000024080300005780000000";
+    String circle = "<circle uri=\"r\" cx=\"15.2\" cy=\"58.4\" r=\"1000\" symbol=\"" + symbol + "\"/>";
+    MapObjectContent c = in(circle);
+    assertThat(c.type()).isEqualTo(MapObjectContent.MULTIPOINT);
+    assertThat(((Geometry.MultiPoint) c.geometry()).coordinates()).containsExactly(Position.of(15.2, 58.4));
+    assertThat(c.symbol().modifiers().distances()).containsExactly(1000.0);
+    Item back = out(circle);
+    assertThat(back.kind()).isEqualTo(Kind.CIRCLE);
+    assertThat(back.attribute("cx")).isEqualTo("15.2");
+    assertThat(back.attribute("cy")).isEqualTo("58.4");
+    assertThat(Double.parseDouble(back.attribute("r"))).isEqualTo(1000.0);
+    assertThat(back.attribute("symbol")).isEqualTo(symbol);
+    assertThat(in("<circle uri=\"r\" cx=\"15.2\" cy=\"58.4\" r=\"1000\"/>").geometry()).isInstanceOf(Geometry.Circle.class);
+  }
+
+  @Test
+  void theModifiersTextsLetterValuePairsAreTheTextAmplifiersAndTheTextGoesBackAsItCame() {
+    // Owner, 2026-12-07: read as an external system writes them, "<letter>:<value>" separated by ";".
+    String modifiers = "T:A1;M:2 BDE;H:Bridge;X:120.0 M MSL;X1:300;J:B2;G:note;C:12;bad;Q:;ZZ:x";
+    MapObjectContent c = in("<point uri=\"u\" x=\"15.2\" y=\"58.4\" speed=\"36\" course=\"45\" symbol=\"app6d:10031000001211000000\" modifiers=\"" + modifiers + "\"/>");
+    Modifiers m = c.symbol().modifiers();
+    assertThat(m.texts()).containsExactlyInAnyOrderEntriesOf(Map.of(
+        TextModifier.UNIQUE_DESIGNATION, "A1",
+        TextModifier.HIGHER_FORMATION, "2 BDE",
+        TextModifier.ADDITIONAL_INFORMATION, "Bridge",
+        TextModifier.ALTITUDE_DEPTH, "120.0 M MSL",
+        TextModifier.EVALUATION_RATING, "B2",
+        TextModifier.STAFF_COMMENTS, "note",
+        TextModifier.QUANTITY, "12"));
+    assertThat(m.speed()).isCloseTo(10.0, within(1e-9));
+    assertThat(m.direction()).isEqualTo(45.0);
+    assertThat(out("<point uri=\"u\" x=\"15.2\" y=\"58.4\" symbol=\"app6d:10031000001211000000\" modifiers=\"" + modifiers + "\"/>")
+        .attribute("modifiers")).isEqualTo(modifiers);
+    // A graphic gets them too.
+    MapObjectContent g = in("<polyline uri=\"g\" points=\"15.2,58.4 15.6,58.9\" symbol=\"app6d:10032500001401000000\" modifiers=\"T:ALPHA\"/>");
+    assertThat(g.symbol().modifiers().text(TextModifier.UNIQUE_DESIGNATION)).isEqualTo("ALPHA");
+    // A value over the model's 128 characters is cut and noted.
+    ItemMapper.Mapped long_ = ItemMapper.map(item("<point uri=\"u\" x=\"15.2\" y=\"58.4\" modifiers=\"H:" + "x".repeat(200) + "\"/>"), CTX);
+    assertThat(long_.content().symbol().modifiers().text(TextModifier.ADDITIONAL_INFORMATION)).hasSize(128);
+    assertThat(long_.notes()).contains("value out of range");
   }
 
   @Test

@@ -165,3 +165,47 @@ describe('a field shown by another field\'s value in the form', () => {
     expect(link.getByText('required property \'listen\' not found'), 'at the item').toBeTruthy();
   });
 });
+
+describe('a field shown again without a value (PCA-gmti, M11)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /** gmti's detection fade: the step fields shown only while it is on, each with a default, all required. */
+  const FADE = {
+    type: 'object',
+    properties: {
+      fade: {
+        type: 'object',
+        default: { on: true, fromSeconds: 10, stepPercent: 5 },
+        required: ['on', 'fromSeconds', 'stepPercent'],
+        additionalProperties: false,
+        properties: {
+          on: { title: 'Fade in steps', type: 'boolean', default: true },
+          fromSeconds: { title: 'From (s)', type: 'integer', minimum: 0, default: 10, 'x-emc2': { visibleWhen: { property: 'on', in: [true] } } },
+          stepPercent: { title: 'Step (%)', type: 'integer', minimum: 1, default: 5, 'x-emc2': { visibleWhen: { property: 'on', in: [true] } } },
+        },
+      },
+    },
+  };
+
+  it('fills in its default when it shows again, and keeps a value it has', async () => {
+    const calls: unknown[] = [];
+    let stored: unknown = { fade: { on: false, stepPercent: 20 } };
+    const doFetch = vi.fn<typeof fetch>((_input, init) => {
+      if ((init?.method ?? 'GET') === 'GET') return Promise.resolve(Response.json({ schema: FADE, values: stored }));
+      stored = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      calls.push(stored);
+      return Promise.resolve(Response.json({ values: stored }));
+    });
+    render(<PluginSettingsView pluginId="gmti" services={settingsServices(doFetch)} />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Fade in steps' }));
+    await waitFor(() => { expect(screen.getByRole('textbox', { name: 'From (s)' })).toHaveProperty('value', '10'); });
+    expect(screen.getByRole('textbox', { name: 'Step (%)' })).toHaveProperty('value', '20');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved.');
+    expect(calls.at(-1)).toEqual({ fade: { on: true, stepPercent: 20, fromSeconds: 10 } });
+  });
+});

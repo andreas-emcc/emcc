@@ -2,7 +2,7 @@
 // check the server log. Plain Node.js, works on Windows and Linux.
 //
 // Usage: node tests/integration/run.mjs [--skip-build] [--keep] [--performance] [--keycloak | --no-keycloak]
-//          [--multicast-interface <name>] [-- <Playwright arguments>]
+//          [--multicast-interface <name>] [--picture-store postgresql] [-- <Playwright arguments>]
 //   --skip-build   use the existing build (server/app/target/emc2-app.jar, web/shell/dist)
 //   --keep         keep the temporary data and plugin folders (they are kept anyway on failure)
 //   --performance  run only the performance suite (specs/performance/, measures, takes long)
@@ -17,6 +17,11 @@
 //                  the network interface (as Java names it) for the multicast tests; by default the
 //                  loopback interface when it supports multicast (lib/multicast.mjs); without one
 //                  they are skipped, with the reason printed
+//   --picture-store postgresql
+//                  every test server keeps its picture in the ESA's PostgreSQL E1 (M11 T2), in a schema
+//                  of its data folder's own (lib/postgres.mjs storeSchemaOf), unless a test chose a store
+//                  itself; needs EMC2_EXTERNAL_ROOT and E1 running. After the run the schemas are
+//                  dropped and the password files removed from the folders kept
 //   --quick --changed <base-ref>
 //                  the quick run (T-063): the spec files that the paths of git diff <base-ref>...HEAD
 //                  select (lib/quick.mjs, README "Quick run"), without the tests tagged @full; a
@@ -37,6 +42,7 @@ import { describe, FULL_ONLY, selectForBranch, specPath } from './lib/quick.mjs'
 import { assembledPlugins, installPlugins } from './lib/plugins.mjs';
 import { closedOf, interruptTree, isAlive, killTree, spawnGroup } from './lib/processes.mjs';
 import { testCaEnvironment } from './lib/test-ca.mjs';
+import { dropRunSchemas, postgresCredentials, postgresCredentialsFile, reachable } from './lib/postgres.mjs';
 import { findMulticastInterface, multicastEnvironment } from './lib/multicast.mjs';
 import { jarPath, killAll, makeRunFolders, root, startServer, sweepRegistry, webRoot } from './lib/server.mjs';
 
@@ -69,6 +75,8 @@ const quick = own.includes('--quick');
 const explain = own.includes('--explain');
 const changedBase = valueOf('--changed');
 const multicastName = valueOf('--multicast-interface');
+/** The picture store of every test server: files (ECore's default) or postgresql (E1; T2). */
+const pictureStore = valueOf('--picture-store') ?? 'files';
 const keycloakAddress = (process.env.EMC2_KEYCLOAK_URL || 'http://localhost:8180').replace(/\/+$/, '');
 /** 'required' with --keycloak, 'off' with --no-keycloak, else 'auto': by Keycloak's status command. */
 const keycloakMode = own.includes('--keycloak') ? 'required' : own.includes('--no-keycloak') ? 'off' : 'auto';
@@ -218,6 +226,25 @@ async function main() {
     }
   }
 
+  if (pictureStore !== 'files') {
+    step(`The picture store: ${pictureStore} (--picture-store)`);
+    if (pictureStore !== 'postgresql') {
+      failures.push(`--picture-store ${pictureStore}: only postgresql (or files, the default)`);
+      return;
+    }
+    if (postgresCredentialsFile === '' || !existsSync(postgresCredentialsFile)) {
+      failures.push('--picture-store postgresql: set EMC2_EXTERNAL_ROOT to the ESA folder with credentials/postgres/postgres.json');
+      return;
+    }
+    const { host, port } = postgresCredentials();
+    if (!(await reachable(host, port))) {
+      failures.push(`--picture-store postgresql: E1 does not answer on ${host}:${port} (the ESA's external/postgres/)`);
+      return;
+    }
+    process.env.EMC2_ITA_PICTURE_STORE = 'postgresql';
+    console.log(`Every test server keeps its picture in E1 on ${host}:${port}, a schema per data folder.`);
+  }
+
   if (!skipBuild) {
     step('Build (node tools/build.mjs)');
     if ((await runNode(join(root, 'tools', 'build.mjs'), [], root)) !== 0) {
@@ -332,6 +359,22 @@ try {
   failures.push(`runner: ${error.message}`);
 } finally {
   await tiles?.close();
+  if (process.env.EMC2_ITA_PICTURE_STORE === 'postgresql') {
+    step('Remove the PostgreSQL password files and drop the run schemas (--picture-store)');
+    let removed = 0;
+    for (const name of existsSync(runFolders) ? readdirSync(runFolders) : []) {
+      const file = join(runFolders, name, 'emcc', 'settings', 'credentials', 'postgresql.properties');
+      if (existsSync(file)) {
+        rmSync(file, { force: true });
+        removed++;
+      }
+    }
+    try {
+      console.log(`Removed ${removed} password file(s) from kept folders; dropped ${dropRunSchemas()} schema(s).`);
+    } catch (error) {
+      failures.push(`dropping the run's schemas: ${error.message}`);
+    }
+  }
 }
 if (folders) {
   if (keep || interrupted || failures.length > 0) console.log(`\nKept the run's data and plugin folders: ${folders.base}`);

@@ -11,7 +11,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-/** The four pointing modes (brief function 6). */
+/** The pointing modes (brief functions 6 and 28). */
 class GimbalTest {
 
   private static final Instant T0 = Instant.parse("2026-11-16T12:00:00Z");
@@ -46,6 +46,36 @@ class GimbalTest {
     assertThat(aim(eastPoint, 0).azimuth()).isCloseTo(90, within(0.05));
     double turned = aim(eastPoint, 90).azimuth();
     assertThat(Math.min(turned, 360 - turned)).as("0° relative, either side of north").isLessThan(0.05);
+  }
+
+  @Test
+  @DisplayName("Criterion 48: Controlled angles: relative to the vehicle as sent; relative to north turned into the heading's frame")
+  void controlledAngles() {
+    assertThat(aim(new Pointing.Controlled(new Command.Aimed(90, 30, false, 12.5), 0, 0), 45)).isEqualTo(new Aim(90, 30));
+    assertThat(aim(new Pointing.Controlled(new Command.Aimed(90, 30, true, 12.5), 0, 0), 45)).isEqualTo(new Aim(45, 30));
+    assertThat(aim(new Pointing.Controlled(new Command.Aimed(10, -5, true, 12.5), 0, 0), 300).azimuth()).as("modulo 360°").isCloseTo(70, within(1e-9));
+    assertThat(aim(new Pointing.Controlled(new Command.Aimed(360, 0, false, 12.5), 0, 0), 0)).as("360 is 0").isEqualTo(new Aim(0, 0));
+  }
+
+  @Test
+  @DisplayName("Criterion 49: Controlled look at, latitude ≠ longitude: north 0° at the ECEF line's depression, east about 90°")
+  void controlledLookAt() {
+    Aim north = aim(new Pointing.Controlled(new Command.LookAt(17.30, 62.41, 0, 12.5), 0, 0), 0);
+    assertThat(north.azimuth()).isCloseTo(0, within(1e-9));
+    assertThat(north.depression()).isCloseTo(41.9, within(0.05))
+        .isCloseTo(LookAngles.between(17.30, 62.40, 1000, 17.30, 62.41, 0).depression(), within(1e-12));
+    Aim east = aim(new Pointing.Controlled(new Command.LookAt(17.31, 62.40, 0, 12.5), 0, 0), 0);
+    assertThat(east.azimuth()).as("the axes are not swapped").isCloseTo(90, within(0.1));
+  }
+
+  @Test
+  @DisplayName("Criterion 50: Controlled before any command points as Fixed angles' settings, whatever the heading")
+  void controlledBeforeAnyCommand() {
+    for (double heading : new double[] {0, 45, 300}) {
+      assertThat(aim(new Pointing.Controlled(null, 315, 45), heading)).isEqualTo(new Aim(315, 45));
+    }
+    assertThatThrownBy(() -> new Command.Aimed(0, 91, false, 12.5)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new Command.LookAt(62.4, 97.3, 0, 12.5)).as("lon, lat order").isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

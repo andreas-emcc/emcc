@@ -80,6 +80,21 @@ class ConsumerTest {
   }
 
   @Test
+  void criterion18_theNewLayerAndTheFirstPollsObjectsHaveVersion7Ids() {
+    // M11 (N4): store ids from Ids.uuidV7(), which sort by creation as queryLayer expects.
+    Rig rig = rig("", answer("2.0.2", POINT_A + POINT_B));
+    List<MapObject> objects = objects(rig);
+    Layer layer = rig.context.store().layers().stream().filter(l -> l.content().name().equals("anet")).findFirst().orElseThrow();
+    assertThat(objects).hasSize(2);
+    assertThat(objects.stream().map(MapObject::id).toList()).allSatisfy(id -> {
+      assertThat(id.version()).as("version").isEqualTo(7);
+      assertThat(id.variant()).as("variant 10").isEqualTo(2);
+    });
+    assertThat(layer.id().version()).isEqualTo(7);
+    assertThat(layer.id().variant()).isEqualTo(2);
+  }
+
+  @Test
   void criterion14_aPollCreatesItsItemsInANewLayerNamedLikeTheLink() {
     Rig rig = rig("", answer("2.0.2", POINT_A + POINT_B));
     List<MapObject> objects = objects(rig);

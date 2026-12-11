@@ -134,6 +134,7 @@ public final class ItemMapper {
     Geometry geometry;
     Symbol objectSymbol = null;
     Text text = null;
+    List<Double> distances = List.of();
     Set<String> used;
     switch (item.kind()) {
       case POINT -> {
@@ -193,8 +194,17 @@ public final class ItemMapper {
         used = Set.of("points");
       }
       case CIRCLE -> {
-        geometry = new Geometry.Circle(Values.center(item), Values.required(item.attribute("r"), "r", 0, 2e7));
-        type = MapObjectContent.SHAPE;
+        Position centre = Values.center(item);
+        double r = Values.required(item.attribute("r"), "r", 0, 2e7);
+        type = graphicOrShape(symbol);
+        if (type.equals(MapObjectContent.MULTIPOINT)) {
+          // A graphic drawn from its centre and its radius as AM, e.g. a circular target (owner, 2026-12-07).
+          geometry = new Geometry.MultiPoint(List.of(centre));
+          objectSymbol = symbol.symbol();
+          distances = List.of(r);
+        } else {
+          geometry = new Geometry.Circle(centre, r);
+        }
         used = Set.of("cx", "cy", "r");
       }
       case ELLIPSE -> {
@@ -212,8 +222,17 @@ public final class ItemMapper {
       }
       case CORRIDOR -> {
         List<Position> points = Values.points(item.attribute("points"), 2);
-        geometry = new Geometry.Corridor(rhumb ? Geo.rhumb(points) : points, positive(item, "width"));
-        type = MapObjectContent.SHAPE;
+        double width = positive(item, "width");
+        type = graphicOrShape(symbol);
+        if (type.equals(MapObjectContent.MULTIPOINT)) {
+          // A graphic drawn from its centre line and its width as AM, e.g. an air corridor (owner, 2026-12-07).
+          // Its points are its control points as sent; a rhumb line's leg type is kept, not densified.
+          geometry = new Geometry.LineString(points);
+          objectSymbol = symbol.symbol();
+          distances = List.of(width);
+        } else {
+          geometry = new Geometry.Corridor(rhumb ? Geo.rhumb(points) : points, width);
+        }
         used = Set.of("points", "width");
       }
       case ORBIT -> {
@@ -242,8 +261,13 @@ public final class ItemMapper {
       }
       default -> throw new IllegalStateException("unhandled kind " + item.kind());
     }
-    if (item.kind() != Kind.POINT && item.kind() != Kind.TEXT && symbol.symbol() != null && objectSymbol == null && symbol.mapped()) {
-      // A shape whose symbol the model cannot draw on it: kept, so that it goes out again.
+    if (objectSymbol != null) {
+      objectSymbol = Amplifiers.with(objectSymbol, Amplifiers.read(item.attribute("modifiers"), notes), distances);
+    }
+    if (item.kind() != Kind.POINT && item.kind() != Kind.TEXT && symbol.symbol() != null && objectSymbol == null && symbol.mapped()
+        && symbol.kept() == null) {
+      // A shape whose symbol the model cannot draw on it: kept, so that it goes out again (unless it is
+      // kept already, as a text this plugin would not write so, e.g. 30 digits of APP-6D).
       ext.put("symbol", JsonString.of(item.attribute("symbol")));
     }
     JsonObject.Builder others = JsonObject.builder();

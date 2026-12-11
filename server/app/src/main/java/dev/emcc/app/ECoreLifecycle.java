@@ -2,13 +2,16 @@ package dev.emcc.app;
 
 import dev.emcc.ecore.ECore;
 import dev.emcc.ecore.ECoreConfig;
+import dev.emcc.ecore.persistence.PictureStoreChoice;
 import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.plugin.ComputeHub;
 import dev.emcc.ecore.plugin.ConversionLimits;
 import dev.emcc.ecore.plugin.ListenerConfig;
+import dev.emcc.ecore.plugin.SigningKeys;
 import dev.emcc.ecore.plugin.OwnPorts;
 import dev.emcc.ecore.plugin.StreamLimits;
 import dev.emcc.ecore.plugin.TlsCredentials;
+import dev.emcc.ecore.plugin.model3d.ModelFolder;
 import dev.emcc.ecore.runtime.OwnerLimits;
 import dev.emcc.sdk.model.SecurityLabel;
 import java.net.URI;
@@ -25,6 +28,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
@@ -35,7 +39,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @EnableConfigurationProperties({ListenerProperties.class, TlsProperties.class, ClassificationProperties.class, LabelingProperties.class,
-    HttpProperties.class})
+    HttpProperties.class, KeyProperties.class, PictureProperties.class})
 class ECoreLifecycle implements SmartLifecycle {
 
   private static final Logger LOG = LoggerFactory.getLogger(ECoreLifecycle.class);
@@ -49,6 +53,7 @@ class ECoreLifecycle implements SmartLifecycle {
   ECoreLifecycle(
       @Value("${emc2.data.directory}") String dataDirectory,
       @Value("${emc2.plugins.directory}") String pluginsDirectory,
+      @Value("${emc2.models.directory:}") String modelsDirectory,
       @Value("${emc2.live.max-sessions}") int liveSessions,
       @Value("${emc2.live.max-budget}") int liveBudget,
       @Value("${emc2.plugins.max-outstanding-asks}") int pluginAsks,
@@ -70,11 +75,15 @@ class ECoreLifecycle implements SmartLifecycle {
       @Value("${emc2.compute.max-threads:}") String computeMaxThreads,
       @Value("${emc2.telemetry.otlp.endpoint:}") String otlpEndpoint,
       @Value("${emc2.telemetry.otlp.interval:30s}") String otlpInterval,
+      @Value("${emc2.dev.cache-free-bytes:}") String cacheFreeBytes,
+      Environment environment,
       ReleaseInfo release,
       ListenerProperties listeners,
       TlsProperties tls,
       ClassificationProperties classifications,
-      HttpProperties http) {
+      HttpProperties http,
+      KeyProperties keys,
+      PictureProperties picture) {
     if (connectionTasks < 1) {
       throw new IllegalStateException("emc2.connections.max-per-plugin must be at least 1: " + connectionTasks);
     }
@@ -105,9 +114,12 @@ class ECoreLifecycle implements SmartLifecycle {
       throw new IllegalStateException("emc2.compute.max-threads must be 1 to 1024: " + computeCap);
     }
     OtlpExport.Settings otlp = otlp(otlpEndpoint, otlpInterval, release); // M10 C6: a wrong value stops the start
+    PictureStoreChoice pictureChoice = picture.choice(); // ADR-0068: a wrong value stops the start
+    Long devCacheFreeBytes = devCacheFreeBytes(cacheFreeBytes, environment.matchesProfiles(LoginConfiguration.DEV_PROFILE));
     ListenerConfig listenerConfig = listeners.toConfig(tls.credentials(), LOG::warn) // a missing key or file stops the start
         .withMaxTasksPerPlugin(connectionTasks).withHttpTokens(http.tokens()) // a wrong token stops the start
-        .withOwnPorts(ownPorts);
+        .withOwnPorts(ownPorts)
+        .withSigningKeys(SigningKeys.of(keys.secrets(), LOG::error)); // CR-0061 part 5: a wrong key fails its links only
     readTlsCredentials(listenerConfig);
     SecurityLabel defaultLabel = SecurityLabel.of(labelPolicy, labelClassification);
     // An admin may run emcc on a Java of their own (M9 C5): which one runs, for the log and support
@@ -126,7 +138,45 @@ class ECoreLifecycle implements SmartLifecycle {
         .streams(streams) // SDK 1.8.0 (CR-0044 E1)
         .conversions(conversions) // SDK 1.8.0 (CR-0044 E2, T-211)
         .computeCap(computeCap) // SDK 1.9.0 (ADR-0064)
-        .otlp(otlp)); // M10 C6
+        .otlp(otlp) // M10 C6
+        .picture(pictureChoice) // ADR-0068 (M11 C1)
+        .cacheFreeBytes(devCacheFreeBytes) // M11 C8: development only
+        .models(modelsFolder(modelsDirectory))); // CR-0063
+  }
+
+  /** CR-0063: {@code emc2.models.directory}; empty is {@value #DEFAULT_MODELS}, where a missing folder is no problem. */
+  static ModelFolder.Choice modelsFolder(String value) {
+    return value.isBlank() ? new ModelFolder.Choice(Path.of(DEFAULT_MODELS), false) : new ModelFolder.Choice(Path.of(value.strip()), true);
+  }
+
+  /** CR-0063: the admin's 3D models folder when {@code emc2.models.directory} is empty. */
+  static final String DEFAULT_MODELS = "settings/models";
+
+  /**
+   * M11 C8, for the integration tests: {@code emc2.dev.cache-free-bytes}, the free bytes the plugin cache sees on the
+   * data folder's drive, so a test can make it look nearly full. Empty: the real free space. Set without the profile
+   * {@code dev} (so in every release), the start is refused.
+   */
+  static @Nullable Long devCacheFreeBytes(String value, boolean devProfile) {
+    if (value.isBlank()) {
+      return null;
+    }
+    if (!devProfile) {
+      throw new IllegalStateException("emc2.dev.cache-free-bytes is a development aid and needs the profile '"
+          + LoginConfiguration.DEV_PROFILE + "'; remove it from the settings.");
+    }
+    long bytes;
+    try {
+      bytes = Long.parseLong(value.strip());
+    } catch (NumberFormatException e) {
+      throw new IllegalStateException("emc2.dev.cache-free-bytes is not a whole number: " + value, e);
+    }
+    if (bytes < 0) {
+      throw new IllegalStateException("emc2.dev.cache-free-bytes must not be negative: " + bytes);
+    }
+    LOG.warn("*** DEVELOPMENT *** emc2.dev.cache-free-bytes={}: the plugin cache sees that many bytes free on the "
+        + "data folder's drive, not the real free space.", bytes);
+    return bytes;
   }
 
   /** M10 C6: the OTLP export's settings, or null while the endpoint is empty. */

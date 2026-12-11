@@ -24,6 +24,7 @@ import { Component, Fragment, useContext, useEffect, useRef, useState, useSyncEx
 import type { LayersState } from '../../layers/known.ts';
 import { FormContext, inputId } from './form-context.ts';
 import type { CredentialNamesState } from './credentials.ts';
+import { fieldProblems } from './problemWords.ts';
 import {
   below, emptyOf, isEnabled, isLayerPick, isVisible, MAX_LAYER_NAME, readNumber, sameJson, type Field, type Json, type JsonObject, type LayerPick,
   type Property, type When,
@@ -219,6 +220,13 @@ export function Properties({ field, value, onChange, pointer }: {
           // In place, so that the members keep their order.
           const next = Object.entries(value).flatMap(([name, x]): [string, Json][] => (name !== p.name ? [[name, x]] : v === undefined ? [] : [[name, v]]));
           if (v !== undefined && !(p.name in value)) next.push([p.name, v]);
+          // A field this change shows again, without a value (e.g. a stored { "on": false }), gets its default, so that
+          // it does not show empty and a save is not refused for a missing required property (PCA-gmti, M11)
+          const after = Object.fromEntries<Json>(next);
+          for (const q of field.properties) {
+            if (q.visibleWhen !== undefined && q.field.default !== undefined && !Object.hasOwn(after, q.name)
+              && !shown.has(q.name) && isVisible(q, after)) next.push([q.name, q.field.default]);
+          }
           onChange(Object.fromEntries(next));
         };
         const generated = <FieldEditor field={p.field} value={value[p.name]} required={p.required} pointer={below(pointer, p.name)} onChange={set} />;
@@ -462,7 +470,7 @@ function TextEditor(props: EditorProps & { readonly note?: string | null }) {
   const { field, value, onChange, pointer, required, label, note } = props;
   const { idPrefix, problemsAt } = useContext(FormContext);
   const id = inputId(idPrefix, pointer);
-  const problems = problemsAt(pointer).map((p) => plainProblem(field, p));
+  const problems = fieldProblems(problemsAt(pointer).map((p) => plainProblem(field, p)));
   const need = needOf(props);
   const text = typeof value === 'string' ? value : '';
   const input = (
@@ -517,7 +525,7 @@ function CredentialEditor(props: EditorProps) {
   const need = needOf(props);
   const text = typeof value === 'string' ? value : '';
   const missing = text !== '' && !state.names.includes(text);
-  const problems = problemsAt(pointer).map((p) => plainProblem(field, p));
+  const problems = fieldProblems(problemsAt(pointer).map((p) => plainProblem(field, p)));
   return (
     <div className="field">
       <label htmlFor={id} className={labelClass(need)}>{label ?? field.label}{mark(need)}</label>
@@ -651,6 +659,8 @@ function ListEditor({ field, value, onChange, pointer, label }: EditorProps & { 
   const problems = problemsAt(pointer);
   const items: readonly Json[] = Array.isArray(value) ? value : [];
   const name = label ?? field.label;
+  // Each entry by the schema's noun ("Vehicle 2"), as the top-level list names its items; else by the list's title.
+  const noun = field.noun === undefined ? name : field.noun.charAt(0).toUpperCase() + field.noun.slice(1);
   const fixed = field.minItems !== undefined && field.minItems === field.maxItems;
   const frame = useRef<HTMLFieldSetElement>(null);
   const focusNext = useRef<ListFocus | null>(null);
@@ -716,14 +726,14 @@ function ListEditor({ field, value, onChange, pointer, label }: EditorProps & { 
       {fixed ? (
         <div className="field-row">
           {items.map((item, i) => (
-            <FieldEditor key={i} field={field.item} value={item} required item pointer={below(pointer, i)} label={`${name} ${String(i + 1)}`}
+            <FieldEditor key={i} field={field.item} value={item} required item pointer={below(pointer, i)} label={`${noun} ${String(i + 1)}`}
               onChange={(v) => { set(i, v); }} />
           ))}
         </div>
       ) : (
         <ol className="field-list">
           {items.map((item, i) => {
-            const n = `${name} ${String(i + 1)}`;
+            const n = `${noun} ${String(i + 1)}`;
             const known = itemName(item);
             const title = known === null ? n : `${n}: ${known}`;
             const open = isOpen(i);

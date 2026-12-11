@@ -2,13 +2,14 @@
 // calls activate(ctx) once, with a 10 s timeout. Everything it adds appears in Simulation only
 // (brief function 11): the Cameras panel, with its own "New camera" (function 15), and the object
 // action "New camera" (function 12). From M10's V4 the cameras' fields of view on the Simulation map
-// (function 18).
+// (function 18). From M11's V2 the service uav-simulation.scenario (function 31).
 import { Video } from 'lucide-react';
 import { definePlugin, MAP_VIEW } from '@emc2/plugin-sdk';
 import { CamerasModel } from './cameras.ts';
 import { CAMERAS_TITLE, CamerasPanel } from './CamerasPanel.tsx';
 import { FieldOfViewModel } from './fieldOfView.ts';
 import type { Rights } from './CamerasPanel.tsx';
+import { SCENARIO, scenarioService } from './scenario.ts';
 import { CamerasServer } from './server.ts';
 import './uav-simulation.css';
 
@@ -21,7 +22,12 @@ const WORKSPACES = [SIMULATION];
 
 export default definePlugin({
   activate(ctx) {
-    // Without view the server refuses every read, so nothing is added (brief section 6).
+    const server = new CamerasServer(ctx.serverBase);
+    // Function 31: the scenario's service, for every user: the server answers each call by its permission
+    // (edit), and the simulator names a refusal. The panel, when there is one, reads the cameras again.
+    let imported = (): void => undefined;
+    ctx.services.provide(SCENARIO, scenarioService(server, () => { imported(); }));
+    // Without view the server refuses every read, so nothing else is added (brief section 6).
     if (!ctx.user.has(VIEW)) {
       ctx.status.set('OK', `no ${VIEW}: nothing to show`);
       return;
@@ -29,8 +35,8 @@ export default definePlugin({
     const rights: Rights = { edit: ctx.user.has(EDIT), run: ctx.user.has(RUN) };
     // Function 15: the panel's "New camera" looks the one selected object up by id, and knows Simulation's
     // layers from a subscription without objects (only layers and their counts come).
-    const server = new CamerasServer(ctx.serverBase);
     const model = new CamerasModel(server, (id) => ctx.objects.get([id]).then((r) => r.found[0] ?? null));
+    imported = () => void model.read();
     // Function 18: drawn on the map view once it is there; the switch is kept in the setup share.
     const fieldOfView = new FieldOfViewModel(server, model, ctx.workspace, ctx.setup);
     ctx.livePicture.subscribe(

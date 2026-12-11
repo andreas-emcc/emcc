@@ -3,7 +3,7 @@
  * when, and is the `MapView` service other plugins use (brief functions 2–8). The engine
  * (`engine.ts`) only draws and reports pointer events.
  */
-import { classShown, DISPLAY_CLASSES, MAX_FETCH_IDS, NotALineError, NotOnMapError, overlayProblem, VIEW_WORKSPACE, workspaceOf } from '@emc2/plugin-sdk';
+import { classShown, DISPLAY_CLASSES, friendlyGraphicColourOf, MAX_FETCH_IDS, NotALineError, NotOnMapError, overlayProblem, VIEW_WORKSPACE, workspaceOf } from '@emc2/plugin-sdk';
 import type {
   BackgroundMapProvider, MilSymbol, SymbolService, DrawKind, DrawnGeometry, FadeList, Geometry, JsonValue, Layer, LineString, LivePictureListener, MapPointerEvent, MapType, MapView, MenuTarget, Notification, Objects, Overlay, OverlayItem, Pixel, PluginLog, Position, ScreenPoint, SharedState,
   Snapshot, ChangeEvent, AreaChange, ClusterUpdate, DataType, DisplaySettings, MapObject, RelationKind, RelationLine, Style, Uuid, VectorFeature, Viewport,
@@ -294,6 +294,7 @@ export class MapController {
     this.graphics = new GraphicRenderer({
       symbols: () => this.symbolService,
       view: () => this.graphicView(),
+      friendlyColour: () => friendlyGraphicColourOf(this.display),
       deliver: (layerId, items) => {
         this.deliverGraphics(layerId, items);
       },
@@ -912,6 +913,8 @@ export class MapController {
     this.pushDisplay();
     this.applyClasses(DISPLAY_CLASSES.map((c) => c.id).filter((c) => classShown(before, c) !== classShown(display, c)));
     this.refreshRelations();
+    // The friendly control measures in view are drawn again in the new colour (SDK 1.9.0); the old drawing stays until it comes.
+    if (friendlyGraphicColourOf(before) !== friendlyGraphicColourOf(display)) this.graphics.viewChanged();
   }
 
   /** Whether the user's switch for the object's display class is off: it is then neither drawn, picked nor selected (brief function 40). */
@@ -1600,6 +1603,7 @@ export class MapController {
     const preview = new GraphicPreview({
       symbols: () => this.symbolService,
       view: () => this.graphicView(),
+      friendlyColour: () => friendlyGraphicColourOf(this.display),
       show: (parts, points) => {
         // The graphic itself, and the plain line hidden; a refusal (or too few points) leaves the plain line.
         this.engine.setDragPreview(parts === null ? null : { id: GRAPHIC_PREVIEW_ID, layerId: GRAPHIC_PREVIEW_ID, kind: 'graphic', symbol: graphic, points, parts });
@@ -1739,6 +1743,7 @@ export class MapController {
     const preview = new GraphicPreview({
       symbols: () => this.symbolService,
       view: () => this.graphicView(),
+      friendlyColour: () => friendlyGraphicColourOf(this.display),
       show: (parts, points) => {
         this.engine.setDragPreview(parts === null ? null : { ...graphic, points, parts });
       },

@@ -66,11 +66,14 @@ describe('the panels (SDK 1.8.0 part C)', () => {
 describe('the manifest and the settings (SDK 1.8.0 part D)', () => {
   const settings = manifest.settings as unknown as SettingsSchema;
 
-  it('has the icon Play and SDK 1.8.0', () => {
+  it('has the icon Play and SDK 1.12.0 (from M11)', () => {
     expect(manifest.icon).toBe('Play');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();
-    expect(manifest.sdkVersion).toBe('^1.8.0');
+    expect(manifest.sdkVersion).toBe('^1.12.0');
+    // M11, criterion 93: uav-simulation's scenario service is used, never required (function 55).
+    expect(manifest.uses).toEqual(['emc2.symbols', 'uav-simulation.scenario']);
+    expect(manifest.requires).not.toContain('uav-simulation.scenario');
   });
 
   it('T-204: settingsHintsProblem finds nothing; every long description has a hint of at most 80 characters; the stale time in s; the colours short, side by side', () => {

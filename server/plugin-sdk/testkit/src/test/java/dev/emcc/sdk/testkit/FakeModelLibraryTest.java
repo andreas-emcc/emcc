@@ -16,12 +16,14 @@ import dev.emcc.sdk.model.SymbolStandard;
 import dev.emcc.sdk.model3d.Mesh;
 import dev.emcc.sdk.model3d.Model3d;
 import dev.emcc.sdk.model3d.ModelLibrary;
+import dev.emcc.sdk.model3d.ModelTable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** SDK 1.11.0 (CR-0059 part 1 point 8): the test kit's model library. */
@@ -173,5 +175,33 @@ class FakeModelLibraryTest {
     ctx.computeTask("camera").awaitIdle();
     ctx.runUntilIdle();
     assertThat(seen).containsExactly(new Seen("tank,truck,helicopter,fighter", true));
+  }
+
+  /** SDK 1.13.0 (CR-0063 part 3): an admin's rules, read before the shipped table, as ECore reads them. */
+  @Test
+  void anAdminsRulesAreReadBeforeTheShippedTable() {
+    var library = FakePluginContext.builder("fmv").build().models();
+    Mesh box = FakeModelLibrary.box(6.7, 3.1, 2.5, 0.3f, 0.3f, 0.2f);
+    library.put(new Model3d("bmp-2", box, box)).rules(List.of(
+        new ModelTable.Rule("10", "1205", Set.of('5', '6'), "bmp-2"),
+        new ModelTable.Rule("30", "1201", "corvette")));
+    var hostile = new Symbol(SymbolStandard.APP_6D, "10061000001205000000", null);
+    var friend = new Symbol(SymbolStandard.APP_6D, "10031000001205000000", null);
+    var ship = new Symbol(SymbolStandard.APP_6D, "10033000001201000000", null);
+    assertThat(library.forSymbol(hostile)).extracting(Model3d::id).isEqualTo("bmp-2");
+    assertThat(library.forSymbol(friend)).extracting(Model3d::id).isEqualTo(ModelTable.TANK);
+    assertThat(library.forSymbol(ship)).as("a rule for a model the library lacks").isNull();
+    assertThat(library.ids()).containsExactly("tank", "truck", "helicopter", "fighter", "bmp-2");
+    library.rules(List.of());
+    assertThat(library.forSymbol(hostile)).extracting(Model3d::id).isEqualTo(ModelTable.TANK);
+  }
+
+  /** SDK 1.13.0 (CR-0063 part 2): ids() as ECore's, the shipped ones first, then the others by name. */
+  @Test
+  void anAdminsIdsFollowTheShippedOnesByName() {
+    var library = FakePluginContext.builder("fmv").build().models();
+    Mesh box = FakeModelLibrary.box(5, 3, 2, 0.3f, 0.3f, 0.2f);
+    library.put(new Model3d("zsu-23", box, box)).put(new Model3d("bmp-2", box, box)).put(new Model3d("tank", box, box));
+    assertThat(library.ids()).containsExactly("tank", "truck", "helicopter", "fighter", "bmp-2", "zsu-23");
   }
 }

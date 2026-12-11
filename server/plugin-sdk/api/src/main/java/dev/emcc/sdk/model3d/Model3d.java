@@ -34,15 +34,28 @@ public record Model3d(String id, Mesh full, Mesh coarse) {
     Objects.requireNonNull(id, "id");
     Objects.requireNonNull(full, "full");
     Objects.requireNonNull(coarse, "coarse");
-    if (id.length() > MAX_ID_LENGTH || !ID.matcher(id).matches()) {
-      throw new IllegalArgumentException("a model id is lower-case words joined by -, 1 to " + MAX_ID_LENGTH + " characters: " + id);
-    }
+    checkId(id);
     if (coarse.triangles() > MAX_COARSE_TRIANGLES) {
       throw new IllegalArgumentException("a coarse version has at most " + MAX_COARSE_TRIANGLES + " triangles: " + coarse.triangles());
     }
     if (coarse.triangles() > full.triangles()) {
       throw new IllegalArgumentException("a coarse version has no more triangles than the full one: " + coarse.triangles() + " > " + full.triangles());
     }
+  }
+
+  /**
+   * SDK 1.13.0 (CR-0063): returns {@code id} if it is a valid model id: lower-case words joined by
+   * {@code -}, starting with a letter, 1 to {@link #MAX_ID_LENGTH} characters. An admin's file
+   * {@code <id>.glb} and a rule's {@code model} follow it.
+   *
+   * @throws IllegalArgumentException otherwise
+   */
+  public static String checkId(String id) {
+    Objects.requireNonNull(id, "id");
+    if (id.length() > MAX_ID_LENGTH || !ID.matcher(id).matches()) {
+      throw new IllegalArgumentException("a model id is lower-case words joined by -, 1 to " + MAX_ID_LENGTH + " characters: " + id);
+    }
+    return id;
   }
 
   /** The full mesh's extent along y, forward, in metres. */

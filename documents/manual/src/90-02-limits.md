@@ -8,7 +8,7 @@
 - **No copy and paste** of objects. **Copy to layer** and **Move to layer** work inside the current workspace only: you cannot copy from Simulation to View. There is no export or import of bookmarks.
 - **No sorting, filtering or searching** in the Objects list.
 - **A classification is a mark.** It does not limit who sees an object. The premade labels in Settings are not offered anywhere else yet.
-- **The simulation runs in real time.** There is no speed factor. A scenario is a file that you export and import with the Scenario button in the top bar.
+- **The simulation runs in real time.** There is no speed factor. A simulation can be saved to a file, and loaded from one, with the Simulation button in the top bar.
 - **The Cursor on Target link sends the callsign of a symbol** from its field set CoT unit, or else its Name.
 - **WinTAK on Windows** needs a dot as the decimal symbol in the regional settings, or it does not read positions that emcc sends.
 - **A bookmark** keeps the map view only, not the panels or the layers.
@@ -17,7 +17,7 @@
 - **FMV** receives UDP transport streams of STANAG 4609 only: no RTP or RTSP, no files, no recording, no sound, and no footprint or moving-target marks. H.264 and H.265 pass through unchanged and H.265 plays only in a browser that can decode it. MPEG-2 is converted to H.264 by the converter that is shipped with the release, on Windows only; without it an MPEG-2 stream cannot be played. See [FMV: full motion video](03-19-fmv.md).
 - **NVG** reads NVG 2.0.0 to 2.0.2 and writes 2.0.2. It does not read NVG 1.x and has no streaming service. A symbol of another standard than APP-6B, APP-6D and APP-6E comes in as the unknown symbol, and goes out again with its own code. An NVG web service that emcc offers has **no login**: see [NVG](05-23-nvg.md). A text on the map cannot be drawn or edited by hand in this release; it can be moved, copied and deleted like other objects.
 - **The time control** is not shown in this release.
-- **The simulated camera** is a camera on a track of Simulation: one camera for each track and each output link, at most 50 cameras, no gimbal and no zoom, and heights that you give for a point or a target, not heights looked up. The picture is drawn from photographs and heights, as a still scene, with the simulated tracks as 3D models if you switch them on. The first picture comes a couple of seconds after the first pose, and a 1280 × 720 camera at 25 frames a second keeps up with a little less than 25 on the project’s test computer. A scenario does not carry the cameras: use Export and Import in the Cameras panel. See [A simulated camera](04-06-camera.md).
+- **The simulated camera** is a camera on a track of Simulation: one camera for each track and each output link, at most 50 cameras, no gimbal of its own and no zoom (only a camera that a ground control station controls zooms), and heights that you give for a point or a target, not heights looked up. The picture is drawn from photographs and heights, as a still scene, with the simulated tracks as 3D models if you switch them on. The first picture comes a couple of seconds after the first pose, and a 1280 × 720 camera at 25 frames a second keeps up with a little less than 25 on the project’s test computer. A simulation file carries the cameras; Export and Import in the Cameras panel save and load them alone. See [A simulated camera](04-06-camera.md).
 - **The simulator makes ground radars only.** A generic sensor comes later.
 - **A Systematic scan with a job area** chooses the cells of a pass with the platform's heading at the start of the pass. After a turn in the middle of a pass, some of the cells that are left may lie outside the job area until the next pass. See [Sensors](04-04-sensors.md).
 
@@ -40,6 +40,7 @@
 | "Select or create a layer in the layer panel" | There is no active layer. Click a layer in Layers, or create one |
 | A tool or button is disabled and says the layer is locked | Someone locked the active layer. Unlock it, or choose another layer. See [Layers](03-14-layers.md) |
 | A change is refused with a message | The message gives the reason. The field keeps what you typed, so you can change it and save again |
+| "the picture cannot be saved now: its database is away; try again later (STORE_UNAVAILABLE)" | The server cannot write the picture to its database, and it has refused every change for now. Nothing is wrong with your change: make it again in a little while. If it stays, tell the person who runs the server: the Monitor says why. Reading the map goes on. See [The picture in PostgreSQL](../admin/02-07-postgresql.md#when-the-database-goes-away) in the Administrators Manual |
 | You cannot delete a layer | Only an empty layer can be deleted |
 
 ## The Simulation workspace

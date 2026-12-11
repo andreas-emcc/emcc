@@ -5,7 +5,7 @@ import { afterEach } from 'vitest';
 import { MAP_VIEW, SYMBOLS } from '@emc2/plugin-sdk';
 import type { DataType, Geometry, JsonValue, SecurityLabel, User, Uuid, Viewport, WorkspaceInfo } from '@emc2/plugin-sdk';
 import { createFakeContext, createFakeMapView, createFakeSymbolService, type FakeContext, type FakeMapView } from '@emc2/plugin-sdk/testing';
-import type { SymbolService } from '@emc2/plugin-sdk';
+import type { DisplayChoices, SymbolService } from '@emc2/plugin-sdk';
 import manifest from '../../plugin.json' with { type: 'json' };
 import plugin from '../src/index.tsx';
 import { type Connection, type FakeServer } from './fakeServer.ts';
@@ -54,6 +54,8 @@ export interface BrowserOptions {
   readonly workspace?: string;
   /** The symbology service; default the test kit's fake one (`FAKE_GRAPHICS`). */
   readonly symbols?: SymbolService;
+  /** The user's display choices at the start (SDK 1.4.0), e.g. the friendly colour; default none. */
+  readonly display?: DisplayChoices;
 }
 
 /** Opens a browser: provides the map view, connects it to the store, activates the plugin and sends the first snapshot. */
@@ -66,6 +68,7 @@ export async function openBrowser(server: FakeServer, options: BrowserOptions = 
     ...(options.dataTypes !== undefined ? { dataTypes: options.dataTypes } : {}),
     ...(options.workspaces !== undefined ? { workspaces: options.workspaces } : {}),
     ...(options.workspace !== undefined ? { workspace: options.workspace } : {}),
+    ...(options.display !== undefined ? { display: options.display } : {}),
   });
   const map = createFakeMapView();
   ctx.provideAs(MAP_VIEW, map);

@@ -11,6 +11,9 @@ import type { Clock } from './cadence.ts';
 import type { DrawItem, GraphicParts } from './drawData.ts';
 import { withUsableImages } from './graphicImages.ts';
 
+/** The colour of friendly control measures, from the user's display settings (`ctx.display.friendlyGraphicColour`; absent is black). */
+export type FriendlyColour = NonNullable<GraphicRenderRequest['friendlyColour']>;
+
 /** West, south, east, north in longitude and latitude; west is greater than east across the antimeridian. */
 export type LonLatExtent = readonly [west: number, south: number, east: number, north: number];
 
@@ -55,6 +58,8 @@ export interface GraphicHost {
   symbols(): SymbolService | null;
   /** The view, or null while the map has no size. */
   view(): GraphicView | null;
+  /** The colour friendly control measures are drawn in now; a change draws the graphics in view again (SDK 1.9.0). */
+  friendlyColour(): FriendlyColour;
   /** The drawn graphics, a slice at a time: items with their `parts` set, by layer. */
   deliver(layerId: Uuid, items: ReadonlyMap<Uuid, DrawItem>): void;
   log: { readonly warn: (message: string, ...details: unknown[]) => void };
@@ -67,9 +72,9 @@ interface Entry {
   key: string;
   parts: GraphicParts | null;
   /** The request in flight, and what it was asked for. */
-  pending: { readonly token: number; readonly key: string } | null;
+  pending: { readonly token: number; readonly key: string; readonly colour: FriendlyColour } | null;
   /** What `parts` (or its refusal) was drawn for. */
-  drawn: { readonly resolution: number; readonly extent: LonLatExtent } | null;
+  drawn: { readonly resolution: number; readonly extent: LonLatExtent; readonly colour: FriendlyColour } | null;
   /** The refusal's reason that was logged last, so that it is logged once per object and state. */
   logged: string | null;
 }
@@ -122,7 +127,10 @@ export class GraphicRenderer {
     this.ready.delete(id);
   }
 
-  /** The view changed (a zoom, a pan, a resize), or the service came: asks for what is not drawn for it. */
+  /**
+   * The view changed (a zoom, a pan, a resize), the service came, or the friendly colour changed: asks for
+   * what is not drawn for it. What is drawn stays on the map until the new drawing has come.
+   */
   viewChanged(): void {
     for (const id of this.entries.keys()) this.request(id);
   }
@@ -142,7 +150,7 @@ export class GraphicRenderer {
     const view = this.host.view();
     if (entry === undefined || view === null || this.host.symbols() === null) return;
     if (entry.pending !== null || this.queue.includes(id)) return;
-    if (!needsDrawing(entry, view)) return;
+    if (!needsDrawing(entry, view, this.host.friendlyColour())) return;
     this.queue.push(id);
     this.pump();
   }
@@ -163,10 +171,11 @@ export class GraphicRenderer {
     const { standard } = symbol;
     if (!drawsGraphics(standard)) {
       // APP-6B and vessel symbols keep the marker (the service draws APP-6 D and E graphics only).
-      this.answered(id, entry, null, `${standard} graphics are not drawn`, { resolution: view.resolution, extent: view.extent });
+      this.answered(id, entry, null, `${standard} graphics are not drawn`, { resolution: view.resolution, extent: view.extent, colour: this.host.friendlyColour() });
       return;
     }
     const extent = scaled(view.extent, EXTENT_SCALE);
+    const colour = this.host.friendlyColour();
     const request: GraphicRenderRequest = {
       standard,
       sidc: symbol.sidc,
@@ -174,17 +183,21 @@ export class GraphicRenderer {
       ...(symbol.modifiers === undefined ? {} : { modifiers: symbol.modifiers }),
       resolution: view.groundResolution,
       extent,
+      friendlyColour: colour,
     };
     const token = ++this.token;
     const key = entry.key;
-    entry.pending = { token, key };
+    entry.pending = { token, key, colour };
     this.inFlight++;
     const done = (outcome: GraphicParts | { readonly ok: false; readonly reason: string }) => {
       this.inFlight--;
       const current = this.entries.get(id);
       if (!this.disposed && current !== undefined && current.pending?.token === token && current.key === key) {
         current.pending = null;
-        this.answered(id, current, outcome.ok ? withUsableImages(outcome) : null, outcome.ok ? null : outcome.reason, { resolution: view.resolution, extent });
+        // An answer in a colour that is no longer the display's is dropped, and asked for again below.
+        if (colour === this.host.friendlyColour()) {
+          this.answered(id, current, outcome.ok ? withUsableImages(outcome) : null, outcome.ok ? null : outcome.reason, { resolution: view.resolution, extent, colour });
+        }
       }
       // An answer for an older state is dropped; what is still wanted is asked for again.
       if (!this.disposed) {
@@ -203,7 +216,7 @@ export class GraphicRenderer {
     });
   }
 
-  private answered(id: Uuid, entry: Entry, parts: GraphicParts | null, reason: string | null, drawn: { readonly resolution: number; readonly extent: LonLatExtent }): void {
+  private answered(id: Uuid, entry: Entry, parts: GraphicParts | null, reason: string | null, drawn: NonNullable<Entry['drawn']>): void {
     entry.drawn = drawn;
     entry.parts = parts;
     if (reason !== null) this.log(entry, reason);
@@ -259,10 +272,10 @@ export class GraphicRenderer {
 }
 
 /** Whether a graphic is in view and has not been drawn for it. */
-function needsDrawing(entry: Entry, view: GraphicView): boolean {
+function needsDrawing(entry: Entry, view: GraphicView, colour: FriendlyColour): boolean {
   if (!reaches(entry.item.points, view.extent)) return false;
   const drawn = entry.drawn;
-  if (drawn === null) return true;
+  if (drawn === null || drawn.colour !== colour) return true;
   if (Math.abs(drawn.resolution - view.resolution) > SAME_RESOLUTION * view.resolution) return true;
   return !contains(drawn.extent, view.extent);
 }
@@ -366,6 +379,7 @@ export function translatedParts(parts: GraphicParts, dLon: number, dLat: number)
 export interface PreviewHost {
   symbols(): SymbolService | null;
   view(): GraphicView | null;
+  friendlyColour(): FriendlyColour;
   /** The drawing for the points last asked for, or null for none: the plain line shows then. */
   show(parts: GraphicParts | null, points: readonly Position[]): void;
 }
@@ -421,6 +435,7 @@ export class GraphicPreview {
       ...(this.symbol.modifiers === undefined ? {} : { modifiers: this.symbol.modifiers }),
       resolution: view.groundResolution,
       extent: scaled(view.extent, EXTENT_SCALE),
+      friendlyColour: this.host.friendlyColour(),
     };
     const done = (parts: GraphicParts | null) => {
       this.busy = false;

@@ -1,0 +1,9 @@
+{
+  "requestId": "0193a1b2-4c5d-7e6f-8a00-1b2c3d4e5f71",
+  "entityType": "object",
+  "operation": "update",
+  "entityId": "0193a1b2-4c5d-7e6f-8a00-1b2c3d4e5f72",
+  "code": "STORE_UNAVAILABLE",
+  "message": "The object store cannot save changes now. Send the change again later.",
+  "at": "2026-12-07T09:00:00.000Z"
+}

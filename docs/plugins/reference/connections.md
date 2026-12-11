@@ -13,7 +13,7 @@ A connection task is plugin code that ECore runs on a platform thread of its own
 | `Connections` (`context.connections()`) | `start(spec, factory)` and `start(spec, factory, events, toMessage)`. At most `MAX_TASKS` (100) tasks per plugin that are not stopped, children included. `IllegalArgumentException` if a task of that name runs, `IllegalStateException` at the cap |
 | `ConnectionSpec<I>` | `of(name, inboxType)`, `.inbox(capacity, overflow)`, `.restart(restart)`. The name is lowercase words joined by hyphens, at most 64 characters, unique in the plugin (a child's: among its parent's children). The inbox holds 1 to 100 000 items, default 1 000, with `Overflow.dropNewest()` (default), `dropOldest()` or `coalesceByKey()` |
 | `ConnectionTask<I>` | `run(TaskContext<I>)`. Return to end the run, throw to fail it |
-| `TaskContext<I>` | `take()`, `poll(timeout)`, `closeOnStop(resource)`, `send(worker, message)`, `startChild(spec, factory)`, `count`, `detail`, `listening`, `peer`, `lastActivity()`, `tls(name)`, `sslContext(name)`, `stopping()`, `log()`, `self()` |
+| `TaskContext<I>` | `take()`, `poll(timeout)`, `closeOnStop(resource)`, `send(worker, message)`, `startChild(spec, factory)`, `count`, `detail`, `listening`, `peer`, `lastActivity()`, `tls(name)`, `sslContext(name)`, `keyedSha256(key, data)` (1.12.0), `stopping()`, `log()`, `self()` |
 | `ConnectionRef<I>` | A handle that may travel in messages: `name()`, `post(item)`, `count`, `detail`, `stop()` |
 | `Restart` | `never()` (default), `onFailure(backoff)`, `always(backoff)` |
 | `Backoff` | `exponential(initial, max)`: `initial` 100 ms to 1 h, doubling up to `max` (at most 1 h). A run that lasted at least `max` starts again from `initial` |
@@ -72,6 +72,21 @@ Each connection is a **link**, one item of a `links` list in the plugin's settin
 - **The link picks its credential** in a string setting marked `"x-emc2": {"kind": "tls-credential"}` (no `enum`, no `pattern`). The settings form offers the names the server has, and nothing else of a credential. **An empty value means the link's name**: pass `value.isEmpty() ? linkName : value` (the template's `Link.credential()`).
 - Call `tls` before you connect, so that a missing credential opens no connection, and report the exception's message in the link's status.
 - ECore reads the credentials when it starts; a changed credential takes effect after a server restart.
+
+### A keyed hash for a protocol's signing
+
+SDK 1.12.0 (CR-0061 part 5): `task.keyedSha256(key, data)` gives SHA-256(key ‖ data), 32 bytes, with the secret bytes of the key of that name in the server's local configuration (its credentials folder, [ADR-0060](../../adr/0060-settings-and-credentials-files.md); `TaskContext.KEY_BYTES`, 32). **The plugin never sees the key.**
+
+- **This is the secret-prefix SHA-256 that MAVLink 2's message signing defines**: a frame's signature is the first 6 bytes of the hash over the key, the frame and the link id and timestamp. It is **not HMAC and not a general message signature**: anyone who has seen one such hash can extend it. Use it only for a protocol that defines this scheme; never to make a signature of your own.
+- **The link names its key** in a string setting, e.g. `signingKey`; the admin puts the key under that name in the credentials folder. A name is 1 to 64 letters, digits, `.`, `_` or `-`.
+- `IllegalArgumentException`: a name that is not valid, no key of that name, or a key that is not 32 bytes. Call it once before you connect, so that a missing key opens no connection, and report the message in the link's status.
+- ECore reads the keys when it starts; a key added, changed or removed takes effect after a server restart, as a TLS credential does. A key that worked at a task's start keeps working while the server runs.
+- A new digest per call, no lock; any connection task may call it. Compare a received signature with `MessageDigest.isEqual`, not `Arrays.equals`.
+
+```java
+byte[] hash = task.keyedSha256(link.signingKey(), signedPart);   // key ‖ header, payload, CRC, link id, timestamp
+byte[] signature = Arrays.copyOf(hash, 6);                       // MAVLink 2's signature
+```
 
 ### Local folders (`dev.emcc.sdk.folder`)
 
@@ -149,6 +164,7 @@ var ctx = FakePluginContext.builder("myplugin").settings(links)
     .tlsCredentials("tak-north", testSslContext)       // what task.tls("tak-north") gives
     .expiredTlsCredentials("tak-south", LocalDate.of(2026, 1, 31))   // task.tls throws as ECore does
     .httpCredentials("anet")                             // names that HttpCall.credential accepts
+    .key("uav-1", testKey)                               // 32 bytes; task.keyedSha256("uav-1", data) hashes with it
     .folder("heights", tempDir).build();
 FakeConnections.FakeTask<?> task = ctx.connectionTask("feed-north");
 task.awaitIdle();                                        // waits in take(), or has ended
@@ -164,6 +180,7 @@ alone.run(new TcpClientLinkTask(link, worker, 4_096));   // take() gives the ite
 - `ctx.folders().setPath(id, null)` empties a folder's setting; `hold()` keeps calls in progress, to test `BUSY` and `TIMEOUT`.
 - `ctx.call(path)`, `ctx.post(path, body, user)` and `ctx.serviceRequest(...)` call the plugin's endpoints; the `FakeHttpExchange` gives the `reply()`.
 - The fakes give `IllegalArgumentException` for an unknown TLS credential. `Builder.expiredTlsCredentials(name, date)` and `unreadableTlsCredentials(name, reason)`, and the same on `FakeTaskContext`, make `tls` and `sslContext` throw `IllegalStateException` with ECore's message (`the TLS credential <name>: its certificate expired on <date>`, `… cannot be read: <reason>`; ECore's expiry message also names the certificate's subject), so a test can check a link's failed start and its status.
+- `Builder.key(name, bytes)` and `FakeTaskContext.key(name, bytes)` (SDK 1.12.0) set a test key, copied; `keyedSha256` computes SHA-256(key ‖ data) as ECore does, so a test checks signatures against known values, and an unknown name throws as in ECore.
 
 See [testing.md](testing.md).
 

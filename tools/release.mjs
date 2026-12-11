@@ -216,6 +216,17 @@ writeFileSync(join(stage, 'settings', 'imagery', 'readme.txt'), [
   'The manual\'s chapter on FMV output links, imagery and terrain says how to make a set.',
   '',
 ].join(isWindows ? '\r\n' : '\n'));
+// The same for an admin's 3D models (CR-0063 part 1, C9): emc2.models.directory, empty, reads %emcc%/settings/models,
+// so the release ships it, empty but for a readme. A missing default folder is no problem; this one shows where to put them.
+mkdirSync(join(stage, 'settings', 'models'), { recursive: true });
+writeFileSync(join(stage, 'settings', 'models', 'readme.txt'), [
+  'An admin\'s 3D models for the simulated camera\'s picture: one <id>.glb per model (glTF 2.0 binary, at most 4 MiB)',
+  'and models.json, the rules from symbols to models. A model with a shipped model\'s id replaces it.',
+  'emcc reads this folder by default (emc2.models.directory in settings/emcc.properties), once at the start: a change',
+  'takes effect at the next start. The Monitor\'s "3D models" shows what was read and what was refused.',
+  'The Administrators Manual says how to make a model and the rules.',
+  '',
+].join(isWindows ? '\r\n' : '\n'));
 
 // B1 (ADR-0060, M9): the settings folder is C1's commented templates (server/app/src/release/settings/: emcc.properties with
 // every key, the credentials templates), copied as they are but for the folders: the release's own web/, plugins/ and data/
@@ -523,6 +534,17 @@ writeFileSync(join(stage, 'readme.md'), [
   '2. **The client secret**, from Keycloak, in `settings/credentials/login.properties` (remove the `#` there), or in the environment variable `EMC2_LOGIN_OIDC_CLIENT_SECRET`. Never on the command line. Without it the script stops and says so.',
   '3. **Keycloak running** when the server starts. If it cannot be reached, the server does not start (it never falls back to no login by itself).',
   '',
+  // The picture in PostgreSQL (M11 B1, ADR-0068): optional; the readme says emcc runs without it.
+  '## The picture in PostgreSQL (optional)',
+  '',
+  'emcc needs no database: by default the map\'s layers and objects are kept in `data/`. To keep them in PostgreSQL with PostGIS instead, set `emc2.picture.store=postgresql` and `emc2.picture.postgresql.host`, `.port`, `.database`, `.user` and `.schema` (default `emcc`) in `settings/emcc.properties`, and the password in `settings/credentials/postgresql.properties`. emcc does not install PostgreSQL: PostGIS must already be in the database (`CREATE EXTENSION postgis;`, by the superuser), and emcc makes its own schema and tables.',
+  '',
+  '- **The first start against an empty database** copies the picture in `data/` into it and checks the copy; `data/` is not changed.',
+  '- **Back to the files:** `emc2.picture.store=files` with `emc2.picture.copy-back=true` and an empty `data/` copies the database\'s picture into the files.',
+  '- **A wrong setting, a database that cannot be reached or no PostGIS** stops the start, and the log says why.',
+  '- **If the database goes away** while emcc runs, the changes wait in memory. Past 100 000 waiting changes or 5 minutes, emcc refuses changes to the map until the database is back. The Monitor\'s "Picture store" shows it.',
+  ...(manual ? ['- The Administrators Manual (`manual/admin/`) says how to choose it, set it up and move between the two.'] : []),
+  '',
   ...(service ? [
     '## As a Windows service',
     '',
@@ -530,7 +552,7 @@ writeFileSync(join(stage, 'readme.md'), [
     '',
     '- **The settings decide**, as for `' + start + '` without arguments: `settings/emcc.properties` must set the login (`emc2.login.oidc.issuer-uri`, or `emc2.login.mode=none` for no login on this computer only), and with Keycloak the client secret must be in `settings/credentials/login.properties`. The service has no command line, and environment variables set where you install it do not reach it. The install script checks both and says what is missing.',
     '- **Its Java** is `runtime/`, or the Java that `EMCC_JAVA_HOME` names when you run the install script.',
-    '- **Its account** is the virtual account `NT SERVICE\\emcc`, with no password: it may read this folder, change `data/` and `logs/`, and read `settings/credentials/`, which the install script limits to that account, administrators and SYSTEM. Edit the credentials as administrator from then on.',
+    '- **Its account** is the virtual account `NT SERVICE\\emcc`, with no password: it may read this folder and change `data/`, `logs/` and `settings/credentials/`, which the install script limits to that account, administrators and SYSTEM. The account writes the credentials when an admin imports a certificate in Settings › Certificates (CR-0064). Edit them by hand as administrator.',
     '- **Its log** is `logs/emcc.log`, with the address it prints ("emcc ready at …"); procrun\'s own log is `logs/procrun.<date>.log`.',
     '- **To change it** (another folder, another Java): `service-uninstall.bat`, then `service-install.bat` again. A change to the settings needs only a restart of the service.',
     '',
@@ -542,7 +564,7 @@ writeFileSync(join(stage, 'readme.md'), [
   `| \`data/\` | The map's data. Delete it to start with an empty map${scenario ? '; unpack the zip again for the demo scenario' : ''}. |`,
   '| `logs/` | The server\'s log, `logs/emcc.log`, made at the first start. A new file is begun at 20 MB; older ones are kept 14 days, at most 280 MB. Send `emcc.log` with a problem report. |',
   '| `plugins/` | The installed plugins. |',
-  '| `settings/` | The settings (`emcc.properties`), the credentials (`credentials/`), terrain\'s height data (`terrain/`) and fmv\'s imagery (`imagery/`), both read by default. |',
+  '| `settings/` | The settings (`emcc.properties`), the credentials (`credentials/`), terrain\'s height data (`terrain/`), fmv\'s imagery (`imagery/`) and an admin\'s 3D models (`models/`), all three read by default. |',
   '| `runtime/` | The Java runtime; no Java needs to be installed. |',
   ...(service ? ['| `service/` | procrun (Apache Commons Daemon), which runs emcc as a Windows service. |'] : []),
   ...(manual ? ['| `manual/` | The user manual; open `manual/index.html`. |'] : []),

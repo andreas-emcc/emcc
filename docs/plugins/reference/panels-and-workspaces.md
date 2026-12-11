@@ -81,7 +81,7 @@ All are controlled (the plugin keeps the state), built from the tokens, and expo
 | `Icon` | A Lucide icon in the text colour at the density's icon size; decorative without `label`. |
 | `PanelFrame` | A panel's frame: `title` (its accessible name), `heading` (`false` draws none), `actions` on the right of its bar, the scrolling body, and `foot`. |
 | `PanelFoot` | A bar pinned to the panel's bottom: its actions on the right, an optional `status` on the left. |
-| `Button` | A button: `variant` `normal`, `primary` or `danger`, `icon`, `disabled` with a `title` saying why, `expanded` and `hasPopup` for one that opens a menu or popover. |
+| `Button` | A button: `variant` `normal`, `primary` or `danger`, `icon`, `disabled` with a `title` saying why, `expanded` and `hasPopup` for one that opens a menu or popover; from SDK 1.13.0 `label`, its accessible name when its text alone does not tell it from another (start it with the visible text: "Use selection as the platform"). |
 | `IconButton` | A button with only an icon; `label` is its accessible name and tooltip. |
 | `TextField` | A labelled text field with `error`, `readOnly`, `data` (the data font), `onCommit` on Enter and on leaving the field. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |
 | `ColorField` | A colour picker swatch with the colour as text, `#rrggbb`. From SDK 1.10.0, `hideLabel` keeps the label for screen readers and does not show it. |

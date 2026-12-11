@@ -2,6 +2,7 @@ package dev.emcc.plugins.fmv.out;
 
 import dev.emcc.plugins.fmv.out.wms.WmsCache;
 import dev.emcc.sdk.Message;
+import dev.emcc.sdk.cache.CacheResult;
 import dev.emcc.sdk.channel.DeclaredItem;
 import dev.emcc.sdk.compute.ComputeEvent;
 import dev.emcc.sdk.connection.ConnectionEvent;
@@ -42,15 +43,22 @@ public sealed interface OutputMsg extends Message {
   /** A GeoTIFF call's answer for a link's imagery reader (M10 F8), of the readers' generation {@code readers}. */
   record GeoTiff(String link, dev.emcc.sdk.folder.GeoTiffResult result, int readers) implements OutputMsg {}
 
-  /** The compute task's totals, once a second; the bit errors' events and the blocks they damaged (F5). */
-  record Rendered(String link, long rendered, long late, long encoderDropped, long encoded, long muxed, long noImagery, double renderMs,
+  /**
+   * The compute task's totals, once a second; the frames with no imagery on their ground and those
+   * with it on only part (M11 F1); the bit errors' events and the blocks they damaged (F5).
+   */
+  record Rendered(String link, long rendered, long late, long encoderDropped, long encoded, long muxed, long noImagery, long partImagery,
+      double renderMs,
       long bitErrorEvents, long bitErrorBlocks) implements OutputMsg {}
 
   /** The sender's totals, once a second: datagrams and bytes sent, and datagrams dropped for want of room. */
   record Sent(String link, long datagrams, long bytes, long dropped) implements OutputMsg {}
 
-  /** A document answer for the WMS cache (F2). */
+  /** A document answer for the WMS cache: from M11's F3 only the move of its old documents (function 50). */
   record WmsDocument(WmsCache.Op op, String key, DocumentResult result) implements OutputMsg {}
+
+  /** A plugin cache answer for the WMS cache (M11's F3, function 50). */
+  record WmsCached(WmsCache.Op op, String key, CacheResult result) implements OutputMsg {}
 
   /** A WMS tile's fetch answer (F2). */
   record WmsFetched(String key, HttpResult result) implements OutputMsg {}

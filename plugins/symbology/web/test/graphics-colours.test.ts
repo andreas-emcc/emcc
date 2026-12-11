@@ -1,9 +1,9 @@
 // @vitest-environment node
 // APP-6 E V2 section 8.1.4, the standard identity colouring of control measures (owner YE B, 2026-11-16).
 import { describe, expect, it } from 'vitest';
-import type { GraphicRenderRequest, GraphicRendering } from '@emc2/plugin-sdk';
+import { FRIENDLY_GRAPHIC_BLUE, type GraphicRenderRequest, type GraphicRendering } from '@emc2/plugin-sdk';
 import { RENDERER_VERSIONS, type GraphicStandard } from '../src/graphics/catalogue.ts';
-import { CBRN_YELLOW, OBSTACLE_GREEN } from '../src/graphics/colours.ts';
+import { blueSvg, CBRN_YELLOW, FRIENDLY_BLUE, OBSTACLE_GREEN } from '../src/graphics/colours.ts';
 import { createEngine } from '../src/graphics/engine.ts';
 import { createSymbolService } from '../src/service.ts';
 import { inThreadWorker } from './inThreadWorker.ts';
@@ -172,5 +172,61 @@ describe('in every look', () => {
         expect(colours(await service.renderGraphic(request(standard, identity, entity))), `${standard} ${name}`).toEqual(new Set(expected));
       }
     }
+  });
+});
+
+describe('friendlyColour: friendly control measures black or blue (SDK 1.9.0, CR-0048 section 6; 8.1.4.1)', () => {
+  const LINE_OF_CONTACT = '140200';
+  const blue = (standard: GraphicStandard, identity: string, entity: string, friendlyColour?: 'black' | 'blue') =>
+    engine.render({ ...request(standard, identity, entity), ...(friendlyColour === undefined ? {} : { friendlyColour }) }).rendering;
+  const iconColours = (r: GraphicRendering) =>
+    new Set((drawn(r).images ?? []).flatMap((i) => [...Buffer.from(i.svg.split(',')[1] ?? '', 'base64').toString().matchAll(/(?:fill|stroke)="(#[0-9a-fA-F]{6})"/g)].map((m) => m[1]?.toUpperCase())));
+
+  it("draws the SDK's blue", () => {
+    expect(FRIENDLY_BLUE).toBe(FRIENDLY_GRAPHIC_BLUE);
+  });
+
+  describe.each(STANDARDS)('%s', (standard) => {
+    it.each(FRIENDLY)("identity %s: a line and an area are blue with 'blue', black with 'black' or none", (identity) => {
+      for (const entity of [PHASE_LINE, ASSEMBLY_AREA]) {
+        expect(colours(blue(standard, identity, entity, 'blue')), entity).toEqual(new Set([FRIENDLY_BLUE]));
+        expect(colours(blue(standard, identity, entity, 'black')), entity).toEqual(new Set([BLACK]));
+        expect(colours(blue(standard, identity, entity)), entity).toEqual(new Set([BLACK]));
+      }
+    });
+
+    it("leaves the other identities' colours as they are", () => {
+      for (const identity of ['0', '1', '4', '5', '6']) expect(colours(blue(standard, identity, PHASE_LINE, 'blue')), identity).toEqual(colours(blue(standard, identity, PHASE_LINE)));
+    });
+
+    it('APP-6 still wins: a friendly obstacle stays green, a CBRN hatching yellow; the outline and icon turn blue', () => {
+      for (const entity of [MINED_AREA, OBSTACLE_LINE, OVERHEAD_WIRE]) expect(colours(blue(standard, '3', entity, 'blue')), entity).toEqual(new Set([OBSTACLE_GREEN]));
+      const cbrn = drawn(blue(standard, '3', CHEMICAL_AREA, 'blue'));
+      expect(new Set(cbrn.fills.filter((f) => f.pattern === 'hatch').map((f) => f.color))).toEqual(new Set([CBRN_YELLOW]));
+      expect(new Set(cbrn.lines.map((l) => l.color))).toEqual(new Set([FRIENDLY_BLUE]));
+      const icon = iconColours(cbrn);
+      expect(icon.has(FRIENDLY_BLUE)).toBe(true);
+      expect(icon.has(BLACK)).toBe(false);
+    });
+
+    it("turns only the black: a friendly line of contact keeps its red side", () => {
+      expect(new Set(drawn(blue(standard, '3', LINE_OF_CONTACT, 'blue')).lines.map((l) => l.color))).toEqual(new Set([RED, FRIENDLY_BLUE]));
+    });
+  });
+
+  it('the service answers each request with its own colour, so a caller that keys its cache on it gets the right image', async () => {
+    const { service } = createSymbolService({ cacheSize: 10, createWorker: inThreadWorker, schedule: (run) => { queueMicrotask(run); } });
+    const plain = request('APP-6D', '3', PHASE_LINE);
+    const [black, inBlue] = await Promise.all([service.renderGraphic(plain), service.renderGraphic({ ...plain, friendlyColour: 'blue' })]);
+    expect(colours(black)).toEqual(new Set([BLACK]));
+    expect(colours(inBlue)).toEqual(new Set([FRIENDLY_BLUE]));
+  });
+
+  it('blueSvg recolours base64 and percent-encoded SVG data URIs, and leaves a bad one alone', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path stroke="#000000" fill="#FFFFFF"/></svg>';
+    const base64 = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+    expect(Buffer.from(blueSvg(base64).split(',')[1] ?? '', 'base64').toString()).toBe(svg.replace('#000000', FRIENDLY_BLUE));
+    expect(blueSvg(`data:image/svg+xml,${encodeURIComponent(svg)}`)).toBe(`data:image/svg+xml,${encodeURIComponent(svg.replace('#000000', FRIENDLY_BLUE))}`);
+    expect(blueSvg('data:image/svg+xml;base64,@@@')).toBe('data:image/svg+xml;base64,@@@');
   });
 });

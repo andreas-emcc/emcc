@@ -103,6 +103,8 @@ import org.jspecify.annotations.Nullable;
  *       404}, {@code 405} with {@code Allow}, {@code 403}, then {@code 415}, {@code 413} and {@code
  *       400} for the body (see {@link Endpoints}); {@code register} refuses a {@code POST} endpoint
  *       without a permission.
+ *   <li>SDK 1.13.0 (CR-0062 part 1): the plugin cache ({@link FakeCache}, {@link #cache()}), in
+ *       memory, with ECore's limit, order of use and refusals.
  * </ul>
  *
  * <p>Unlike ECore, a handler that throws fails the test by default (see
@@ -159,6 +161,7 @@ public final class FakePluginContext implements PluginContext {
   private final List<String> networkEndpoints;
   private final FakeStore store;
   private final FakeDocuments documents;
+  private final FakeCache cache;
   private final FakeListeners listeners;
   private final FakeConnections connections;
   private final FakeStreams streams;
@@ -219,8 +222,9 @@ public final class FakePluginContext implements PluginContext {
     this.httpCredentials = Set.copyOf(b.httpCredentials);
     this.store = new FakeStore(this, dataTypes);
     this.documents = new FakeDocuments(this);
+    this.cache = new FakeCache(this);
     this.listeners = new FakeListeners(this, b.maxListeners);
-    this.connections = new FakeConnections(this, b.maxConnectionTasks, b.tlsCredentials, b.refusedTlsCredentials);
+    this.connections = new FakeConnections(this, b.maxConnectionTasks, b.tlsCredentials, b.refusedTlsCredentials, b.keys);
     this.streams = new FakeStreams(this, b.maxStreams);
     this.conversions = new FakeConversions(this);
     this.computes = new FakeComputes(this, b.computeThreads, b.computeAllowed < 0 ? b.computeThreads : b.computeAllowed, b.computeTotalCap);
@@ -385,6 +389,12 @@ public final class FakePluginContext implements PluginContext {
   @Override
   public String pluginVersion() {
     return pluginVersion;
+  }
+
+  /** SDK 1.13.0 (CR-0062 part 1): the plugin cache, in memory, with ECore's limit, order of use and refusals. */
+  @Override
+  public FakeCache cache() {
+    return cache;
   }
 
   /** SDK 1.4.0 (CR-0030 part 6): the folders of {@link Builder#folder}, over real test directories ({@link FakeFolders}). */
@@ -1522,6 +1532,7 @@ public final class FakePluginContext implements PluginContext {
     private List<dev.emcc.sdk.RelationKind> relationKinds = List.of();
     private final java.util.Map<String, javax.net.ssl.SSLContext> tlsCredentials = new java.util.LinkedHashMap<>();
     private final java.util.Map<String, String> refusedTlsCredentials = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, byte[]> keys = new java.util.LinkedHashMap<>();
     private final Set<String> httpCredentials = new java.util.LinkedHashSet<>();
     private List<DataType> dataTypes = List.of();
     private List<String> networkEndpoints = List.of();
@@ -1681,6 +1692,17 @@ public final class FakePluginContext implements PluginContext {
       for (String name : names) {
         this.httpCredentials.add(Objects.requireNonNull(name, "name"));
       }
+      return this;
+    }
+
+    /**
+     * SDK 1.12.0 (CR-0061 part 5): a key a connection task hashes with by name ({@code
+     * task.keyedSha256(name, data)}), as local server configuration would give it: {@code
+     * TaskContext.KEY_BYTES} (32) bytes. The fake computes SHA-256(key ‖ data) as ECore does, so a
+     * test checks signatures against known values; a name not set up here fails as in ECore.
+     */
+    public Builder key(String name, byte[] key) {
+      this.keys.put(name, FakeKeys.checked(name, key));
       return this;
     }
 

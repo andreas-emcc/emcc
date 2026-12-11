@@ -81,6 +81,16 @@ class FilesTest {
   }
 
   @Test
+  void criterion18_anImportsObjectsHaveVersion7Ids() {
+    // M11 (N4): store ids from Ids.uuidV7(), which sort by creation as queryLayer expects.
+    importFile(layer, "five.nvg", Samples.doc(FIVE), Rig.EDITOR);
+    assertThat(objectsOf("five.nvg")).hasSize(5).allSatisfy(o -> {
+      assertThat(o.id().version()).as("version").isEqualTo(7);
+      assertThat(o.id().variant()).as("variant 10").isEqualTo(2);
+    });
+  }
+
+  @Test
   void criterion12_importingFiveItemsCreatesFiveOrdinaryObjects() {
     JsonObject state = importFile(layer, "five.nvg", Samples.doc(FIVE), Rig.EDITOR);
     assertThat(state.getString("state")).isEqualTo("done");

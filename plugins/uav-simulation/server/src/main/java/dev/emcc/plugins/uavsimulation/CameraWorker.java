@@ -1,6 +1,7 @@
 package dev.emcc.plugins.uavsimulation;
 
 import dev.emcc.plugins.uavsimulation.pose.Aim;
+import dev.emcc.plugins.uavsimulation.pose.Command;
 import dev.emcc.plugins.uavsimulation.pose.Fix;
 import dev.emcc.plugins.uavsimulation.pose.Footprint;
 import dev.emcc.plugins.uavsimulation.pose.Platform;
@@ -35,6 +36,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -138,6 +140,11 @@ final class CameraWorker implements Handler<CameraMsg> {
     /** The record's tracks within 20 km of the camera (brief function 22), and when that list was made. */
     List<UUID> near = List.of();
     @Nullable Instant nearAt;
+    /**
+     * Controlled (M11, function 28): the newest command for its platform, held with no time-out (U14),
+     * kept while the camera is stopped (U16); dropped when the camera leaves Controlled or its platform.
+     */
+    @Nullable Command command;
 
     Camera(UUID id, @Nullable UUID platform, @Nullable String platformName, CameraSettings settings) {
       this.id = id;
@@ -198,6 +205,9 @@ final class CameraWorker implements Handler<CameraMsg> {
     long modelPoses;
     long modelTracks;
     long overCap;
+    /** Function 30: the camera-control items taken by a Controlled camera, and those dropped (function 29). */
+    long controlReceived;
+    long controlDropped;
   }
 
   CameraWorker(PluginContext context, Clock clock) {
@@ -242,6 +252,10 @@ final class CameraWorker implements Handler<CameraMsg> {
       case CameraMsg.Checked(EndpointRequest request, CameraMsg.Check check, Instant due, QueryResult r) ->
           checked(request, check, clock.instant().isAfter(due) ? new QueryResult.TimedOut() : r, ctx);
       case CameraMsg.Tick(UUID id) -> tick(id);
+      case CameraMsg.Control(DeclaredItem item) -> control(item);
+      case CameraMsg.NotControl n -> {
+        // the camera-control channel takes no SDK item (function 27), so ECore hands it none
+      }
       case CameraMsg.Outputs(ChannelList list) -> {
         outputs = list;
         for (Camera c : cameras.values()) {
@@ -264,6 +278,7 @@ final class CameraWorker implements Handler<CameraMsg> {
       case CameraMsg.Footprints f when seesSimulation(f.request()) -> footprints(f.request());
       case CameraMsg.Export m when seesSimulation(m.request()) -> export(m.request());
       case CameraMsg.Import m when seesSimulation(m.request()) -> importFile(m.request(), ctx, null);
+      case CameraMsg.Scenario m when seesSimulation(m.request()) -> scenario(m.request(), ctx, null);
       case CameraMsg.Create m when seesSimulation(m.request()) -> create(m.request(), ctx, false);
       case CameraMsg.Change m when seesSimulation(m.request()) -> change(m.request(), ctx, false);
       case CameraMsg.Remove m when seesSimulation(m.request()) -> remove(m.request(), ctx);
@@ -275,7 +290,8 @@ final class CameraWorker implements Handler<CameraMsg> {
       }
     }
     if (message instanceof CameraMsg.Document || message instanceof CameraMsg.Checked || message instanceof CameraMsg.Create
-        || message instanceof CameraMsg.Change || message instanceof CameraMsg.Remove || message instanceof CameraMsg.Import) {
+        || message instanceof CameraMsg.Change || message instanceof CameraMsg.Remove || message instanceof CameraMsg.Import
+        || message instanceof CameraMsg.Scenario) {
       follow(ctx); // what may change the cameras' platforms and targets
     }
     if (!(message instanceof CameraMsg.Tracks)) {
@@ -437,6 +453,7 @@ final class CameraWorker implements Handler<CameraMsg> {
   private void checked(EndpointRequest request, CameraMsg.Check check, QueryResult result, WorkerContext<CameraMsg> ctx) {
     switch (result) {
       case QueryResult.Found f when check == CameraMsg.Check.IMPORT -> importFile(request, ctx, f);
+      case QueryResult.Found f when check == CameraMsg.Check.SCENARIO -> scenario(request, ctx, f);
       case QueryResult.Found f -> {
         copy.add(f.objects(), f.layers(), clock.instant());
         if (check == CameraMsg.Check.CREATE) {
@@ -448,6 +465,8 @@ final class CameraWorker implements Handler<CameraMsg> {
       case QueryResult.Failed(String reason) when check == CameraMsg.Check.IMPORT ->
           respond(request, 409, error("Simulation's objects could not be searched by name (" + reason + "); at most " + IMPORT_LIMIT
               + " are searched; nothing was imported", null));
+      case QueryResult.Failed(String reason) when check == CameraMsg.Check.SCENARIO ->
+          respond(request, 503, error("the store could not look up the simulation's tracks (" + reason + "); nothing was changed", null));
       case QueryResult.Failed(String reason) -> respond(request, 503, error("the store could not check the track: " + reason, null));
       case QueryResult.TimedOut() -> respond(request, 503, error("the store did not answer in time; try again", null));
     }
@@ -579,7 +598,7 @@ final class CameraWorker implements Handler<CameraMsg> {
       return; // a tick that was on its way when the camera stopped
     }
     Platform platform = c.platform == null ? null : copy.platform(c.platform);
-    Pose.Setup setup = c.settings.setup();
+    Pose.Setup setup = c.settings.setup(c.command);
     if (platform == null || setup == null) {
       halt(c);
       c.platformGone = c.platform != null && platform == null;
@@ -611,6 +630,27 @@ final class CameraWorker implements Handler<CameraMsg> {
       thisMinute.held++;
     }
     send(c, pose, payload);
+  }
+
+  /**
+   * An item of the camera-control channel (M11, functions 28 and 29): the newest command for the
+   * Controlled camera on the item's platform, running or stopped (U16); for a platform without one,
+   * or a camera in another mode, counted and dropped.
+   */
+  private void control(DeclaredItem item) {
+    Camera c = null;
+    for (Camera k : cameras.values()) {
+      if (item.id().equals(k.platform) && k.settings.mode() == CameraSettings.Mode.CONTROLLED) {
+        c = k; // U2: one camera per platform
+      }
+    }
+    Command command = c == null ? null : ControlJson.command(item.payload());
+    if (c == null || command == null) {
+      thisMinute.controlDropped++;
+      return;
+    }
+    c.command = command;
+    thisMinute.controlReceived++;
   }
 
   /**
@@ -911,6 +951,176 @@ final class CameraWorker implements Handler<CameraMsg> {
         .put("text", JsonString.of(name + ": added" + (notes.isEmpty() ? "" : " (" + String.join("; ", notes) + ")"))).build();
   }
 
+  /** A scenario's request (function 33): its part, its old-to-new ids, and whether it replaces the cameras. */
+  private record ScenarioPart(CamerasFile file, Map<UUID, UUID> remap, boolean asNew) {
+
+    /**
+     * The ids a reference may become, in order: the one {@code remap} gives it, then its own (the brief's
+     * "else its own id when that object still exists", also when remap's object is not there).
+     */
+    List<UUID> ids(CamerasFile.@Nullable Ref ref) {
+      if (ref == null || ref.id() == null) {
+        return List.of();
+      }
+      UUID mapped = remap.get(ref.id());
+      return mapped == null || mapped.equals(ref.id()) ? List.of(ref.id()) : List.of(mapped, ref.id());
+    }
+  }
+
+  /** {@code {part, remap, mode}}, checked whole: the part as function 19's file (it may hold no camera), the ids as UUIDs. */
+  private static ScenarioPart scenarioPart(@Nullable JsonValue body) throws CamerasFile.Refused {
+    if (!(body instanceof JsonObject b)) {
+      throw new CamerasFile.Refused("the body must be {\"part\": …, \"remap\": {…}, \"mode\": \"as-new\" or \"merge\"}");
+    }
+    boolean asNew;
+    if (b.get("mode") instanceof JsonString m && m.value().equals("as-new")) {
+      asNew = true;
+    } else if (b.get("mode") instanceof JsonString m && m.value().equals("merge")) {
+      asNew = false;
+    } else {
+      throw new CamerasFile.Refused("mode must be \"as-new\" or \"merge\"");
+    }
+    var remap = new HashMap<UUID, UUID>();
+    if (b.get("remap") instanceof JsonObject r) {
+      for (var e : r.members().entrySet()) {
+        // The scenario's remap holds every object, not only the cameras': an entry that is not an object
+        // id to an object id names nothing a camera can have, so it is left out, not a reason to refuse.
+        UUID from = CameraSettings.uuid(e.getKey());
+        UUID to = e.getValue() instanceof JsonString s ? CameraSettings.uuid(s.value()) : null;
+        if (from != null && to != null) {
+          remap.put(from, to);
+        }
+      }
+    } else if (b.get("remap") != null) {
+      throw new CamerasFile.Refused("remap must be an object of the simulation's old ids to its new ones");
+    }
+    return new ScenarioPart(CamerasFile.read(b.get("part"), true), Map.copyOf(remap), asNew);
+  }
+
+  /**
+   * {@code POST /cameras/scenario} (M11's V2; brief function 33, U17): a scenario's cameras, after its
+   * objects. The part is checked as function 19's file, and U1's 50 with the cameras kept: a refusal
+   * changes nothing. The cameras' platforms and targets are looked up by id in one query; then {@code
+   * as-new} removes every camera (stopping the running ones), and each camera of the part is added,
+   * stopped, or dropped. Unlike function 19's file, no search by name and no "Platform missing".
+   */
+  private void scenario(EndpointRequest request, WorkerContext<CameraMsg> ctx, QueryResult.@Nullable Found found) {
+    if (!ready(request)) {
+      return;
+    }
+    ScenarioPart part;
+    try {
+      part = scenarioPart(request.body());
+    } catch (CamerasFile.Refused e) {
+      respond(request, 400, error(e.getMessage(), null));
+      return;
+    }
+    int kept = part.asNew() ? 0 : cameras.size();
+    if (kept + part.file().cameras().size() > MAX_CAMERAS) {
+      respond(request, 409, error("at most " + MAX_CAMERAS + " cameras: " + kept + " here and " + part.file().cameras().size()
+          + " in the simulation; nothing was added", null));
+      return;
+    }
+    if (found == null) {
+      var ids = new HashSet<UUID>();
+      for (CamerasFile.Entry e : part.file().cameras()) {
+        ids.addAll(part.ids(e.platform()));
+        ids.addAll(part.ids(e.target()));
+      }
+      if (!ids.isEmpty()) {
+        ask(request, CameraMsg.Check.SCENARIO, byIds(ids), ctx);
+        return;
+      }
+      found = new QueryResult.Found(List.of(), List.of(), 0);
+    }
+    copy.add(found.objects(), found.layers(), clock.instant()); // follow() keeps only the platforms and targets taken
+    if (part.asNew()) {
+      for (Camera c : List.copyOf(cameras.values())) {
+        halt(c);
+        cameras.remove(c.id);
+        context.documents().delete(key(c.id), ctx.self(), CameraMsg.Document::new);
+      }
+    }
+    var lines = new ArrayList<JsonValue>();
+    for (CamerasFile.Entry e : part.file().cameras()) {
+      lines.add(fromScenario(e, part, ctx));
+    }
+    saveIndex(ctx);
+    status();
+    respond(request, 200, JsonObject.builder().put("lines", new JsonArray(lines)).build());
+  }
+
+  /**
+   * One camera of a scenario (function 33): its platform by the id {@code remap} gives it, else its own
+   * when that object is in Simulation; else, or when the platform has a camera already (U2), it is
+   * dropped and named. Its target the same way, else kept by that id (Target gone, U7); its output by
+   * id as function 19's (Output missing, C4; none when another camera has it, U10). Added stopped.
+   */
+  private JsonObject fromScenario(CamerasFile.Entry e, ScenarioPart part, WorkerContext<CameraMsg> ctx) {
+    UUID platform = found(part.ids(e.platform()));
+    Platform at = platform == null ? null : copy.platform(platform);
+    String name = at != null && at.name() != null ? at.name() : e.platform().name() != null ? e.platform().name() : "(no name)";
+    if (at == null || onPlatform(platform, null) != null) {
+      String why = at == null ? "no track in Simulation has its platform's id" : "its platform has a camera already";
+      return JsonObject.builder().put("camera", JsonString.of("#" + e.number())).put("name", JsonString.of(name)).put("outcome", JsonString.of("dropped"))
+          .put("missing", JsonArray.of(JsonString.of("platform"))).put("text", JsonString.of(name + ": dropped (" + why + ")")).build();
+    }
+    var notes = new ArrayList<String>();
+    var missing = new ArrayList<JsonValue>();
+    List<UUID> targets = part.ids(e.target());
+    UUID target = found(targets);
+    if (target == null && !targets.isEmpty()) {
+      target = targets.get(0); // kept by remap's id, else its own: Target gone (U7)
+    }
+    if (target != null && target.equals(platform)) {
+      target = null; // the target cannot be the platform (section 5)
+    }
+    Platform t = target == null ? null : copy.platform(target);
+    if (e.settings().mode() == CameraSettings.Mode.TRACK_OBJECT && t == null) {
+      notes.add(target == null ? "no target" : "Target gone");
+      missing.add(JsonString.of("target"));
+    }
+    ChannelId output = null;
+    String outputName = null;
+    if (e.output() != null) {
+      Camera by = onOutput(e.output().id());
+      if (by != null) {
+        notes.add("no output: " + (e.output().name() == null ? e.output().id() : e.output().name()) + " is used by the camera on "
+            + (by.platformName == null ? "a track without a name" : by.platformName));
+        missing.add(JsonString.of("output"));
+      } else {
+        output = e.output().id();
+        ChannelInfo info = onOffer(output);
+        outputName = info != null ? info.name() : e.output().name();
+        if (info == null) {
+          notes.add("Output missing");
+          missing.add(JsonString.of("output"));
+        }
+      }
+    }
+    CameraSettings settings = e.settings().withLinks(target, output).withDefaultPoint(at.fix().position());
+    Camera c = new Camera(UUID.randomUUID(), platform, at.name(), settings);
+    c.targetName = target == null ? null : t != null ? t.name() : e.target() == null ? null : e.target().name();
+    c.outputName = outputName;
+    cameras.put(c.id, c);
+    save(c, ctx);
+    var line = JsonObject.builder().put("camera", JsonString.of(c.id.toString())).put("name", JsonString.of(name)).put("outcome", JsonString.of("added"));
+    if (!missing.isEmpty()) {
+      line.put("missing", new JsonArray(missing));
+    }
+    return line.put("text", JsonString.of(name + ": added" + (notes.isEmpty() ? "" : " (" + String.join("; ", notes) + ")"))).build();
+  }
+
+  /** The first of {@code ids} that is in Simulation, or {@code null}. */
+  private @Nullable UUID found(List<UUID> ids) {
+    for (UUID id : ids) {
+      if (copy.platform(id) != null) {
+        return id;
+      }
+    }
+    return null;
+  }
+
   /** The object {@code ref} names in Simulation: by its id, else by its name when one symbol alone has it; else {@code null}. */
   private @Nullable UUID inSimulation(CamerasFile.Ref ref) {
     if (ref.id() != null && copy.platform(ref.id()) != null) {
@@ -1026,6 +1236,12 @@ final class CameraWorker implements Handler<CameraMsg> {
         respond(request, 409, error("the track already has a camera", "platform").with("camera", JsonString.of(onIt.id.toString())));
         return;
       }
+      // M11's V3 (function 34): by function 2's rules, not the camera's own target, as the request leaves it.
+      UUID target = body.has("target") ? (body.get("target") instanceof JsonString s ? CameraSettings.uuid(s.value()) : null) : c.settings.target();
+      if (platform.equals(target) && !platform.equals(c.platform)) {
+        respond(request, 400, error("the platform cannot be the camera's target; choose another target in Track an object first", "platform"));
+        return;
+      }
     }
     Platform at = platform == null ? null : copy.platform(platform);
     CameraSettings settings;
@@ -1056,6 +1272,13 @@ final class CameraWorker implements Handler<CameraMsg> {
     if (!Objects.equals(settings.target(), c.settings.target())) {
       Platform t = settings.target() == null ? null : copy.platform(settings.target());
       c.targetName = t == null ? null : t.name();
+    }
+    if (settings.mode() != CameraSettings.Mode.CONTROLLED || !Objects.equals(platform, c.platform)) {
+      c.command = null; // U16: a camera in another mode, or on another platform, drops its commands
+    }
+    if (!Objects.equals(platform, c.platform)) {
+      c.near = List.of(); // function 22: the near list is made again from the new platform's position at the next pose
+      c.nearAt = null;
     }
     c.platform = platform;
     c.platformGone = platform != null && at == null;
@@ -1234,6 +1457,8 @@ final class CameraWorker implements Handler<CameraMsg> {
         .put("pose", c.pose == null || !c.running() ? JsonNull.INSTANCE : c.pose.without("objects"))
         .put("poseTracks", c.pose == null || !c.running() || !(c.pose.get("objects") instanceof JsonArray a) ? JsonNull.INSTANCE : JsonNumber.of(a.size()))
         .put("poseClassification", c.poseClassification == null || !c.running() ? JsonNull.INSTANCE : JsonString.of(c.poseClassification))
+        // M11, function 30: a Controlled camera has had a command ("Controlled", else "Controlled (no commands yet)").
+        .put("commanded", JsonBoolean.of(c.settings.mode() == CameraSettings.Mode.CONTROLLED && c.command != null))
         .build();
   }
 
@@ -1357,6 +1582,11 @@ final class CameraWorker implements Handler<CameraMsg> {
       int held = r == null ? 0 : r.size();
       text.append("; 3D models: ").append(held).append(held == 1 ? " track" : " tracks").append(" in the record, ")
           .append(String.format(java.util.Locale.ROOT, "%.1f", mean)).append(" per pose, ").append(m.overCap).append(" over the cap");
+    }
+    boolean controlled = cameras.values().stream().anyMatch(c -> c.settings.mode() == CameraSettings.Mode.CONTROLLED);
+    if (controlled || m.controlReceived + m.controlDropped > 0) {
+      // Function 30: last minute's camera-control items (the SDK gives a worker no details of its own).
+      text.append("; camera-control ").append(m.controlReceived).append(" received, ").append(m.controlDropped).append(" dropped");
     }
     text.append("; new snapshots ").append(copy.newSnapshots());
     var problems = new ArrayList<String>();

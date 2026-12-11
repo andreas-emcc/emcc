@@ -1,4 +1,4 @@
-import { expect, type TestInfo } from '@playwright/test';
+import { expect, test, type TestInfo } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { checkLogExpecting } from './log-check.mjs';
 import { makeRunFolders, startServer } from './server.mjs';
@@ -16,11 +16,11 @@ export type RunFolders = ReturnType<typeof makeRunFolders>;
  */
 export async function withOwnServers(
   testInfo: TestInfo,
-  body: (folders: RunFolders, start: (extraArgs?: string[], options?: { https?: boolean; env?: Record<string, string>; port?: number }) => Promise<OwnServer>) => Promise<void>,
+  body: (folders: RunFolders, start: (extraArgs?: string[], options?: { https?: boolean; env?: Record<string, string>; port?: number; address?: string }) => Promise<OwnServer>) => Promise<void>,
 ): Promise<void> {
   const folders = makeRunFolders();
   const servers: OwnServer[] = [];
-  const start = async (extraArgs: string[] = [], options: { https?: boolean; env?: Record<string, string>; port?: number } = {}) => {
+  const start = async (extraArgs: string[] = [], options: { https?: boolean; env?: Record<string, string>; port?: number; address?: string } = {}) => {
     const logFile = testInfo.outputPath(`server-${servers.length + 1}.log`);
     testInfo.annotations.push({ type: 'server log', description: logFile });
     const server = await startServer({ dataDir: folders.dataDir, pluginsDir: folders.pluginsDir, logFile, extraArgs, ...options });
@@ -58,4 +58,18 @@ export async function stopOwnServer(server: OwnServer, { expectedLog = [] as Reg
   const { missing, unexpected } = checkLogExpecting(readFileSync(server.logFile, 'utf8'), expectedLog);
   expect(missing.map(String), `expected but missing in ${server.logFile}`).toEqual([]);
   expect(unexpected, `problems in ${server.logFile}`).toEqual([]);
+}
+
+/**
+ * Marks a spec file as a test of the file store (the journal and snapshot on disk, ECore's default): under
+ * `run.mjs --picture-store postgresql` (T2) its servers stay on the file store, as without the option. Call
+ * it once at the top of the file.
+ */
+export function fileStoreOnly(): void {
+  test.beforeAll(() => {
+    process.env.EMC2_ITA_FILE_STORE_ONLY = '1';
+  });
+  test.afterAll(() => {
+    delete process.env.EMC2_ITA_FILE_STORE_ONLY;
+  });
 }

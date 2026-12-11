@@ -10,7 +10,7 @@ import { serverChip, stateWord, webChip, type StateChip } from '../plugin-status
 import type { ViewServices } from '../services.ts';
 import type { PluginRow } from '../store.ts';
 import type {
-  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate, MonitorTelemetry,
+  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate, MonitorTelemetry, MonitorPicture, MonitorModels,
   MonitorWorker,
 } from './api.ts';
 import {
@@ -88,6 +88,7 @@ export function MonitorView({ services, plugins }: { readonly services: ViewServ
       {error !== null && <p role="alert" className="settings-refused">{error} Showing the last answer.</p>}
       <CoreSection snapshot={current} allocation={allocationRate(history)} />
       {current.core.tls.length > 0 && <TlsSection credentials={current.core.tls} />}
+      {current.core.models !== undefined && <ModelsSection models={current.core.models} />}
       <section className="monitor-section monitor-card" aria-labelledby="monitor-plugins">
         <div className="monitor-bar">
           <h2 id="monitor-plugins">Plugins</h2>
@@ -146,7 +147,7 @@ function CoreSection({ snapshot, allocation }: { readonly snapshot: MonitorSnaps
         <Tile label="ECore" value={stateWord(core.state)}>
           <Chip tone={running ? 'ok' : 'error'} label={`up ${duration(core.uptimeSeconds)}`} />
         </Tile>
-        <Tile label="Live picture" value={`${String(core.objects)} objects`} note={`${String(core.layers)} layers · change ${String(core.sequenceNo)}`} />
+        <Tile label="Live picture" value={`${String(core.objects)} ${core.objects === 1 ? 'object' : 'objects'}`} note={`${String(core.layers)} ${core.layers === 1 ? 'layer' : 'layers'} · change ${String(core.sequenceNo)}`} />
         <Tile label="Browser sessions" value={String(core.liveSessions)} />
         <Tile label="Java heap" value={bytes(jvm.heapUsed)} note={share === null ? 'no limit' : `of ${bytes(jvm.heapMax)} (${String(share)} %)`}>
           {share !== null && <meter className="monitor-meter" min={0} max={jvm.heapMax} value={jvm.heapUsed} aria-label="Java heap used" />}
@@ -157,6 +158,8 @@ function CoreSection({ snapshot, allocation }: { readonly snapshot: MonitorSnaps
           note="plugins' compute tasks against the server's cap (emc2.compute.max-threads)" />
         <HttpsTile certificate={snapshot.https} />
         <TelemetryTile telemetry={core.telemetry} />
+        <PictureTile picture={core.picture} />
+        {core.models !== undefined && <ModelsTile models={core.models} />}
       </div>
       <p className="muted">
         Allocation is not shown per plugin: plugins' workers share threads, so the JVM cannot tell their bytes apart. ECore's share is
@@ -261,6 +264,91 @@ function TelemetryTile({ telemetry: t }: { readonly telemetry: MonitorTelemetry 
     <Tile label="OpenTelemetry" value={t.state === 'ok' ? 'Sending' : 'Waiting'} note={`${last} · ${to} · ${counts}`}>
       {t.state === 'ok' && <Chip tone="ok" label="sent" />}
     </Tile>
+  );
+}
+
+/**
+ * M11 C4 (ADR-0068 points 8 and 9): where the picture is kept, and with PostgreSQL its backlog and last write. DEGRADED
+ * while writes fail; UNAVAILABLE past a limit, while saved changes are refused.
+ */
+function PictureTile({ picture: p }: { readonly picture: MonitorPicture | undefined }) {
+  if (p === undefined || p.store !== 'postgresql') {
+    return <Tile label="Picture store" value={p?.store === 'memory' ? 'Memory' : 'Files'} note="snapshot and journal in the data folder" />;
+  }
+  const limits = `refused past ${String(p.maxBacklog)} waiting or ${duration(p.maxAwaySeconds)} away`;
+  const written = p.lastWrittenMillis === null ? 'nothing written yet' : `last written ${clock(p.lastWrittenMillis)} in ${String(p.lastWriteMillis)} ms`;
+  if (p.state === 'OK') {
+    return <Tile label="Picture store" value="PostgreSQL" note={`${String(p.backlog)} waiting · ${written}`} />;
+  }
+  const away = p.awaySinceMillis === null ? '' : `away since ${clock(p.awaySinceMillis)} · `;
+  // The driver's message goes on with advice ("Check that the hostname and port are correct ..."): its first sentence is enough here.
+  const cut = p.lastError?.indexOf('. ') ?? -1;
+  const why = p.lastError === null ? 'writes fail' : cut < 0 ? p.lastError : p.lastError.slice(0, cut);
+  const unavailable = p.state === 'UNAVAILABLE';
+  return (
+    <Tile label="Picture store" value={unavailable ? 'Unavailable' : 'Degraded'}
+      note={`${away}${String(p.backlog)} waiting · ${why} · ${written} · ${limits}`}>
+      <Chip tone={unavailable ? 'error' : 'warning'} label={unavailable ? 'saved changes refused' : 'changes wait in memory'} />
+    </Tile>
+  );
+}
+
+/** CR-0063: the folder and its state in words, above the 3D models table. */
+function folderWords(m: MonitorModels): string {
+  if (m.folder === null) return "No folder of the admin's.";
+  const state = m.state === 'READ' ? 'read' : m.state === 'MISSING' ? 'missing' : 'cannot be read';
+  return `The admin's folder ${m.folder}: ${state} at ${clock(m.readAtMillis)}. A change takes effect at the next start.`;
+}
+
+/** CR-0063: the 3D models library as a tile: its models, the admin's rules, and a chip while something was refused. */
+function ModelsTile({ models: m }: { readonly models: MonitorModels }) {
+  const refused = m.refused.length;
+  return (
+    <Tile label="3D models" value={`${String(m.shipped + m.admins)} models`}
+      note={`${String(m.shipped)} shipped · ${String(m.admins)} of the admin's · ${String(m.rules)} rules · ${bytes(m.bytes)}`}>
+      {refused > 0 && <Chip tone="warning" label={`${String(refused)} refused`} />}
+    </Tile>
+  );
+}
+
+/**
+ * CR-0063 part 4: the library's models with their sizes, so a wrong scale shows at once, then what the folder had
+ * that was refused, each with its reason. Read at start: a change needs a restart.
+ */
+function ModelsSection({ models: m }: { readonly models: MonitorModels }) {
+  const metres = (n: number) => n.toFixed(1);
+  return (
+    <section className="monitor-section monitor-card" aria-labelledby="monitor-models">
+      <h2 id="monitor-models">3D models</h2>
+      <p className="muted">{folderWords(m)}</p>
+      <table className="monitor-table">
+        <caption className="visually-hidden">3D models</caption>
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            <th scope="col">From</th>
+            <th scope="col">Length × width × height (m)</th>
+            <th scope="col">File</th>
+          </tr>
+        </thead>
+        <tbody>
+          {m.models.map((model) => (
+            <tr key={model.id}>
+              <th scope="row">{model.id}</th>
+              <td>{model.source === 'admin' ? "the admin's folder" : 'shipped'}</td>
+              <td>{`${metres(model.length)} × ${metres(model.width)} × ${metres(model.height)}`}</td>
+              <td>{bytes(model.bytes)}</td>
+            </tr>
+          ))}
+          {m.refused.map((r) => (
+            <tr key={`refused-${r.what}`} className={rowClass('warn')}>
+              <th scope="row">{r.what}</th>
+              <td colSpan={3}>{`Refused: ${r.reason}`}<Mark attention="warn" /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -406,6 +494,17 @@ function PluginRows({ plugin: p, row, rates, counterRates, outputRates, previous
             {p.notSavedUpdates > 0 && (
               <p>
                 Updates not saved since the start: {p.notSavedUpdates} (a running simulation's moves; ADR-0041).
+              </p>
+            )}
+            {p.cache !== null && (
+              <p>
+                {`Cache: ${String(p.cache.entries)} ${p.cache.entries === 1 ? 'entry' : 'entries'}, `
+                  + `${bytes(p.cache.bytes)} of ${bytes(p.cache.limit)} (CR-0062)`}
+                {p.cache.driveReserve && (
+                  <span className="monitor-fault">
+                    {' · its last put was refused: the data folder\'s drive has less than 1 GiB free'}
+                  </span>
+                )}
               </p>
             )}
             {p.workers.length > 0 && <WorkersTable caption={`${p.name}: workers`} workers={p.workers} rates={rates} />}

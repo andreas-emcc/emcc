@@ -149,4 +149,12 @@ public sealed interface StoreMsg {
       byDataType = Map.copyOf(byDataType);
     }
   }
+
+  /**
+   * From the persistence worker (ADR-0068 point 9, M11 C4): whether the picture's store can take
+   * saved changes. While it cannot, every change that would be saved is refused with {@code
+   * STORE_UNAVAILABLE}, ECore's own included; updates that are not saved (ADR-0041) are applied as
+   * before. Sent when it changes, and again until the mailbox takes it.
+   */
+  record Availability(boolean available) implements StoreMsg {}
 }

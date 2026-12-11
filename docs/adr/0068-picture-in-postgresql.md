@@ -1,6 +1,6 @@
 # ADR-0068: The picture in PostgreSQL/PostGIS, beside the file store
 
-- Status: Accepted (owner, ANY A, 2026-12-07, through the MCA; proposed by the ACA the same day; M11 plan points 2 to 8, after the owner's answers ANC A, AND B, ANE C, ANF A, ANG B, ANH A, ANI, ANR B and ANS A)
+- Status: Accepted (owner, ANY A, 2026-12-07, through the MCA; proposed by the ACA the same day; M11 plan points 2 to 8, after the owner's answers ANC A, AND B, ANE C, ANF A, ANG B, ANH A, ANI, ANR B and ANS A). **Point 1 amended in place by CR-0062 part 1** (owner, APP A, 2026-12-07): plugin caches stay files; brought up to date with ECore's cache as built (the CDA's C8, 2026-12-08). **Point 8 corrected** (2026-12-08, the CDA's C1 review, F12): the worker writes every 250 ms, its flush tick, not 200 ms. **Point 8 amended in place from M13** (ADR-0073 point 7; owner, AST A and ASV B, 2026-12-10): a second connection for the history worker. Where this ADR says thinning is M12's, it is M13's since ASV B.
 - Date: 2026-12-07
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0024 (the persistence manager)
@@ -22,6 +22,7 @@ Spike S8's persistence half (the plan's section 7, the CDA) measures the design 
 ## Decision
 1. **The picture only.** With PostgreSQL chosen, the objects and layers are kept in the database instead of the snapshot and journal. **These stay files whichever store is chosen:**
    - plugin documents, and each user's own documents (ADR-0027);
+   - plugin caches: `data/cache/`, each plugin's entries and its limit file (amended, CR-0062 part 1, SDK 1.13.0; ADR-0024). They are a cache, not a store, so the copies of point 7 leave them out, and a backup may too;
    - the settings emcc writes itself (`data/ecore-config.json`);
    - the admin's files: `settings/emcc.properties` and `settings/credentials/` (ADR-0060);
    - the declared folders (ADR-0049), the logs and the release's own files.
@@ -51,7 +52,7 @@ Spike S8's persistence half (the plan's section 7, the CDA) measures the design 
    - **the copy in:** at the first start with PostgreSQL against an empty database, ECore copies the file store's picture into it, checks the counts and logs them. Each layer and object goes in as a create event at that moment, so the history starts there. The file store's folder is left untouched;
    - **the copy back:** an admin who returns to the file store chooses it again with an empty store folder, and names the database to copy from in a one-off setting. At that start ECore copies the database's current picture into the files, checks the counts and logs them, and leaves the database untouched. The history stays in the database, since the file store keeps none;
    - **neither copy writes into a store that is not empty.** With PostgreSQL chosen and a database that already holds a picture, the database is the store, and the file store's folder is not read.
-8. **Write-behind,** as ADR-0024 says: a change is done when it is applied in memory. ECore's persistence worker writes the saved changes in batches, one transaction each, at most every 200 ms. One worker writes, so there is no connection pool. The Monitor shows the backlog and the write time.
+8. **Write-behind,** as ADR-0024 says: a change is done when it is applied in memory. ECore's persistence worker writes the saved changes in batches, one transaction each, at most every 250 ms, the persistence worker's flush tick. One worker writes, so there is no connection pool. **Amended (from M13, ADR-0073 point 7):** one worker writes the picture's changes; ECore's history worker has a second connection, for old partitions only. There is still no pool. The Monitor shows the backlog and the write time.
 9. **A database that goes away while emcc runs** (ANH A, ANR B):
    - ECore keeps working in memory and retries with backoff, and the Monitor shows DEGRADED. Reading and the live picture go on;
    - past a limit (by default 100 000 changes waiting, or 5 minutes; the CDA names the settings), the object store refuses new changes with the rejection code **`STORE_UNAVAILABLE`** until the database is back. The code is new in SDK and data model 1.12.0 (the PDA's CR);

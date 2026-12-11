@@ -74,6 +74,15 @@ if (model != null) {
 
 Any other symbol gets no model: other fixed wing, UAVs, ships, other land units and equipment, APP-6B and vessel symbols. `ModelTable.TANK` to `FIGHTER` and `SHIPPED_IDS` name the four ids.
 
+### An admin's models and table (SDK 1.13.0)
+
+From SDK 1.13.0 (CR-0063) an admin can add models and rules, read by ECore once at its start:
+- **models:** `<id>.glb` files in the models folder (`settings/models/` by default). A file with a shipped id replaces that model. `ids()` gives the shipped ids, then the admin's new ones by name;
+- **rules:** the folder's `models.json` ([`model-table.schema.json`](../../../model/schemas/model-table.schema.json)), each a `ModelTable.Rule(symbolSet, entity, identities, model)`. `entity` is a 2, 4 or 6-digit prefix, and `identities` the standard identities (digit 4, `0` to `6`), empty for any;
+- **which wins:** `ModelTable.modelId(rules, symbol)` reads the admin's rules before the shipped table. The longest `entity` wins; at the same length a rule with identities wins over one without; then the first rule.
+
+**Plugins see no difference:** `forSymbol` answers with the admin's model where a rule gives one. Keep asking the library, never the table or a file. A refused file or rule is simply not in the library; ECore's Monitor shows why.
+
 ## Testing
 
 `FakePluginContext.models()` gives a [`FakeModelLibrary`](../../../server/plugin-sdk/testkit/src/main/java/dev/emcc/sdk/testkit/FakeModelLibrary.java), and each fake compute task's `models()` gives the same one ([testing.md](testing.md)).
@@ -82,6 +91,12 @@ Any other symbol gets no model: other fixed wing, UAVs, ships, other land units 
 - **`glb(id)`** is a minimal valid GLB of the full mesh, in the file convention. The test kit has no GLB reader.
 - **`forSymbol`** uses `ModelTable`, as ECore does.
 - **`put(model)`** replaces or adds a model, with a GLB of its full mesh. Call it from the test before the code under test runs, since a compute task reads the library from its own thread.
+- **`rules(List<ModelTable.Rule>)`** (SDK 1.13.0) sets an admin's rules, read before the shipped table as ECore reads them. A rule for a model the library lacks gives `null`, as in ECore:
+
+  ```java
+  ctx.models().put(new Model3d("bmp-2", mesh, mesh))
+      .rules(List.of(new ModelTable.Rule("10", "1205", Set.of('6'), "bmp-2")));   // hostile armour
+  ```
 
 ## Rules
 

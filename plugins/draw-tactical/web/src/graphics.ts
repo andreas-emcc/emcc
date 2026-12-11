@@ -45,6 +45,16 @@ export function pointCountText(entry: GraphicCatalogEntry): string {
   return `${String(min)} to ${String(max)} points`;
 }
 
+/**
+ * How the map view draws a graphic's points: a `polygon` for an `area` that can have three points or more, a `line` for
+ * every other graphic. An `area` of at most two points (the catalogue's rectangles by two sides, a circle by its centre and
+ * a point on it, a mine cluster by two corners; stored as the catalogue's `geometry` says, a `LineString`) cannot be a
+ * polygon: the map view's polygon needs three distinct points, and its drawing of such a graphic vanishes.
+ */
+export function drawKindOf(entry: Pick<GraphicCatalogEntry, 'kind' | 'maxPoints'>): 'line' | 'polygon' {
+  return entry.kind === 'area' && (entry.maxPoints === null || entry.maxPoints >= 3) ? 'polygon' : 'line';
+}
+
 /** The most points of a graphic the plugin lets the user place: a `points` graphic with no limit takes its minimum. */
 export function maxPointsOf(entry: GraphicCatalogEntry): number | null {
   return entry.kind === 'points' && entry.maxPoints === null ? entry.minPoints : entry.maxPoints;

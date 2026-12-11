@@ -369,6 +369,16 @@ final class PluginConnections implements Connections {
       return attempt.task.lastActivity();
     }
 
+    /**
+     * CR-0061 part 5 (SDK 1.12.0): the SHA-256 of a signing key's 32 bytes followed by {@code data}; the plugin never
+     * gets the key. An unknown or wrong key throws {@link IllegalArgumentException}, so a task that asks at its start
+     * fails it, as with a missing TLS credential.
+     */
+    @Override
+    public byte[] keyedSha256(String key, byte[] data) {
+      return config.signingKeys().keyedSha256(key, data);
+    }
+
     @Override
     public SSLSocketFactory tls(String credentials) {
       return new HostCheckingSocketFactory(sslContext(credentials).getSocketFactory()); // the peer must be the host (owner, 2026-10-26)

@@ -1,0 +1,222 @@
+{
+  "id": "mavlink",
+  "name": "MAVLink",
+  "version": "0.1.0",
+  "sdkVersion": "^1.13.0",
+  "kind": "general",
+  "category": "simulation",
+  "icon": "Plane",
+  "permissions": [
+    "plugin.mavlink.view",
+    "plugin.mavlink.control"
+  ],
+  "uses": ["emc2.map-view"],
+  "server": { "entryClass": "dev.emcc.plugins.mavlink.MavlinkPlugin" },
+  "web": { "entry": "index.js", "css": ["mavlink.css"] },
+  "connections": [
+    {
+      "kinds": ["udp", "tcp-server"],
+      "direction": "both",
+      "settings": "/links",
+      "reason": "MAVLink 2 to and from one ground control station per link: UDP from the link's own port to the controller's address and port as an admin sets them, never to a datagram's source address; or a TCP server for one controller, on loopback unless an admin chooses an address. The addresses come only from the links."
+    }
+  ],
+  "dataTypes": [
+    {
+      "id": "mavlink.vehicle",
+      "name": "MAVLink vehicle",
+      "description": "A simulated UAV that a MAVLink ground control station flies: a track of the mavlink plugin in the Simulation workspace, moved by its flight model.",
+      "manual": false,
+      "fieldSets": ["vehicle"]
+    }
+  ],
+  "fields": [
+    {
+      "name": "vehicle",
+      "type": "text",
+      "label": "MAVLink vehicle",
+      "description": "The vehicle's link id and MAVLink system id, as <link id>/<system id>. Other plugins know a vehicle by it.",
+      "maxLength": 64,
+      "editableByOthers": false
+    }
+  ],
+  "fieldSets": [
+    { "id": "vehicle", "label": "MAVLink vehicle", "fields": ["vehicle"] }
+  ],
+  "settings": {
+    "type": "object",
+    "x-emc2": {
+      "groups": [
+        { "id": "links", "label": "Links", "description": "The links to MAVLink ground control stations, one controller each, with the vehicles it may fly.", "properties": ["links"] }
+      ]
+    },
+    "properties": {
+      "links": {
+        "title": "Links",
+        "description": "One entry per ground control station (controller), at most 8. Each link's vehicles stand in a locked layer of the Simulation workspace, named like the link.",
+        "type": "array",
+        "default": [],
+        "maxItems": 8,
+        "x-emc2": {
+          "hint": "One entry per ground control station",
+          "item": { "name": "name", "noun": "link", "state": "enabled", "columns": ["transport", { "label": "Address", "show": ["/listen/address", "/listen/port"] }], "id": "id" }
+        },
+        "items": {
+          "type": "object",
+          "required": ["name", "listen"],
+          "x-emc2": {
+            "groups": [
+              { "id": "connection", "label": "Connection", "description": "How the link reaches its controller.", "properties": ["transport", "listen", "host", "port"] },
+              { "id": "signing", "label": "Signing", "description": "MAVLink 2's message signing. Required on a link that is not on loopback.", "properties": ["signingKey", "signingLinkId"] },
+              { "id": "classification", "label": "Classification", "description": "What the link may offer its controller, and its heights.", "properties": ["highestClassification", "geoidHeight"] },
+              { "id": "vehicles", "label": "Vehicles", "description": "The vehicles the controller may fly.", "properties": ["vehicles"] }
+            ]
+          },
+          "properties": {
+            "id": { "title": "Id", "description": "The link's stable id, which ECore fills in and never changes: a rename keeps it.", "type": "string", "readOnly": true },
+            "name": {
+              "title": "Name",
+              "description": "The link's name: lowercase words joined by hyphens, at most 64 characters, unique. It names the link's layer, its connection task and the data source of its vehicles.",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+              "minLength": 1,
+              "maxLength": 64,
+              "x-emc2": { "hint": "Lowercase words with hyphens, e.g. qgc-1" }
+            },
+            "enabled": { "title": "Enabled", "description": "Whether the plugin runs this link. A disabled link's vehicles stay where they are.", "type": "boolean", "default": true },
+            "transport": {
+              "title": "Transport",
+              "description": "udp sends to the controller's address and port from the link's own port and receives on it; tcp lets one controller connect.",
+              "enum": ["udp", "tcp"],
+              "default": "udp",
+              "x-emc2": { "hint": "udp for QGroundControl's usual link" }
+            },
+            "listen": {
+              "title": "Own address",
+              "description": "UDP: the link's own address and port, which the controller hears and answers. TCP: where the link listens. The address is 127.0.0.1, only this computer, unless an administrator sets another. The port stays the same across restarts; a changed port is a new vehicle source for QGroundControl, which must then be restarted.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["port"],
+              "properties": {
+                "address": { "title": "Address", "description": "The local address; 0.0.0.0 receives from the network and then needs a signing key.", "type": "string", "minLength": 1, "maxLength": 253, "default": "127.0.0.1" },
+                "port": { "title": "Port", "description": "The local port, 1 to 65535, never chosen by the system.", "type": "integer", "minimum": 1, "maximum": 65535 }
+              }
+            },
+            "host": {
+              "title": "Controller address",
+              "description": "UDP: the address the link sends to. Not on loopback, the link needs a signing key.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "default": "127.0.0.1",
+              "x-emc2": { "visibleWhen": { "property": "transport", "in": ["udp"] } }
+            },
+            "port": {
+              "title": "Controller port",
+              "description": "UDP: the controller's port; QGroundControl listens on 14550.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "default": 14550,
+              "x-emc2": { "visibleWhen": { "property": "transport", "in": ["udp"] } }
+            },
+            "signingKey": {
+              "title": "Signing key",
+              "description": "The name of the 32-byte key in the server's credentials folder (key-<name>.properties). Empty: no signing, only on loopback. The key itself never appears here. With a key every frame is signed and every frame received must be; In QGroundControl add the same key as a raw key (64 hex digits): it makes a passphrase into another key.",
+              "type": "string",
+              "default": "",
+              "pattern": "^([A-Za-z0-9._-]{1,64})?$",
+              "maxLength": 64,
+              "x-emc2": { "hint": "A key's name, e.g. uav-1" }
+            },
+            "signingLinkId": {
+              "title": "Signing link id",
+              "description": "MAVLink 2's link id in the link's signatures, 0 to 255.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 0
+            },
+            "highestClassification": {
+              "title": "Highest classification",
+              "description": "The link's layer takes it as its label; a vehicle labelled above it is not offered on the link. Absent: the classification of the server's default label.",
+              "type": "object",
+              "x-emc2": { "hint": "Vehicles above it are not offered; none: the server's default label" },
+              "properties": {
+                "policy": { "title": "Policy", "description": "The security policy, e.g. NATO.", "type": "string", "minLength": 1, "maxLength": 64 },
+                "classification": { "title": "Classification", "description": "The classification the policy defines, e.g. UNCLASSIFIED.", "type": "string", "minLength": 1, "maxLength": 64 }
+              },
+              "required": ["policy", "classification"],
+              "additionalProperties": false
+            },
+            "geoidHeight": {
+              "title": "Geoid height",
+              "description": "The geoid's height above the ellipsoid where the vehicles fly, in metres (about 20 to 35 in Sweden). MAVLink's altitudes above mean sea level are the heights above the ellipsoid less it. 0: they are the same.",
+              "type": "number",
+              "minimum": -150,
+              "maximum": 150,
+              "default": 0
+            },
+            "vehicles": {
+              "title": "Vehicles",
+              "description": "The vehicles the controller may fly, at most 8. Each is a track in the link's layer; a vehicle removed here is deleted.",
+              "type": "array",
+              "default": [],
+              "maxItems": 8,
+              "x-emc2": {
+                "hint": "One entry per vehicle",
+                "item": { "name": "name", "noun": "vehicle", "columns": ["systemId", "kind"], "id": "id" }
+              },
+              "items": {
+                "type": "object",
+                "required": ["name", "systemId", "home"],
+                "properties": {
+                  "id": { "title": "Id", "description": "The vehicle's stable id, which ECore fills in and never changes.", "type": "string", "readOnly": true },
+                  "name": { "title": "Name", "description": "The vehicle's name on the map and in the controller's list.", "type": "string", "minLength": 1, "maxLength": 64 },
+                  "systemId": { "title": "System id", "description": "The vehicle's MAVLink system id, 1 to 250, unique in the link (255 is the usual ground station).", "type": "integer", "minimum": 1, "maximum": 250 },
+                  "kind": { "title": "Kind", "description": "multirotor hovers when it holds; fixed-wing circles.", "enum": ["multirotor", "fixed-wing"], "default": "multirotor" },
+                  "symbol": { "title": "Symbol", "description": "The vehicle's APP-6D symbol code (SIDC), 20 digits. Default: a friendly UAV.", "type": "string", "pattern": "^[0-9]{20}$", "default": "10030100001103000000" },
+                  "label": {
+                    "title": "Security label",
+                    "description": "The vehicle's security label. Absent: the server's default label.",
+                    "type": "object",
+                    "properties": {
+                      "policy": { "title": "Policy", "description": "The security policy, e.g. NATO.", "type": "string", "minLength": 1, "maxLength": 64 },
+                      "classification": { "title": "Classification", "description": "The classification the policy defines, e.g. UNCLASSIFIED.", "type": "string", "minLength": 1, "maxLength": 64 }
+                    },
+                    "required": ["policy", "classification"],
+                    "additionalProperties": false
+                  },
+                  "home": {
+                    "title": "Home",
+                    "description": "Where the vehicle stands until it flies, and returns to: WGS84 longitude and latitude, and the height above the ellipsoid in metres. The ground is flat at this height.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["longitude", "latitude"],
+                    "properties": {
+                      "longitude": { "title": "Longitude", "description": "Degrees east, -180 to 180.", "type": "number", "minimum": -180, "maximum": 180 },
+                      "latitude": { "title": "Latitude", "description": "Degrees north, -90 to 90.", "type": "number", "minimum": -90, "maximum": 90 },
+                      "height": { "title": "Height", "description": "Metres above the ellipsoid (HAE), -1000 to 10000.", "type": "number", "minimum": -1000, "maximum": 10000, "default": 0 }
+                    }
+                  },
+                  "camera": {
+                    "title": "Camera",
+                    "description": "The vehicle's camera, pointed through uav-simulation's camera in the mode Controlled.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "on": { "title": "Has a camera", "description": "Whether the vehicle offers its controller a camera and a gimbal.", "type": "boolean", "default": true },
+                      "widestFieldOfView": { "title": "Widest field of view", "description": "The horizontal field of view at zoom 0 %, in degrees, 0.1 to 120.", "type": "number", "minimum": 0.1, "maximum": 120, "default": 60 },
+                      "narrowestFieldOfView": { "title": "Narrowest field of view", "description": "The horizontal field of view at zoom 100 %, in degrees, 0.1 to 120, not above the widest.", "type": "number", "minimum": 0.1, "maximum": 120, "default": 3 },
+                      "videoUri": { "title": "Video address", "description": "The video stream's address the controller is told, as MPEG-TS: for QGroundControl the UDP port an fmv output link sends to, e.g. 5600 (it listens on that port), or mpegts://0.0.0.0:5600. Empty: no stream.", "type": "string", "maxLength": 160, "default": "" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

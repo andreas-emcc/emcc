@@ -137,8 +137,8 @@ public abstract class ModelCodecContractTest {
     if (name.startsWith("layer")) {
       return ModelCodec.Kind.LAYER;
     }
-    if (name.startsWith("manifest-")) {
-      return null;
+    if (name.startsWith("manifest-") || name.startsWith("model-table")) {
+      return null; // not exchanged documents: a plugin's manifest, an admin's models.json (CR-0063)
     }
     throw new IllegalArgumentException("unknown example prefix: " + name);
   }

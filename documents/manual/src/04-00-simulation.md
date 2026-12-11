@@ -13,7 +13,7 @@ The layout is the same as in View: the map in the middle, and panes on the left,
 | Area | Panels |
 |---|---|
 | Left pane | [Symbols](03-09-symbols.md), [Shapes](03-11-shapes.md), [Graphics](03-12-graphics.md) and [Routes](04-02-routes.md) |
-| Right pane | [Symbol properties](03-10-symbol-properties.md), [NVG](03-18-nvg.md), [Terrain](03-13-terrain.md), [Ground truth outputs](04-05-outputs.md), [Sensors](04-04-sensors.md) and [Cameras](04-06-camera.md). The [Route editor](04-03-route-edit.md) and the Event panel open here when you need them |
+| Right pane | [Symbol properties](03-10-symbol-properties.md), [NVG](03-18-nvg.md), [Terrain](03-13-terrain.md), [Ground truth outputs](04-05-outputs.md), [Sensors](04-04-sensors.md) and [Cameras](04-06-camera.md), and, with the MAVLink plugin, [Vehicles](05-26-mavlink.md). The [Route editor](04-03-route-edit.md) and the Event panel open here when you need them |
 | Bottom pane | [Objects](03-15-objects.md) and [Layers](03-14-layers.md) |
 
 ## What is shared with View, and what is not

@@ -7,7 +7,7 @@ import { withM0 } from '../../lib/m0';
 // Settings › gmti a link shows only the fields its mode and direction use (`visibleWhen`, compound
 // from 1.11.0; hidden, not greyed): host and port for tcp-client and udp out, listen for tcp-server
 // and udp in, the multicast group for udp in, the multicast interface for udp; the in fields for in,
-// the out fields for out. A hidden field keeps its value through a save. The schema's own if/then
+// the out fields for out. From M11 a hidden field's value is not kept by a save (C5, ALR A). The schema's own if/then
 // requires listen for a udp in link: Save is refused and the problem is shown at the item (A2). The
 // link is a form of fields, not "As JSON" (A1). The Links table shows "–" where the form hides a
 // field, and under Port the port a link uses: /port, or /listen/port for a listening link (the ITA's
@@ -118,7 +118,7 @@ const INTERFACE: Name[] = ['multicastInterface'];
 const IN: Name[] = ['platformSymbol', 'maxReportsPerDwell'];
 const OUT: Name[] = ['nationality', 'exercise'];
 
-test('criterion 31: a link\'s fields follow its mode and direction (hidden, not greyed), a udp in link shows listen and the multicast fields and not host or port, a udp out link host, port and the multicast interface and not listen, the form is fields and not "As JSON", and a hidden host keeps its value through a save', async ({ browser }, testInfo) => {
+test('criterion 31: a link\'s fields follow its mode and direction (hidden, not greyed), a udp in link shows listen and the multicast fields and not host or port, a udp out link host, port and the multicast interface and not listen, the form is fields and not "As JSON", and a hidden host is not kept by a save (from M11, C5)', async ({ browser }, testInfo) => {
   await withM0(testInfo, browser, async ({ server, open }) => {
     const page = await open();
     const form = await gmtiForm(page);
@@ -146,24 +146,25 @@ test('criterion 31: a link\'s fields follow its mode and direction (hidden, not 
     await link.direction.selectOption('in');
     await shows(link, [...LISTEN, ...MULTICAST, ...IN], [...PEER, ...OUT], 'udp in again');
 
-    // Saved as a tcp-server in link: its hidden host and port are kept, and still there after switching back.
+    // Saved as a tcp-server in link: from M11 its hidden host and port are not kept (C5, owner ALR A; until M11 they
+    // were saved as they were): stored without them, and empty after a reload when the mode shows them again.
     await link.mode.selectOption('tcp-server');
     await section.getByRole('button', { name: 'Save link', exact: true }).click();
     // Saved: the side form has nothing left to save (it shows no "Saved."; T-203 part D).
     await expect(section.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled();
     await expect.poll(async () => (await stored(server.baseUrl)).length, { message: 'stored' }).toBe(1);
-    expect(await stored(server.baseUrl), 'the hidden fields saved as they are').toEqual([expect.objectContaining({ name: 'ita-link', mode: 'tcp-server', host: '127.0.0.1', port: 47011, listen: expect.objectContaining({ port: 47012 }) })]);
-    await link.mode.selectOption('tcp-client');
-    await expect(link.host, 'the hidden host is still there').toHaveValue('127.0.0.1');
-    await expect(link.port).toHaveValue('47011');
+    const saved = (await stored(server.baseUrl))[0];
+    testInfo.annotations.push({ type: 'stored', description: JSON.stringify(saved) });
+    expect(saved, 'the shown fields stored').toMatchObject({ name: 'ita-link', mode: 'tcp-server', listen: expect.objectContaining({ port: 47012 }) });
+    expect(saved.host, 'the hidden host not kept (C5)').toBeUndefined();
+    expect(saved.port, 'the hidden port not kept (C5)').toBeUndefined();
 
-    // After a reload too.
     await page.reload();
     const again = await gmtiForm(page);
     const reloaded = linkParts(await chooseLink(again, 'ita-link'));
     await shows(reloaded, LISTEN, PEER, 'tcp-server after a reload');
     await reloaded.mode.selectOption('tcp-client');
-    await expect(reloaded.host).toHaveValue('127.0.0.1');
+    await expect(reloaded.host, 'no host after a reload').toHaveValue('');
   });
 });
 

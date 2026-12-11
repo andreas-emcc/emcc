@@ -2,7 +2,7 @@
 // The CDA's generated forms and Settings' lists read them; this plugin's own panel replaces the form, but the Settings
 // list still takes the icon and the schema still describes the settings.
 import { describe, expect, it } from 'vitest';
-import { PLUGIN_ICONS, fieldHint, fieldWidth, formSections, itemColumns, itemName, itemWords, pluginIcon, settingsHintsProblem } from '@emc2/plugin-sdk';
+import { PLUGIN_ICONS, fieldHint, fieldWidth, formSections, itemName, itemTableColumns, itemWords, pluginIcon, settingsHintsProblem } from '@emc2/plugin-sdk';
 import type { SettingsSchema } from '@emc2/plugin-sdk';
 import manifest from '../../plugin.json' with { type: 'json' };
 
@@ -26,8 +26,8 @@ describe('T-204: the settings form’s hints and the manifest’s icon', () => {
     expect(itemName(servers, { name: 'GeoServer' }, 0, true)).toBe('GeoServer');
     expect(itemName(backgrounds, {}, 2, true)).toBe('Background 3');
     expect(itemName(backgrounds, {}, 0, false)).toBe('New background');
-    expect(itemColumns(servers)).toEqual(['url', 'version', 'timeoutSeconds']);
-    expect(itemColumns(backgrounds)).toEqual(['server', 'mode', 'format']);
+    expect(itemTableColumns(servers).map((c) => c.key)).toEqual(['url', 'version', 'timeoutSeconds']);
+    expect(itemTableColumns(backgrounds).map((c) => c.key)).toEqual(['server', 'mode', 'format']);
   });
 
   it('shows a background’s image fields in a group of their own, and every field in one section', () => {

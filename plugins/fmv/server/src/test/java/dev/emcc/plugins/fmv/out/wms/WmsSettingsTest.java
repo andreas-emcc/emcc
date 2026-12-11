@@ -58,4 +58,30 @@ class WmsSettingsTest {
     assertThat(read("{" + base + ",\"source\":\"s\",\"licence\":\"l\",\"token\":\"Bearer x\"}").token()).isNull();
     assertThat(read("{" + base + ",\"source\":\"s\",\"licence\":\"l\"}").host()).isEqualTo("wms.example");
   }
+
+  @Test
+  void m11TheRequestsAtATimeAre1To12Default8AndTheCacheIsAtLeast10MbDefault250WithNoUpperLimit() {
+    assertThat(WmsSettings.OFF.requestsAtOnce()).isEqualTo(8);
+    assertThat(WmsSettings.OFF.cacheMegabytes()).isEqualTo(250);
+    assertThat(read("{\"requestsAtOnce\":12,\"cacheMegabytes\":102400}").requestsAtOnce()).isEqualTo(12);
+    assertThat(read("{\"requestsAtOnce\":1}").requestsAtOnce()).isEqualTo(1);
+    assertThat(read("{\"cacheMegabytes\":102400}").cacheMegabytes()).isEqualTo(102_400); // 100 GB
+    assertThat(read("{\"cacheMegabytes\":10}").cacheBytes()).isEqualTo(10L * 1_048_576);
+    // what the form would refuse is the default
+    for (String bad : new String[] {"0", "13", "4.5", "\"8\""}) {
+      assertThat(read("{\"requestsAtOnce\":" + bad + "}").requestsAtOnce()).as(bad).isEqualTo(8);
+    }
+    for (String bad : new String[] {"9", "250.5", "-1", "\"250\""}) {
+      assertThat(read("{\"cacheMegabytes\":" + bad + "}").cacheMegabytes()).as(bad).isEqualTo(250);
+    }
+  }
+
+  @Test
+  void m11TheLimitsAreNoOtherSourceSoTheViewsDoNotPlanAgain() {
+    String base = "\"enabled\":true,\"url\":\"https://wms.example/ows\",\"layer\":\"ortho\"";
+    WmsSettings a = read("{" + base + "}");
+    assertThat(read("{" + base + ",\"requestsAtOnce\":12,\"cacheMegabytes\":10}").sameSource(a)).isTrue();
+    assertThat(read("{" + base + ",\"metresPerPixel\":2}").sameSource(a)).isFalse();
+    assertThat(read("{" + base + ",\"crs\":\"EPSG:4326\"}").sameSource(a)).isFalse();
+  }
 }

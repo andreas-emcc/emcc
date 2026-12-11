@@ -46,7 +46,8 @@ The form has these fields. A value outside its limit is refused, and the panel s
 
 | Field | What it is | Default | Limit |
 |---|---|---|---|
-| Pointing mode | How the camera is aimed. See below | Fixed angles | Track a point, Track an object, Fixed angles, Sweep |
+| Platform | The track that carries the camera. Select one other track of Simulation on the map, click **Use selection** and **Save**: the camera moves to that track and keeps its other settings. A running camera goes on with its next pose from the new track. A Controlled camera forgets its command | The track the camera was made on | One camera on a track, and not the camera's own target |
+| Pointing mode | How the camera is aimed. See below | Fixed angles | Track a point, Track an object, Fixed angles, Sweep, Controlled |
 | Horizontal field of view | How wide the picture is, in degrees. The vertical one follows from the frame size | 20° | 0.1° to 120° |
 | Frame size | The size of the picture | 1280 × 720 | 640 × 360, 1280 × 720 or 1920 × 1080 |
 | Frame rate | Pictures a second | 25 | 1 to 30 |
@@ -58,7 +59,7 @@ The camera sits at its track's point and has the track's **height**: the altitud
 
 Heights are in metres and angles in degrees, whatever units the simulator uses.
 
-### The four pointing modes
+### The five pointing modes
 
 The form shows only the fields of the mode you choose.
 
@@ -68,8 +69,23 @@ The form shows only the fields of the mode you choose.
 | **Track an object** | Target, **Use selection**, Target's height where it has none | A moving object of the Simulation workspace stays in the middle. Select **one** object on the map, not the camera's own track, and click **Use selection**. If the target is deleted, the camera keeps the angles it had and the panel says **Target gone**; it does not stop |
 | **Fixed angles** | Azimuth, Depression | The camera looks in one direction **relative to the track's heading**, so it turns with the track. Azimuth is 0° straight ahead and grows clockwise. Depression is the angle below the horizon: 0° is level and 90° is straight down |
 | **Sweep** | Sector start, Sector end, Sweep rate (default 10° a second), Depression | The camera pans back and forth between two azimuths, relative to the heading. An end that is smaller than the start crosses north: 315° to 45° is a sector of 90° around straight ahead. The two must differ |
+| **Controlled** | None of its own. Azimuth and Depression are shown dimmed: they are where the camera looks until the first command comes | A ground control station aims the camera, and zooms it. See [Controlled](#controlled) |
 
 The height of a point or a target is a value that you give: emcc does not look it up in the height data. A point on a hill is therefore seen a little off the middle of the picture.
+
+### Controlled
+
+![A camera in the mode Controlled](images/sim-camera-controlled.png "The Cameras panel with a camera on the vehicle Hawk 1 in the mode Controlled. Azimuth and Depression are dimmed, and the text under them says what they are for.")
+
+In the mode **Controlled** the camera is not aimed from this panel but by a **ground control station**, such as QGroundControl, that flies the camera's track through the MAVLink plugin. The station's gimbal panel turns the camera, and its zoom slider changes how wide the picture is. [MAVLink: flying UAVs from a ground control station](05-26-mavlink.md) says how to set that up.
+
+- **Where it looks.** The camera follows the newest command for its track. A command is either a pair of angles, relative to the track's heading or to north, or a point on the ground to look at, which the camera keeps in the middle of the picture as in Track a point.
+- **How wide.** The command's field of view replaces the camera's **Horizontal field of view** while the camera is Controlled. The setting itself is kept, and is used again when you leave the mode.
+- **Before the first command** the camera looks as the dimmed Azimuth and Depression say, and the camera's row in the list says **Controlled (no commands yet)**. The first command comes when the vehicle is handed over to the station: the camera then turns level ahead, with its widest field of view, and the row says **Controlled**.
+- **When commands stop** the camera keeps looking where the last one pointed it, with no time limit. A stopped camera keeps it too, and starts where the station left it.
+- **A camera that leaves Controlled**, or is given another track, forgets the command. After a restart of the server a Controlled camera begins again from Azimuth and Depression.
+- **Any track** may have a Controlled camera. If it is not a vehicle that a station flies, the camera keeps Azimuth and Depression until a command for the track comes.
+- **The sway** of the camera, if it is on, is added as in the other modes.
 
 ### The output
 
@@ -98,7 +114,7 @@ Under the **Output** the form has three boxes, **off** for a new camera. A chang
 
 With the box on, the other tracks of the Simulation workspace are drawn in the video as small 3D models that stand on the ground, **with a soft shadow** under them and lit from the camera's side.
 
-- **Which tracks get a model.** Four models come with emcc: a **tank** (armoured units and vehicles, tanks), a **truck** (utility vehicles), a **helicopter** (rotary wing aircraft) and a **fighter** (fighters and fighter bombers). A symbol is looked up by its code, so the identity and the status do not matter. A track with any other symbol, for example another aircraft, a UAV, a ship or a land unit that is not armour, gets no model and is not drawn.
+- **Which tracks get a model.** Four models come with emcc: a **tank** (armoured units and vehicles, tanks), a **truck** (utility vehicles), a **helicopter** (rotary wing aircraft) and a **fighter** (fighters and fighter bombers). A symbol is looked up by its code, so the identity and the status do not matter. A track with any other symbol, for example another aircraft, a UAV, a ship or a land unit that is not armour, gets no model and is not drawn. **An administrator can add models of their own**, give them to other symbols, and give a symbol a different model by its identity, for example a hostile tank: see [3D models for the simulated camera](../admin/02-08-models.md) in the Administrators Manual. The models are read when the server starts.
 - **Which tracks are drawn.** The camera takes the tracks within 20 km of it, and draws those that are in its picture, at most 32, the nearest first. The list is made once a second, and each track is placed again for every frame. The camera's **own** track is never drawn.
 - **Where a model stands.** At its track's position, turned as the track's direction (north when the track has none). A track that has an altitude, such as an aircraft, is drawn at its height, and a track on the ground stands on the camera's terrain, or at sea level where there is no height data.
 - **What it does not do.** The terrain does not hide a model: a tank behind a hill is seen through the hill. The shadow lies flat at the track's height, so on a slope it floats or cuts into the ground. The models have no moving parts and no lights.
@@ -156,7 +172,7 @@ Each camera is tied to the things it uses by what the file knows of them:
 - **The target** of Track an object is looked for in the same way. Without it the camera says **Target gone**.
 - **The output** is kept by its identity, also when no link has it now (then the camera says **Output missing**), unless another camera has chosen it already. Then the camera has no output.
 
-The panel lists what happened to each camera until you click **Close**, for example *Route 1-1: added (Platform missing: its track already has a camera; no output: Camera out is used by the camera on Route 1-1)*. A camera that is **Platform missing** has a field **Platform** in its form, with **Use selection**: select one track in Simulation, click it, and save.
+The panel lists what happened to each camera until you click **Close**, for example *Route 1-1: added (Platform missing: its track already has a camera; no output: Camera out is used by the camera on Route 1-1)*. For a camera that is **Platform missing**, the field **Platform** of its form is the way to give it a track: select one track in Simulation, click **Use selection**, and save. *Not tried:* moving a camera to another track this way and saving. Only the field and the button were seen, and the button is off until exactly one track is selected.
 
 ## Seeing the video in emcc
 
@@ -204,7 +220,7 @@ Without **edit** the panel is read only, with the hint *You may look at the came
 | The camera runs but the picture is grey | No photograph covers where the camera looks, or the imagery folder is empty. See [FMV output links, imagery and terrain](05-24-fmv-output.md) |
 | The camera runs but nothing arrives in View | The input link is missing, or has another port than the output link. Check both in Settings, under FMV |
 | *No encoder installed* | The server cannot make video: the folder `tools` of the release is missing, it is not Windows, or Windows has blocked the program. When the text goes on *(Windows blocked tools\ffmpeg\ffmpeg.exe (Smart App Control or another application control policy); see the readme)*, it is the last. See [Java and ffmpeg](../admin/02-04-java-ffmpeg.md) |
-| The models are not in the picture | The box *Show the simulated tracks as 3D models* is off; the track's symbol has no model (only tanks, trucks, helicopters and fighters have); the track is more than 20 km away or outside the picture; or its label is above the output link's highest classification |
+| The models are not in the picture | The box *Show the simulated tracks as 3D models* is off; the track's symbol has no model (only tanks, trucks, helicopters and fighters have, unless an administrator has added more); the track is more than 20 km away or outside the picture; or its label is above the output link's highest classification |
 | *Waiting for a conversion slot* | The video encoder shares its slots with the conversions of MPEG-2 streams. The camera starts when one is free |
 | *No render thread* | The server runs as many compute tasks as it may. See [Compute threads](../admin/02-05-compute-threads.md) |
 | The camera shows **Output missing** | The output link is disabled, renamed or removed. Enable it, or choose another output |
@@ -216,6 +232,6 @@ Without **edit** the panel is read only, with the hint *You may look at the came
 - **Time to the first picture.** The video starts a couple of seconds after a camera makes its first pose: the pictures are drawn and encoded first. It plays in the window of the FMV panel after that.
 - **The cost.** A camera at 1280 × 720 and 25 frames a second takes about one processor core and one conversion slot. On the project's test computer drawing one picture took about 40 milliseconds, which is the whole time between two frames at 25 a second, so the camera kept up with a little less than the rate that it was given. A camera at a lower rate or frame size keeps up better, and a faster computer too. The Monitor shows the time of a picture ([FMV output links, imagery and terrain](05-24-fmv-output.md)).
 - **One camera on each output link**, one on each track, and at most 50 cameras.
-- **No gimbal.** The camera turns at once to the angle that it is given, it has no zoom, and it sits at the track's point. The track flies level.
-- **A scenario does not carry the cameras.** Use **Export** and **Import** in the Cameras panel.
+- **No gimbal of its own.** The camera turns at once to the angle that it is given, and it sits at the track's point. The track flies level. Only the mode Controlled has a zoom: a ground control station makes the picture wider or narrower, and no other mode does.
+- **A simulation file carries the cameras** when you save a simulation with the Simulation button: see [Saving and loading a simulation](04-02-routes.md#saving-and-loading-a-simulation). **Export** and **Import** in the Cameras panel save and load the cameras alone.
 - **Only tracks in Simulation** can carry a camera, not objects of View.

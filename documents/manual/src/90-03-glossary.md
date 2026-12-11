@@ -66,11 +66,11 @@
 | Revisit | One round of a radar through its search area, one dwell after another. The revisit interval is how long it takes at least |
 | Reference layer | A layer of View shown in Simulation for looking only |
 | Route | A line through points that tracks follow in the Simulation workspace |
-| Scenario | The whole Simulation workspace, with its layers, routes, tracks, sensors and events, saved to or loaded from a file. See [Routes](04-02-routes.md) |
 | Sensor | A radar that a track carries in the simulation. See [Sensors](04-04-sensors.md) |
 | Service | emcc started by Windows with the computer, with no user logged in. See [The Windows service](../admin/02-03-service.md) |
 | Setup | A saved arrangement of the workspace: panels, layer visibility, map view and clock |
 | SIDC | Symbol identification code. The 20 digits that say what an APP-6D symbol is |
+| Simulation file | The whole Simulation workspace, with its layers, routes, tracks, sensors, events and cameras, saved to a file or loaded from one with the Simulation button. Earlier releases called it a scenario. See [Routes](04-02-routes.md#saving-and-loading-a-simulation) |
 | Speed vector | A line from a moving symbol that shows where it will be after a time that you choose, from 5 seconds to 30 minutes. See [Display settings](03-05-display.md) |
 | TAK | Team Awareness Kit. A family of systems that exchange positions with CoT |
 | TLS credential | The certificates that a link uses to connect to another system over TLS, with a name and a file of their own. See [TLS credentials](../admin/05-02-tls-credentials.md) |

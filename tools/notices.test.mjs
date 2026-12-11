@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addNotes, clean, eplSection, EXTRA_NOTES, fallbackLicence, KEPT_TEXTS, keptTextFile, licenceLabel, render } from './notices.mjs';
+import { addNotes, clean, eplSection, EXTRA_NOTES, fallbackLicence, JAR_TEXT, KEPT_TEXTS, keptTextFile, licenceLabel, render } from './notices.mjs';
 
 test('clean unifies line ends and trims trailing spaces and blank edge lines', () => {
   assert.equal(clean('\r\n\nMIT License  \r\nCopyright (c) 2026 A\t\r\n\r\n'), 'MIT License\nCopyright (c) 2026 A');
@@ -137,4 +137,24 @@ test('CR-0029: mil-sym-ts gets its CC-BY-3.0 note beside its own LICENSE, and on
 test('a missing note file is reported, not skipped', () => {
   const p = { ecosystem: 'npm', name: '@armyc2.c5isr.renderer/mil-sym-ts-web@2.10.9', texts: [] };
   assert.equal(addNotes([p], '/no/such/folder').length, EXTRA_NOTES.length);
+});
+
+test("JAR_TEXT takes a jar's own texts and those of the libraries it carries in META-INF/licenses/, nothing else", () => {
+  for (const name of ['META-INF/LICENSE', 'META-INF/LICENSE.txt', 'META-INF/NOTICE', 'META-INF/FastDoubleParser-LICENSE',
+    'META-INF/licenses/com.ongres.scram/scram-client-3.2/META-INF/LICENSE', 'META-INF/licenses/NOTICE.txt']) {
+    assert.ok(JAR_TEXT.test(name), name);
+  }
+  for (const name of ['META-INF/MANIFEST.MF', 'META-INF/licenses/com.ongres.scram/', 'META-INF/maven/org.x/y/LICENSE',
+    'org/postgresql/License.class.txt', 'LICENSE']) {
+    assert.ok(!JAR_TEXT.test(name), name);
+  }
+});
+
+test("the MAVLink definitions' notice is kept, for the plugin mavlink, under MIT (ADR-0069 point 6)", async () => {
+  const { DATA_SETS } = await import('./licenses.mjs');
+  const set = DATA_SETS.find((d) => d.plugin === 'mavlink');
+  assert.equal(set.license, 'MIT');
+  const text = readFileSync(join(KEPT_TEXTS, set.text), 'utf8');
+  assert.match(text, /3c74ee39f7312995fab26d5ecbf9152c200788dc/);
+  assert.match(text, /THE GENERATED SOFTWARE IS PROVIDED "AS IS"/);
 });

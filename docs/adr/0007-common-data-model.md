@@ -1,6 +1,6 @@
 # ADR-0007: Common data model: WGS84, mandatory labels, blind-forwarded extensions
 
-- Status: Accepted
+- Status: Accepted. **Amended in place for M12** (ADR-0074 point 6; owner, AST A, 2026-12-10): ECore's own import path for layer files writes every namespace of an imported object
 - Date: 2026-10-02
 - Deciders: Owner (advised by ACA)
 
@@ -11,7 +11,7 @@ Objects are exchanged between core, plugins, browsers and external systems, in J
 - The common data model is specified in **JSON Schema** in `model/`, owned by the PDA (first draft by the ACA). It is the normative contract for both Java and TypeScript.
 - All coordinates are **WGS84** geographic, always in **longitude, latitude** order (as in GeoJSON), in decimal degrees.
 - Every object and layer has a **mandatory security label** with the STANAG 4774 structure.
-- Plugin-specific data lives in `extensions`, keyed by plugin namespace. **Only the owning plugin writes its namespace. Everyone else forwards it untouched** (blind forwarding). ECore never drops unknown namespaces.
+- Plugin-specific data lives in `extensions`, keyed by plugin namespace. **Only the owning plugin writes its namespace. Everyone else forwards it untouched** (blind forwarding). ECore never drops unknown namespaces. **Amended (M12, ADR-0074 point 6):** one exception, ECore's own import path for layer files: it writes an imported object's every namespace, as the whole object from the file, as stored data is restored at a start. No plugin and no browser request can; plugins still write only their own namespace.
 - Objects carry a `version` and metadata (who, when, source, external id).
 - The shape of the model is summarized in [overview section 4.6](../architecture/overview.md#46-common-data-model-summary).
 

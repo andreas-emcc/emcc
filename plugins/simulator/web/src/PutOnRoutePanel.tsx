@@ -14,6 +14,11 @@ const KINDS: readonly { readonly value: GroupKind; readonly label: string }[] = 
   { value: 'formation', label: 'Formation' },
 ];
 
+/** M11, function 53: "1 vehicle left out: flown by its MAVLink controller". */
+export function leftOutText(n: number): string {
+  return `${n === 1 ? '1 vehicle' : `${String(n)} vehicles`} left out: flown by ${n === 1 ? 'its' : 'their'} MAVLink controller`;
+}
+
 export function PutOnRoutePanel(props: { readonly model: PutOnRouteModel; readonly picture: SimulationPicture }) {
   const { model, picture } = props;
   const state = useModel(model);
@@ -44,6 +49,7 @@ export function PutOnRoutePanel(props: { readonly model: PutOnRouteModel; readon
     <PanelFrame title="Put on route" actions={<IconButton icon={X} label="Close" onClick={() => { model.close(); }} />}>
       <div className="simulator-panel">
         <p className="simulator-text">{count === 1 ? '1 object chosen.' : `${String(count)} objects chosen.`} An object on another route is taken off it.</p>
+        {state.leftOut === 0 ? null : <p className="simulator-muted">{leftOutText(state.leftOut)}</p>}
         {routes.length === 0 ? (
           <Notice severity="warning">No routes in Simulation yet.</Notice>
         ) : (

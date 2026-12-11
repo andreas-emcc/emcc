@@ -101,9 +101,9 @@ class ModelsTest {
   }
 
   @Test
-  @DisplayName("Criterion 37: sdkVersion ^1.11.0; the record's subscription only while a camera with 3D models runs; a bomber has no model")
+  @DisplayName("Criterion 37 (sdkVersion ^1.13.0 since M11's V4, ^1.11.0 at least); the record's subscription only while a camera with 3D models runs; a bomber has no model")
   void criterion37() {
-    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.11.0");
+    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.13.0");
     StoreSpy spy = new StoreSpy();
     Rig rig = rig(spy);
     Position p = Position.of(17.3, 62.4, 1000);

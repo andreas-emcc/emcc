@@ -46,8 +46,13 @@ class DegraderTest {
     byte[] plain = new byte[1280 * 720 * 3 / 2];
     byte[] degraded = new byte[plain.length];
     new Renderer(1280, 720).render(pose, new Terrain(), GroundFallback.SEA_LEVEL, imagery, new Renderer.Options(true, false), plain);
-    int missing = new Degrader(1280, 720, 1).render(pose, new Terrain(), GroundFallback.SEA_LEVEL, imagery, null, true, new Degrader.Settings(0, 0), degraded);
+    Degrader degrader = new Degrader(1280, 720, 1);
+    int missing = degrader.render(pose, new Terrain(), GroundFallback.SEA_LEVEL, imagery, null, true, new Degrader.Settings(0, 0), degraded);
     assertThat(missing).isZero();
+    // the ground drawn at half size, counted at the frame's: here all of it (M11 F1)
+    assertThat(degrader.groundPixels()).isEqualTo(1280 * 720);
+    assertThat(degrader.render(pose, new Terrain(), GroundFallback.SEA_LEVEL, null, null, true, new Degrader.Settings(0, 0), new byte[plain.length]))
+        .isEqualTo(degrader.groundPixels());
 
     // the same scene: the lines still cross at the centre, so the geometry is the frame's
     assertThat(mean(degraded, 0, 1280 * 720)).isCloseTo(Degrader.MID_LUMA + (mean(plain, 0, 1280 * 720) - Degrader.MID_LUMA) * Degrader.CONTRAST, within(2.0));

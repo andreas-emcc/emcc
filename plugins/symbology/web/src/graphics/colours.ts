@@ -26,20 +26,60 @@ export function colourRule(sidc: string): 'obstacle' | 'contaminated' | null {
   return OBSTACLES.test(entity) ? 'obstacle' : CONTAMINATED.test(entity) ? 'contaminated' : null;
 }
 
+/** Friendly control measures in blue, when the caller asks for it (8.1.4.1; SDK 1.9.0's `FRIENDLY_GRAPHIC_BLUE`, a test checks). */
+export const FRIENDLY_BLUE = '#0060FF';
+/** mil-sym-ts's colour of friendly control measures. */
+const BLACK = '#000000';
+/** Friend and assumed friend (SIDC digit 4), the identities `friendlyColour` is for. */
+const FRIENDLY = new Set(['2', '3']);
+
 /**
  * A drawing in APP-6 E's colours: an obstacle's lines, fills and texts green, a contaminated area's
- * hatching yellow (its outline and icon keep the identity colour). Only colours change: the arrays
- * are the same, so they are still transferred. Labels keep their halo; images are the renderer's
- * (a minefield's icons are green already).
+ * hatching yellow (its outline and icon keep the identity colour). With `friendlyColour` 'blue'
+ * (SDK 1.9.0, CR-0048 section 6), a friendly or assumed-friend graphic's black turns blue: its lines,
+ * fills, texts and icons; an obstacle stays green and a CBRN hatching yellow, and other colours stay
+ * (a line of contact's red side). Only colours change: the arrays are the same, so they are still
+ * transferred. Labels keep their halo; images are the renderer's (a minefield's icons are green already).
  */
-export function withApp6Colours(rendering: GraphicRendering, sidc: string): GraphicRendering {
+export function withApp6Colours(rendering: GraphicRendering, sidc: string, friendlyColour?: 'black' | 'blue'): GraphicRendering {
+  if (!rendering.ok) return rendering;
   const rule = colourRule(sidc);
-  if (!rendering.ok || rule === null) return rendering;
-  if (rule === 'contaminated') return { ...rendering, fills: rendering.fills.map((f) => (f.pattern === 'hatch' ? { ...f, color: CBRN_YELLOW } : f)) };
+  if (rule === 'obstacle') {
+    return {
+      ...rendering,
+      lines: rendering.lines.map((l) => ({ ...l, color: OBSTACLE_GREEN })),
+      fills: rendering.fills.map((f) => ({ ...f, color: OBSTACLE_GREEN })),
+      labels: rendering.labels.map((l) => ({ ...l, color: OBSTACLE_GREEN })),
+    };
+  }
+  const hatched = rule === 'contaminated' ? { ...rendering, fills: rendering.fills.map((f) => (f.pattern === 'hatch' ? { ...f, color: CBRN_YELLOW } : f)) } : rendering;
+  return friendlyColour === 'blue' && FRIENDLY.has(sidc.charAt(3)) ? blue(hatched) : hatched;
+}
+
+/** A friendly drawing with its black in blue. */
+function blue(rendering: Extract<GraphicRendering, { ok: true }>): GraphicRendering {
+  const swap = <T extends { readonly color: string }>(item: T): T => (item.color === BLACK ? { ...item, color: FRIENDLY_BLUE } : item);
   return {
     ...rendering,
-    lines: rendering.lines.map((l) => ({ ...l, color: OBSTACLE_GREEN })),
-    fills: rendering.fills.map((f) => ({ ...f, color: OBSTACLE_GREEN })),
-    labels: rendering.labels.map((l) => ({ ...l, color: OBSTACLE_GREEN })),
+    lines: rendering.lines.map(swap),
+    fills: rendering.fills.map(swap),
+    labels: rendering.labels.map(swap),
+    ...(rendering.images === undefined ? {} : { images: rendering.images.map((i) => ({ ...i, svg: blueSvg(i.svg) })) }),
   };
+}
+
+/** An icon's SVG data URI with its black in blue: base64 (mil-sym-ts's) or percent-encoded. */
+export function blueSvg(uri: string): string {
+  const comma = uri.indexOf(',');
+  if (comma < 0) return uri;
+  const head = uri.slice(0, comma + 1);
+  const body = uri.slice(comma + 1);
+  const recolour = (text: string) => text.replace(/#000000/gi, FRIENDLY_BLUE).replace(/%23000000/gi, `%23${FRIENDLY_BLUE.slice(1)}`);
+  if (!head.endsWith(';base64,')) return head + recolour(body);
+  try {
+    return head + btoa(recolour(atob(body)));
+  } catch {
+    // Not valid base64: left as it is.
+    return uri;
+  }
 }

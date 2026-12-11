@@ -45,5 +45,10 @@ public final class MemoryStore implements PictureStore {
   }
 
   @Override
+  public PictureHealth health() {
+    return PictureHealth.always("memory");
+  }
+
+  @Override
   public void close() {}
 }

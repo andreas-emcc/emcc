@@ -39,6 +39,13 @@ import tools.jackson.databind.JsonNode;
  *       id. ECore fills in a missing one ({@link SettingsItemIds}) at load and at every change,
  *       before it validates, and stores the result; a change with two items of one id in a list is
  *       refused, and at load the second of a pair gets a new id.
+ *   <li>Owner ALR A (M11 C5): the value of a field that the form hides ({@code x-emc2.visibleWhen},
+ *       {@link HiddenSettings}) is dropped at load, at every change and at an import, after the ids
+ *       and before it validates; at load the result is stored, and what was dropped is logged.
+ *   <li>CR-0065 part 1: the plugin ({@code settings()}, {@code subscribeSettings}) and the browsers ({@code GET
+ *       /api/plugins}, the settings notices) get the stored values with the schema's defaults for absent values
+ *       ({@link SettingsDefaults}); the settings view, the export, the import and a save's answer keep the stored values.
+ *       Filled values that do not match the schema are not given: a warning is logged and the stored values are.
  * </ul>
  */
 public final class PluginSettings {
@@ -71,11 +78,20 @@ public final class PluginSettings {
 
   private static final class Registered {
     final @Nullable SettingsSchema schema;
+    /** The values as stored: the settings view, the export and the import. */
     volatile JsonObject current;
+    /** CR-0065 part 1: what the plugin and the browsers get, {@link #current} with the schema's defaults filled in. */
+    volatile JsonObject effective;
     final List<Subscription<?>> subscriptions = new CopyOnWriteArrayList<>();
 
-    Registered(@Nullable SettingsSchema schema, JsonObject current) {
+    Registered(@Nullable SettingsSchema schema, JsonObject current, JsonObject effective) {
       this.schema = schema;
+      this.current = current;
+      this.effective = effective;
+    }
+
+    void set(JsonObject current, JsonObject effective) {
+      this.effective = effective; // a reader of effective never sees one older than current
       this.current = current;
     }
   }
@@ -94,10 +110,15 @@ public final class PluginSettings {
     boolean store = false;
     if (stored != null) {
       SettingsItemIds.Filled filled = fillAtLoad(id, schema, stored);
-      List<Problem> problems = problems(schema, filled.values());
+      HiddenSettings.Dropped shown = dropHidden(schema, filled.values());
+      List<Problem> problems = problems(schema, shown.values());
       if (problems.isEmpty()) {
-        current = filled.values();
-        store = filled.changed();
+        current = shown.values();
+        store = filled.changed() || shown.changed();
+        if (shown.changed()) {
+          LOG.info("Plugin {}'s stored settings held values of fields that their form hides; ECore dropped them: {}", id,
+              shown.dropped());
+        }
       } else {
         LOG.error("The stored settings of plugin {} do not match its settings schema; it gets its defaults until they "
             + "are configured again: {}", id, problems);
@@ -105,20 +126,41 @@ public final class PluginSettings {
     }
     if (current == null) {
       SettingsItemIds.Filled filled = fillAtLoad(id, schema, manifest.settings());
-      current = filled.values();
+      current = dropHidden(schema, filled.values()).values();
       store = stored == null && filled.changed(); // invalid stored values stay for the admin; these ids last until a restart
     }
     if (store) {
       JsonObject values = current;
       try {
         configuration.change(c -> c.withPluginSettings(id, values), next -> {});
-        LOG.info("ECore gave ids to the items of plugin {}'s settings lists and stored them", id);
-      } catch (RuntimeException e) { // never stops the start: the ids last until a restart, as before part F
-        LOG.warn("ECore gave ids to the items of plugin {}'s settings lists but could not store them; they last until a restart",
-            id, e);
+        LOG.info("ECore stored plugin {}'s settings with the item ids it gave or without the hidden values it dropped", id);
+      } catch (RuntimeException e) { // never stops the start: the change lasts until a restart, as before part F
+        LOG.warn("ECore gave ids to the items of plugin {}'s settings lists or dropped hidden values, but could not store "
+            + "them; the change lasts until a restart", id, e);
       }
     }
-    plugins.put(id, new Registered(schema, current));
+    plugins.put(id, new Registered(schema, current, withDefaults(id, schema, current)));
+  }
+
+  /**
+   * CR-0065 part 1: {@code values} with the schema's defaults for absent values ({@link SettingsDefaults}), if the result
+   * still matches the schema; otherwise the values unfilled, and a warning that names the plugin and the paths.
+   */
+  private JsonObject withDefaults(String pluginId, @Nullable SettingsSchema schema, JsonObject values) {
+    if (schema == null) {
+      return values;
+    }
+    SettingsDefaults.Filled filled = SettingsDefaults.fill(schema.tree(), values);
+    if (!filled.changed()) {
+      return values;
+    }
+    List<Problem> problems = problems(schema, filled.values());
+    if (!problems.isEmpty()) {
+      LOG.warn("The defaults of plugin {}'s settings schema for {} do not fit with its configured values; the plugin and "
+          + "the browsers get the configured values without them: {}", pluginId, filled.filled(), problems);
+      return values;
+    }
+    return filled.values();
   }
 
   /** CR-0047 F2 at load: missing ids filled in, repeated ones renewed (and logged). */
@@ -134,16 +176,19 @@ public final class PluginSettings {
     return filled;
   }
 
-  /** The plugin's current settings; empty for an unknown plugin. */
+  /**
+   * The plugin's current settings, with the schema's defaults for absent values (CR-0065 part 1): what the plugin's
+   * {@code settings()} and the browsers get. Empty for an unknown plugin. The stored values are in {@link #view}.
+   */
   public JsonObject current(String pluginId) {
     Registered r = plugins.get(pluginId);
-    return r == null ? JsonObject.of(Map.of()) : r.current;
+    return r == null ? JsonObject.of(Map.of()) : r.effective;
   }
 
-  /** Every started plugin's current settings, by plugin id. */
+  /** Every started plugin's current settings, by plugin id, as {@link #current} gives them. */
   public Map<String, JsonObject> all() {
     Map<String, JsonObject> all = new java.util.TreeMap<>();
-    plugins.forEach((id, r) -> all.put(id, r.current));
+    plugins.forEach((id, r) -> all.put(id, r.effective));
     return all;
   }
 
@@ -175,17 +220,23 @@ public final class PluginSettings {
         return new Change.Refused(filled.duplicates().stream()
             .map(at -> new Problem(at, "another item of this list has the same id")).toList());
       }
-      given = filled.values();
+      HiddenSettings.Dropped shown = dropHidden(r.schema, filled.values());
+      if (shown.changed()) {
+        LOG.info("ECore dropped the values of fields that the form hides from user {}'s settings of plugin {}: {}", user.id(),
+            pluginId, shown.dropped());
+      }
+      given = shown.values();
     }
     JsonObject accepted = given;
     List<Problem> problems = problems(r.schema, accepted);
     if (!problems.isEmpty()) {
       return new Change.Refused(problems);
     }
-    configuration.change(c -> c.withPluginSettings(pluginId, accepted), stored -> r.current = accepted);
+    JsonObject effective = withDefaults(pluginId, r.schema, accepted);
+    configuration.change(c -> c.withPluginSettings(pluginId, accepted), stored -> r.set(accepted, effective));
     LOG.info("User {} changed the settings of plugin {}", user.id(), pluginId);
     r.subscriptions.forEach(Subscription::changed);
-    listeners.forEach(l -> l.accept(pluginId, r.current));
+    listeners.forEach(l -> l.accept(pluginId, r.effective));
     return new Change.Applied(accepted);
   }
 
@@ -225,11 +276,12 @@ public final class PluginSettings {
       Map<String, dev.emcc.sdk.json.JsonValue> candidate = new java.util.LinkedHashMap<>(kept);
       candidate.put(name, Objects.requireNonNull(file.get(name)));
       SettingsItemIds.Filled filled = SettingsItemIds.fill(schema.tree(), JsonObject.of(candidate), false);
+      JsonObject shown = dropHidden(schema, filled.values()).values(); // owner ALR A: as a save
       List<Problem> problems = filled.duplicates().isEmpty()
-          ? problems(schema, filled.values())
+          ? problems(schema, shown)
           : filled.duplicates().stream().map(at -> new Problem(at, "another item of this list has the same id")).toList();
       if (problems.isEmpty()) {
-        kept = new java.util.LinkedHashMap<>(filled.values().members());
+        kept = new java.util.LinkedHashMap<>(shown.members());
         applied.add(name);
       } else {
         skipped.add(new Skipped(name, SkipReason.INVALID, Problem.summary(problems)));
@@ -246,7 +298,7 @@ public final class PluginSettings {
     for (Imported i : imported) {
       Registered r = plugins.get(i.pluginId());
       if (r != null && !i.applied().isEmpty()) {
-        r.current = i.values();
+        r.set(i.values(), withDefaults(i.pluginId(), r.schema, i.values()));
       }
     }
   }
@@ -261,7 +313,7 @@ public final class PluginSettings {
       if (r != null && !i.applied().isEmpty()) {
         LOG.info("User {} imported settings of plugin {}: {}", userId, i.pluginId(), i.applied());
         r.subscriptions.forEach(Subscription::changed);
-        listeners.forEach(l -> l.accept(i.pluginId(), r.current));
+        listeners.forEach(l -> l.accept(i.pluginId(), r.effective));
       }
     }
   }
@@ -285,6 +337,11 @@ public final class PluginSettings {
   /** ECore's own parts that follow every change (e.g. to tell browsers); called on the changer's thread. */
   public void onChange(BiConsumer<String, JsonObject> listener) {
     listeners.add(Objects.requireNonNull(listener, "listener"));
+  }
+
+  /** Owner ALR A: the values without those of the fields that the form hides ({@link HiddenSettings}). */
+  private static HiddenSettings.Dropped dropHidden(@Nullable SettingsSchema schema, JsonObject values) {
+    return schema == null ? new HiddenSettings.Dropped(values, List.of()) : HiddenSettings.drop(schema.tree(), values);
   }
 
   private List<Problem> problems(@Nullable SettingsSchema schema, JsonObject values) {
@@ -311,7 +368,7 @@ public final class PluginSettings {
       if (waiting.compareAndSet(false, true)) {
         boolean queued = runtime.deliverAlways(target, () -> {
           waiting.set(false); // a change from now on queues another message
-          return toMessage.apply(registered.current);
+          return toMessage.apply(registered.effective);
         });
         if (!queued) {
           waiting.set(false); // the worker has stopped

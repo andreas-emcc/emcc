@@ -19,7 +19,7 @@
   <groupId>dev.emcc</groupId>
   <artifactId>emc2-plugin-parent</artifactId>
   <!-- The SDK version (CR-0005), as emc2-plugin-sdk-parent's. -->
-  <version>1.11.0</version>
+  <version>1.13.0</version>
   <packaging>pom</packaging>
   <name>emcc plugin parent</name>
   <description>The parent POM of an emcc plugin's server part: the SDK, the test kit and the build, pinned.</description>
@@ -37,7 +37,7 @@
     <maven.compiler.release>25</maven.compiler.release>
 
     <!-- The SDK and test kit version: this POM's own, written out, since ${project.version} would be the plugin's. -->
-    <emcc.sdk.version>1.11.0</emcc.sdk.version>
+    <emcc.sdk.version>1.13.0</emcc.sdk.version>
     <!-- SLF4J comes with the test kit's ArchUnit; pinned as ECore pins it, so a plugin's tests use the same. -->
     <slf4j.version>2.0.18</slf4j.version>
     <jspecify.version>1.0.1</jspecify.version>

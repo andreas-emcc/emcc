@@ -248,7 +248,7 @@ function structure(b) {
 BOOKS.forEach(structure);
 
 function navHtml(b, current) {
-  let h = '<nav class="toc" aria-label="Contents">\n<p class="toc-home"><a href="index.html"' + (current === null ? ' aria-current="page"' : "") + ">" + esc(b.title) + "</a></p>\n<ol class=\"parts\">\n";
+  let h = '<nav class="toc" id="book-contents" aria-label="Contents">\n<p class="toc-home"><a href="index.html"' + (current === null ? ' aria-current="page"' : "") + ">" + esc(b.title) + "</a></p>\n<ol class=\"parts\">\n";
   for (const p of b.parts) {
     const open = current && current.part === p.intro.part;
     h += `<li class="part"><details${open ? " open" : ""}><summary><a href="${p.intro.page}"${current === p.intro ? ' aria-current="page"' : ""}>${esc(title(p.intro))}</a></summary>\n<ol>\n`;
@@ -278,7 +278,7 @@ function page(b, { pageTitle, current, body, prev, next }) {
 </head>
 <body>
 <a class="skip" href="#content">Skip to the content</a>
-<header class="site"><a href="index.html">${esc(b.title)}</a>${otherLink}<span>${esc(manual.release)}</span></header>
+<header class="site"><a href="index.html">${esc(b.title)}</a><a class="to-toc" href="#book-contents">Contents</a>${otherLink}<span>${esc(manual.release)}</span></header>
 <div class="layout">
 ${navHtml(b, current)}
 <main id="content">

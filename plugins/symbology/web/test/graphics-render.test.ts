@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GraphicRenderRequest, GraphicRendering } from '@emc2/plugin-sdk';
 import { createEngine } from '../src/graphics/engine.ts';
-import { parse, type RendererCall } from '../src/graphics/render.ts';
+import { byKey, drawnStandard, parse, prepare, type RendererCall } from '../src/graphics/render.ts';
 import { createSymbolService } from '../src/service.ts';
 import { exampleGraphics } from './examples.ts';
 
@@ -188,3 +188,100 @@ describe('criterion 13: refusals', () => {
 function* pairs(flat: Float64Array): Generator<readonly [number, number]> {
   for (let i = 0; i + 1 < flat.length; i += 2) yield [flat[i] ?? NaN, flat[i + 1] ?? NaN];
 }
+
+describe('deviation: APP-6D linear targets with 3 or more points are drawn by APP-6E\'s rule (owner APV B, 2026-12-08)', () => {
+  // APP-6D's rule for these is LINE5, two points (mil-sym-ts's lookup for versions 10 and 11). The
+  // owner chose to draw three or more by APP-6E's LINE1 (two or more), as an external system's NVG
+  // files do; two points stay APP-6D's. Other APP-6D LINE5 graphics keep two points.
+  const L: readonly (readonly [number, number])[] = [
+    [17.3, 59.3],
+    [17.3, 59.2],
+    [17.2, 59.2],
+    [17.1, 59.25],
+  ];
+  const sidcOf = (version: string, entity: string) => `${version}032500002${entity.slice(1)}0000`;
+  const keyed = (standard: 'APP-6D' | 'APP-6E') => byKey(engine.catalogue(standard));
+  const call = (standard: 'APP-6D' | 'APP-6E', sidc: string, points: readonly (readonly [number, number])[]) => {
+    const c = prepare({ standard, sidc, points, ...around(L) }, keyed);
+    if ('ok' in c) throw new Error(c.reason);
+    return c;
+  };
+
+  it.each(['240701', '240702'])('APP-6D %s: 2 points by APP-6D\'s rule (version 10), 3 and 4 by APP-6E\'s (version 16)', (entity) => {
+    const sidc = sidcOf('10', entity);
+    expect(sidc.slice(10, 16)).toBe(entity);
+    expect(drawnStandard('APP-6D', sidc, 2)).toBe('APP-6D');
+    expect(call('APP-6D', sidc, L.slice(0, 2)).sidc.slice(0, 2)).toBe('10');
+    for (const n of [3, 4]) {
+      expect(drawnStandard('APP-6D', sidc, n)).toBe('APP-6E');
+      const c = call('APP-6D', sidc, L.slice(0, n));
+      // The rest of the stored SIDC is passed unchanged.
+      expect(c.sidc).toBe(`16${sidc.slice(2)}`);
+    }
+  });
+
+  it.each(['240701', '240702'])('APP-6D %s with 3 points draws a line through its bend, as APP-6E draws it', (entity) => {
+    const d = render({ standard: 'APP-6D', sidc: sidcOf('10', entity), points: L.slice(0, 3), modifiers: { uniqueDesignation: 'AB0001' }, ...around(L) });
+    const e = render({ standard: 'APP-6E', sidc: sidcOf('13', entity), points: L.slice(0, 3), modifiers: { uniqueDesignation: 'AB0001' }, ...around(L) });
+    if (!d.ok || !e.ok) throw new Error('refused');
+    const positions = d.lines.flatMap((l) => [...pairs(l.coordinates)]);
+    // The middle point (17.3, 59.2), longitude first, lies on the drawn line.
+    expect(positions.some(([lon, lat]) => Math.abs(lon - 17.3) < 1e-6 && Math.abs(lat - 59.2) < 1e-6)).toBe(true);
+    expect(d.lines.map((l) => [...l.coordinates])).toEqual(e.lines.map((l) => [...l.coordinates]));
+    expect(d.labels.map((l) => l.text)).toEqual(e.labels.map((l) => l.text));
+  });
+
+  it("one point is still refused by APP-6D's rule, and other APP-6D LINE5 graphics keep 2", () => {
+    expect(render({ standard: 'APP-6D', sidc: sidcOf('10', '240701'), points: L.slice(0, 1), ...around(L) })).toEqual({ ok: false, reason: 'Linear Target takes 2 points, not 1' });
+    expect(render({ standard: 'APP-6D', sidc: sidcOf('10', '240703'), points: L.slice(0, 3), ...around(L) })).toEqual({ ok: false, reason: 'Final Protective Fire (FPF) takes 2 points, not 3' });
+    expect(drawnStandard('APP-6E', sidcOf('13', '240701'), 3)).toBe('APP-6E');
+  });
+
+  it("the APP-6D catalogue keeps APP-6D's 2 points, so emcc's own tools place them as APP-6D says", () => {
+    const entry = engine.catalogue('APP-6D').find((e) => e.symbolSet === '25' && e.entity === '240701');
+    expect([entry?.minPoints, entry?.maxPoints]).toEqual([2, 2]);
+  });
+});
+
+describe("RECTANGULAR3, Rectangular Target - Single Target (25 240804): its second point and AM (MCA, 2026-12-11)", () => {
+  // Checked by drawing it: the points are the middles of the two ends, AM's first value is the width,
+  // a second value is ignored; APP-6E's (AEGIS only) variant is the straight line between the points.
+  const P1 = [17.6, 59.9] as const;
+  const corners = (standard: 'APP-6D' | 'APP-6E', p2: readonly [number, number], distances?: number[]) => {
+    const r = render({ standard, sidc: `${standard === 'APP-6D' ? '10' : '13'}062500002408040000`, points: [P1, p2], ...(distances === undefined ? {} : { modifiers: { distances } }), ...around([P1, p2]) });
+    if (!r.ok) throw new Error(r.reason);
+    return [...pairs(r.lines[0]?.coordinates ?? new Float64Array())];
+  };
+  const mid = (a: readonly number[] | undefined, b: readonly number[] | undefined) => [((a?.[0] ?? 0) + (b?.[0] ?? 0)) / 2, ((a?.[1] ?? 0) + (b?.[1] ?? 0)) / 2];
+
+  it("the catalogue describes the points as the middles of the rectangle's ends, and requires distances", () => {
+    for (const standard of ['APP-6D', 'APP-6E'] as const) {
+      const entry = engine.catalogue(standard).find((e) => e.symbolSet === '25' && e.entity === '240804');
+      expect(entry).toMatchObject({ minPoints: 2, maxPoints: 2, points: ['the middle of one side', 'the middle of the opposite side'], requiredModifiers: ['distances'] });
+    }
+  });
+
+  it('APP-6D: the rectangle runs from point 1 to point 2, along them when turned, as wide as the first distance', () => {
+    // East-west: the ends lie on 17.6 and 17.9, the sides 1 000 m either side of latitude 59.9.
+    const [a, b, c, d] = corners('APP-6D', [17.9, 59.9], [2000]);
+    expect(mid(a, b)).toEqual([expect.closeTo(17.6, 4), expect.closeTo(59.9, 4)]);
+    expect(mid(c, d)).toEqual([expect.closeTo(17.9, 4), expect.closeTo(59.9, 4)]);
+    expect(Math.abs((a?.[1] ?? 0) - (b?.[1] ?? 0))).toBeCloseTo(2000 / 111_200, 3);
+    // Turned 45 degrees: the ends' middles are still the two points.
+    const [e, f, g, h] = corners('APP-6D', [17.65, 59.95], [2000]);
+    expect(mid(e, f)).toEqual([expect.closeTo(17.6, 3), expect.closeTo(59.9, 3)]);
+    expect(mid(g, h)).toEqual([expect.closeTo(17.65, 3), expect.closeTo(59.95, 3)]);
+  });
+
+  it("APP-6D: a second AM value changes nothing; without AM it is refused, as mil-sym-ts needs one", () => {
+    expect(corners('APP-6D', [17.9, 59.9], [2000, 500])).toEqual(corners('APP-6D', [17.9, 59.9], [2000]));
+    expect(render({ standard: 'APP-6D', sidc: '10062500002408040000', points: [P1, [17.9, 59.9]], ...around([P1, [17.9, 59.9]]) })).toEqual({ ok: false, reason: 'Rectangular Target - Single Target needs distances' });
+  });
+
+  it("APP-6E (AEGIS only): mil-sym-ts draws the straight line between the two points, whatever AM", () => {
+    const line = corners('APP-6E', [17.9, 59.9], [2000]).flat();
+    expect(line).toHaveLength(4);
+    [17.6, 59.9, 17.9, 59.9].forEach((v, i) => { expect(line[i]).toBeCloseTo(v, 6); });
+    expect(corners('APP-6E', [17.9, 59.9], [5000])).toEqual(corners('APP-6E', [17.9, 59.9], [2000]));
+  });
+});

@@ -18,13 +18,15 @@ describe('incompatibility', () => {
   it('refuses another SDK range, an unreadable range and other shared versions', () => {
     expect(incompatibility(web({ sdkVersion: '^0.1.0' }))).toBe(`needs SDK ^0.1.0, but the shell has ${SDK_VERSION}`);
     expect(incompatibility(web({ sdkVersion: '^1.1.0' })), 'a 1.1.0 plugin on the 1.1.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.6.0' })), 'a 1.6.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.7.0' })), 'a 1.7.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.8.0' })), 'a 1.8.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.9.0' })), 'a 1.9.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.10.0' })), 'a 1.10.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.11.0' })), 'a 1.11.0 plugin on the 1.11.0 shell').toBeNull();
-    expect(incompatibility(web({ sdkVersion: '^1.12.0' }))).toBe(`needs SDK ^1.12.0, but the shell has ${SDK_VERSION}`);
+    expect(incompatibility(web({ sdkVersion: '^1.6.0' })), 'a 1.6.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.7.0' })), 'a 1.7.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.8.0' })), 'a 1.8.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.9.0' })), 'a 1.9.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.10.0' })), 'a 1.10.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.11.0' })), 'a 1.11.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.12.0' })), 'a 1.12.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.13.0' })), 'a 1.13.0 plugin on the 1.13.0 shell').toBeNull();
+    expect(incompatibility(web({ sdkVersion: '^1.14.0' }))).toBe(`needs SDK ^1.14.0, but the shell has ${SDK_VERSION}`);
     expect(incompatibility(web({ sdkVersion: 'latest' }))).toMatch(/needs SDK latest/);
     expect(incompatibility(web({ sdkVersion: null }))).toMatch(/needs SDK/);
     expect(incompatibility(web({ web: { shared: { ol: '9.2.4' } } }))).toBe(`needs ol ^9.2.4, but the shell shares ${SHARED_LIBRARIES.ol ?? ''}`);

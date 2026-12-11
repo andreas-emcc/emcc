@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ConfirmDialog, Notice, Select, TextField } from '@emc2/plugin-sdk';
 import type { Uuid } from '@emc2/plugin-sdk';
-import { CAMERAS_FILE, cameraName, FRAME_SIZES, linkMark, linkNotice, MODE_LABELS, outputLabel, SOFTNESS_LABELS, STATE_LABELS, useCameras } from './cameras.ts';
+import { CAMERAS_FILE, cameraName, FRAME_SIZES, linkMark, linkNotice, MODE_LABELS, modeLabel, outputLabel, SOFTNESS_LABELS, STATE_LABELS, useCameras } from './cameras.ts';
 import type { CameraInfo, CamerasModel, Failure, Mode, OutputInfo, SelectedTrack, Settings } from './cameras.ts';
 import { useFieldOfView } from './fieldOfView.ts';
 import type { FieldOfViewModel } from './fieldOfView.ts';
@@ -33,6 +33,8 @@ export const NO_CAMERAS_HINT = 'No cameras to export';
 
 /** Function 19: why Start is off for a camera kept with "Platform missing". */
 export const PLATFORM_MISSING_HINT = "The platform is missing: select a track, then Use selection in the camera's form";
+/** M11's V3 (function 34): a gone platform is replaced the same way, not by a new camera. */
+export const PLATFORM_GONE_HINT = "The platform is gone: select another track, then Use selection in the camera's form";
 
 /** Function 19: saves `text` as a file in the browser's downloads, as the simulator's scenario does. */
 export function download(name: string, text: string): void {
@@ -93,7 +95,12 @@ const MODE_FIELDS: Readonly<Record<Mode, readonly NumberField[]>> = {
     { key: 'sweepRate', label: 'Sweep rate (°/s)' },
     { key: 'depression', label: 'Depression (°)' },
   ],
+  // M11, function 30: no fields of its own; Fixed angles' azimuth and depression are shown greyed, as the start.
+  controlled: [],
 };
+
+/** Controlled's start until the first command (U14): Fixed angles' fields, shown greyed. */
+const CONTROLLED_START: readonly NumberField[] = MODE_FIELDS.fixed;
 
 const COMMON_FIELDS: readonly NumberField[] = [
   { key: 'horizontalFov', label: 'Horizontal field of view (°)' },
@@ -253,7 +260,7 @@ export function CamerasPanel(props: { readonly model: CamerasModel; readonly rig
                 {/* What the output link says, ready ones included (e.g. fmv's "WMS: …"), on hover: a mouse-only convenience.
                     The form's notice (role status) shows it to every user, keyboard and screen readers included. */}
                 <span className="uav-simulation-muted" title={linkNotice(c)?.text}>
-                  {MODE_LABELS[c.settings.mode]} · {outputLabel(c)}
+                  {modeLabel(c)} · {outputLabel(c)}
                 </span>
                 {rights.run ? (
                   c.running ? (
@@ -263,7 +270,7 @@ export function CamerasPanel(props: { readonly model: CamerasModel; readonly rig
                       disabled={state.busy || c.state === 'platformGone' || c.state === 'platformMissing'}
                       title={
                         c.state === 'platformGone'
-                          ? 'The platform is gone: choose New camera on another track'
+                          ? PLATFORM_GONE_HINT
                           : c.state === 'platformMissing'
                             ? PLATFORM_MISSING_HINT
                             : 'Start the camera'
@@ -368,7 +375,7 @@ function CameraForm(props: {
     'mission',
     'output',
     ...(mode === 'trackObject' ? ['target'] : []),
-    ...(platformMissing ? ['platform'] : []),
+    'platform',
   ]);
   const topError = failure !== null && failure.field !== null && !atField.has(failure.field) ? failure.message : null;
 
@@ -453,30 +460,41 @@ function CameraForm(props: {
       </p>
       {camera.notSent === null ? null : <Notice severity="warning">Not sent: {camera.notSent}</Notice>}
       {topError === null ? null : <Notice severity="error">{topError}</Notice>}
-      {platformMissing ? (
-        <div className="uav-simulation-target">
-          <TextField
-            label="Platform"
-            value={platform === null ? '' : (platform.name ?? 'The selected track')}
-            placeholder={`Missing${camera.platformName === null ? '' : `: was ${camera.platformName}`}`}
-            readOnly
-            onChange={() => undefined}
-            {...(platformError === undefined ? {} : { error: platformError })}
-          />
-          {readOnly ? null : (
-            <Button
-              disabled={props.track === null}
-              title={props.track === null ? 'Select one track in Simulation first' : 'Put the camera on the selected track'}
-              onClick={() => {
-                setPlatform(props.track);
-                if (failure?.field === 'platform') model.dismissFailure();
-              }}
-            >
-              Use selection
-            </Button>
-          )}
-        </div>
-      ) : null}
+      {/* M11's V3 (function 34): the platform is a field like the target, with Use selection at any time; a
+          missing one (function 19) shows what it was. */}
+      <div className="uav-simulation-target">
+        <TextField
+          label="Platform"
+          value={platform !== null ? (platform.name ?? 'The selected track') : platformMissing ? '' : (camera.platformName ?? 'A track without a name')}
+          placeholder={`Missing${camera.platformName === null ? '' : `: was ${camera.platformName}`}`}
+          readOnly
+          onChange={() => undefined}
+          {...(platformError === undefined ? {} : { error: platformError })}
+        />
+        {readOnly ? null : (
+          <Button
+            // Function 34 (SDK 1.13.0): a name of its own beside the target's, starting with the visible text.
+            label="Use selection as the platform"
+            // The platform itself selected: off, unless a new one is chosen, which it then takes back.
+            disabled={props.track === null || (props.track.id === camera.platform && platform === null)}
+            title={
+              props.track === null
+                ? 'Select one track in Simulation first'
+                : props.track.id !== camera.platform
+                  ? 'Put the camera on the selected track'
+                  : platform === null
+                    ? 'The selected track is the platform already'
+                    : 'Keep the camera on its platform'
+            }
+            onClick={() => {
+              setPlatform(props.track === null || props.track.id === camera.platform ? null : props.track);
+              if (failure?.field === 'platform') model.dismissFailure();
+            }}
+          >
+            Use selection
+          </Button>
+        )}
+      </div>
       <Select label="Pointing mode" value={mode} options={MODE_OPTIONS} disabled={readOnly} onChange={chooseMode} />
       {mode === 'trackObject' ? (
         <div className="uav-simulation-target">
@@ -490,6 +508,7 @@ function CameraForm(props: {
           />
           {readOnly ? null : (
             <Button
+              label="Use selection as the target"
               disabled={!selectable}
               title={selectable ? 'Track the selected object' : 'Select one object on the map, not the platform'}
               onClick={() => {
@@ -500,6 +519,18 @@ function CameraForm(props: {
             </Button>
           )}
         </div>
+      ) : null}
+      {mode === 'controlled' ? (
+        <>
+          <div className="uav-simulation-start">
+            {CONTROLLED_START.map((f) => (
+              <TextField key={f.key} label={f.label} value={draft[f.key]} data disabled onChange={() => undefined} />
+            ))}
+          </div>
+          <p className="uav-simulation-muted">
+            Points as Fixed angles until the first command from the camera control channel, then as the commands say; it keeps the last one.
+          </p>
+        </>
       ) : null}
       {fields.map((f) =>
         f.key === 'pointLat' && props.canPick && !readOnly ? (

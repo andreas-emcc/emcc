@@ -22,7 +22,7 @@ export function plugin(id: string, change: Partial<MonitorPlugin> = {}): Monitor
   return {
     id, name: id, active: true, state: 'OK', detail: '',
     caps: { outstandingAsks: 0, maxAsks: 10_000, refusedAsks: 0, activeTimers: 0, maxTimers: 1000, refusedTimers: 0 },
-    workers: [], listeners: [], internet: null, notSavedUpdates: 0, connections: [], tasks: [], channels: [], capabilities: [], capabilityFault: null, folders: [], streams: [], conversions: [], compute: null, ...change,
+    workers: [], listeners: [], internet: null, notSavedUpdates: 0, connections: [], tasks: [], channels: [], capabilities: [], capabilityFault: null, folders: [], streams: [], conversions: [], compute: null, cache: null, ...change,
   };
 }
 

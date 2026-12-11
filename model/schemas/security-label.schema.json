@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:security-label",
   "title": "emc2 security label",
-  "description": "Confidentiality label carried by every object and layer. JSON form of a STANAG 4774 (ADatP-4774) confidentiality label; the mapping to the XML syntax is in model/README.md. Binding (STANAG 4778) is not part of the data model; it is handled behind the LabelBinder interface. Data model 1.11.0 (PDA), see model/README.md.",
+  "description": "Confidentiality label carried by every object and layer. JSON form of a STANAG 4774 (ADatP-4774) confidentiality label; the mapping to the XML syntax is in model/README.md. Binding (STANAG 4778) is not part of the data model; it is handled behind the LabelBinder interface. Data model 1.13.0 (PDA), see model/README.md.",
   "type": "object",
   "properties": {
     "policyIdentifier": {

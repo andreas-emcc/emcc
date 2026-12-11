@@ -1,17 +1,20 @@
 // Scenarios (brief function 32; T-143; A108 to A112): the Simulation workspace as one file of emcc's
 // own versioned JSON. The browser builds it from the live picture and the server part's own part
-// (`GET /scenario-state`), and imports it with ordinary change requests, one in flight at a time,
-// then the own part (`POST /scenario-state`, at most 1 MiB). Every id is new on import, and every
-// reference to an object or layer of the file is remapped; a relation to an object not in the file
-// is dropped.
+// (`GET /scenario-state`), and imports it with ordinary change requests, from M11 in steps with up to
+// 8 in flight (function 54), then the own part (`POST /scenario-state`, at most 1 MiB). Every id is
+// new on import, and every reference to an object or layer of the file is remapped; a relation to an
+// object not in the file is dropped.
 import { changeRequests, uuidv7 } from '@emc2/plugin-sdk';
 import type { ChangeOutcome, ChangeRequestContent, JsonValue, Layer, LayerContent, MapObject, MapObjectContent, Relation, Uuid } from '@emc2/plugin-sdk';
-import { ROUTE_TYPE } from './picture.ts';
+import { NO_CAMERAS, NOT_INSTALLED, reason, reportLines } from './cameras.ts';
+import type { UavSimulationScenario } from './cameras.ts';
+import { isMavlinkLayer, isVehicle, ROUTE_TYPE } from './picture.ts';
 import { KIND_LABELS, kindOf, OFFERED_KINDS } from './sensors.ts';
 import type { SimulatorServer } from './server.ts';
 
 export const FORMAT = 'emcc-simulator-scenario';
-export const VERSION = 1;
+/** From M11 every file is version 2, with or without `cameras` (function 55); a version 1 file imports as before. */
+export const VERSION = 2;
 /** The SDK's largest endpoint body (ADR-0041's documents are as large). */
 export const MAX_STATE_BYTES = 1024 * 1024;
 
@@ -43,6 +46,8 @@ export interface Scenario {
   readonly layers: readonly ScenarioLayer[];
   readonly objects: readonly ScenarioObject[];
   readonly simulator: ScenarioState;
+  /** From version 2 (function 55): `uav-simulation`'s cameras part, as its service gives it; never read here. */
+  readonly cameras?: unknown;
 }
 
 function isRecord(value: unknown): value is { readonly [key: string]: unknown } {
@@ -59,23 +64,33 @@ function without<T extends object, K extends keyof T>(value: T, keys: readonly K
   return Object.fromEntries(Object.entries(value).filter(([k]) => !(keys as readonly string[]).includes(k))) as Omit<T, K>;
 }
 
-export function buildScenario(name: string, layers: readonly Layer[], objects: readonly MapObject[], state: ScenarioState, now: Date): Scenario {
-  const ids = new Set(layers.map((l) => l.id));
+/**
+ * The file from the live picture. From M11 (function 53, M11-S1) `mavlink`'s layers, every object in
+ * them and its vehicles anywhere are left out: they are `mavlink`'s, not the scenario's. A sensor on a
+ * vehicle keeps its platform's id (M11-S2).
+ */
+export function buildScenario(name: string, layers: readonly Layer[], objects: readonly MapObject[], state: ScenarioState, now: Date, cameras?: unknown): Scenario {
+  const kept = layers.filter((l) => !isMavlinkLayer(l));
+  const ids = new Set(kept.map((l) => l.id));
   return {
     format: FORMAT,
     version: VERSION,
     name,
     exportedAt: now.toISOString(),
-    layers: layers.map((l) => content(l)),
-    objects: objects.filter((o) => ids.has(o.layerId)).map((o) => content(o)),
+    layers: kept.map((l) => content(l)),
+    objects: objects.filter((o) => ids.has(o.layerId) && !isVehicle(o)).map((o) => content(o)),
     simulator: state,
+    ...(cameras === undefined ? {} : { cameras }),
   };
 }
 
-/** `<name>.emcc-scenario.json`, with characters a file name cannot hold replaced (A112). */
+/**
+ * `<name>.emcc-simulation.json`, with characters a file name cannot hold replaced (A112). From M11 the
+ * user sees "Simulation" for a scenario (owner, APS A); an older `.emcc-scenario.json` still imports.
+ */
 export function fileName(name: string): string {
   const safe = name.trim().replace(/[\\/:*?"<>|]+/g, '-');
-  return `${safe === '' ? 'Scenario' : safe}.emcc-scenario.json`;
+  return `${safe === '' ? 'Simulation' : safe}.emcc-simulation.json`;
 }
 
 export function parseState(body: unknown): ScenarioState | null {
@@ -95,15 +110,15 @@ export function readScenario(text: string): { readonly scenario: Scenario } | { 
   } catch {
     return { error: 'The file is not JSON' };
   }
-  if (!isRecord(value) || value['format'] !== FORMAT) return { error: 'The file is not an emcc simulator scenario' };
+  if (!isRecord(value) || value['format'] !== FORMAT) return { error: 'The file is not an emcc simulation' };
   const version = value['version'];
-  if (typeof version !== 'number') return { error: 'The scenario has no version' };
-  if (version > VERSION) return { error: `The scenario is of version ${String(version)}, made by a newer emcc; this one reads version ${String(VERSION)}` };
-  if (!Array.isArray(value['layers']) || !Array.isArray(value['objects'])) return { error: 'The scenario has no layers or objects' };
+  if (typeof version !== 'number') return { error: 'The simulation file has no version' };
+  if (version > VERSION) return { error: `The simulation file is of version ${String(version)}, made by a newer emcc; this one reads up to version ${String(VERSION)}` };
+  if (!Array.isArray(value['layers']) || !Array.isArray(value['objects'])) return { error: 'The simulation file has no layers or objects' };
   const state = parseState(value['simulator']);
-  if (state === null) return { error: "The scenario has no simulator part" };
+  if (state === null) return { error: "The simulation file has no simulator part" };
   if (new TextEncoder().encode(JSON.stringify(state)).length > MAX_STATE_BYTES) {
-    return { error: "The scenario's simulator part is larger than 1 MiB, the most the server takes" };
+    return { error: "The simulation file's simulator part is larger than 1 MiB, the most the server takes" };
   }
   const layers = value['layers'].filter((l): l is ScenarioLayer => isRecord(l) && typeof l['id'] === 'string' && typeof l['name'] === 'string');
   const objects = value['objects'].filter((o): o is ScenarioObject => isRecord(o) && typeof o['id'] === 'string' && typeof o['layerId'] === 'string');
@@ -111,11 +126,12 @@ export function readScenario(text: string): { readonly scenario: Scenario } | { 
     scenario: {
       format: FORMAT,
       version,
-      name: typeof value['name'] === 'string' ? value['name'] : 'Scenario',
+      name: typeof value['name'] === 'string' ? value['name'] : 'Simulation',
       exportedAt: typeof value['exportedAt'] === 'string' ? value['exportedAt'] : '',
       layers,
       objects,
       simulator: state,
+      ...(value['cameras'] === undefined ? {} : { cameras: value['cameras'] }),
     },
   };
 }
@@ -135,9 +151,15 @@ function remapDeep(value: JsonValue, ids: ReadonlyMap<string, string>): JsonValu
 /**
  * The scenario with new ids (function 32): layers and objects get new UUIDs; each object's layer,
  * its simulator extension (a route's groups and events), its relations (others dropped) and the
- * sensors' platforms follow; a sensor whose platform is not in the file is dropped.
+ * sensors' platforms follow; a sensor whose platform is not in the file is dropped, unless that
+ * platform is one of `vehicles`, the `mavlink` vehicles on this server, which keep their ids (M11-S2).
  */
-export function remap(scenario: Scenario, newId: () => Uuid = uuidv7): Scenario {
+export function remap(scenario: Scenario, newId: () => Uuid = uuidv7, vehicles: ReadonlySet<Uuid> = new Set()): Scenario {
+  return remapWithIds(scenario, newId, vehicles).scenario;
+}
+
+/** {@link remap}, with the import's map of old to new ids for every layer and object of the file (function 55's `remap`). */
+export function remapWithIds(scenario: Scenario, newId: () => Uuid = uuidv7, vehicles: ReadonlySet<Uuid> = new Set()): { readonly scenario: Scenario; readonly ids: Readonly<Record<string, string>> } {
   const ids = new Map<string, string>();
   for (const l of scenario.layers) ids.set(l.id, newId());
   for (const o of scenario.objects) ids.set(o.id, newId());
@@ -159,10 +181,10 @@ export function remap(scenario: Scenario, newId: () => Uuid = uuidv7): Scenario 
     }];
   });
   const sensors = scenario.simulator.sensors.flatMap((s): ScenarioSensor[] => {
-    const platform = ids.get(s.platform);
+    const platform = ids.get(s.platform) ?? (vehicles.has(s.platform) ? s.platform : undefined);
     return platform === undefined ? [] : [{ platform, settings: s.settings }];
   });
-  return { ...scenario, layers, objects, simulator: { outputs: scenario.simulator.outputs, sensors } };
+  return { scenario: { ...scenario, layers, objects, simulator: { outputs: scenario.simulator.outputs, sensors } }, ids: Object.fromEntries(ids) };
 }
 
 export type ImportMode = 'new' | 'merge';
@@ -172,6 +194,11 @@ export interface ImportResult {
   readonly created: number;
   readonly deleted: number;
   readonly refusals: readonly string[];
+  /**
+   * What else the import did, beyond the refusals: the layers "As new" kept ("Layer <name> kept: it
+   * holds a MAVLink vehicle", function 53) and the cameras added ("3 cameras added, stopped", function 55).
+   */
+  readonly notes: readonly string[];
   /** Why the import stopped, or null when it ran to its end. */
   readonly stopped: string | null;
 }
@@ -204,11 +231,75 @@ function objectName(o: { readonly properties?: { readonly name?: string } }): st
   return o.properties?.name ?? 'an object';
 }
 
+/** What "As new" deletes, and the layers it keeps because they hold a `mavlink` vehicle (function 53, M11-S1). */
+export interface Deletions {
+  readonly objects: readonly MapObject[];
+  readonly layers: readonly Layer[];
+  readonly kept: readonly Layer[];
+}
+
 /**
- * Imports `scenario` (already remapped). "As new" first deletes Simulation's objects and layers
+ * "As new" deletes Simulation's objects and layers except `mavlink`'s: its layers, every object in
+ * them and its vehicles anywhere stay, and so does a user's layer that holds a vehicle (function 53).
+ */
+export function asNewDeletions(current: { readonly layers: readonly Layer[]; readonly objects: readonly MapObject[] }): Deletions {
+  const flown = new Set(current.layers.filter(isMavlinkLayer).map((l) => l.id));
+  const ours = current.objects.filter((o) => !flown.has(o.layerId));
+  const holding = new Set(ours.filter(isVehicle).map((o) => o.layerId));
+  return {
+    objects: ours.filter((o) => !isVehicle(o)),
+    layers: current.layers.filter((l) => !flown.has(l.id) && !holding.has(l.id)),
+    kept: current.layers.filter((l) => holding.has(l.id)),
+  };
+}
+
+/** Up to this many change requests in flight within a step (function 54; M11-S6: a constant, not a setting). */
+export const IN_FLIGHT = 8;
+
+/** The import's steps, by the names the Import dialog shows (function 54). */
+export type ImportStep = 'Deleting' | 'Layers' | 'Objects' | 'Routes' | 'Locks' | 'Simulator' | 'Cameras';
+
+/** Where an import is: `done` of `total` requests, every request of the import counted, a refused one as done. */
+export interface ImportProgress {
+  readonly step: ImportStep;
+  readonly done: number;
+  readonly total: number;
+}
+
+/**
+ * Runs `run` for every item, at most `limit` at a time: a place is reused as soon as its request is
+ * answered. It ends when every item's request is answered or has failed. Nothing in a step depends
+ * on another request of the same step (function 54).
+ */
+export async function inFlight<T>(items: readonly T[], run: (item: T) => Promise<void>, limit: number = IN_FLIGHT): Promise<void> {
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const item = items[next] as T;
+      next++;
+      await run(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+}
+
+/** The cameras' step (function 55): the service (null when `uav-simulation` is not there) and the import's id map. */
+export interface CamerasStep {
+  readonly service: UavSimulationScenario | null;
+  readonly ids: Readonly<Record<string, string>>;
+}
+
+/**
+ * Imports `scenario` (already remapped), in steps (function 54), each ending, every request answered
+ * or failed, before the next begins: "As new" first deletes Simulation's objects, then its layers
  * (A110: the caller has reset the simulation and asked); then the layers are created unlocked, the
- * objects one at a time, the locks set, and the own part posted. Each refusal is listed, and the
- * import goes on with the rest.
+ * objects that are not routes, the routes (a route must find its tracks, function 9a), the locks
+ * (the store refuses objects into a locked layer), the own part is posted, and last the cameras go to
+ * `uav-simulation` when the file has them (function 55). "As new" starts from the file alone (owner,
+ * ARA A): from a file without cameras it hands over an empty part, so the cameras there are removed
+ * too. Within a step up to
+ * `limit` requests are in flight. Each refusal is listed, and the import goes on with the rest.
+ * `onProgress` hears each step's start and each answered request.
  */
 export async function importScenario(
   changes: Changes,
@@ -216,36 +307,76 @@ export async function importScenario(
   current: { readonly layers: readonly Layer[]; readonly objects: readonly MapObject[] },
   scenario: Scenario,
   mode: ImportMode,
+  onProgress: (progress: ImportProgress) => void = () => undefined,
+  limit: number = IN_FLIGHT,
+  cameras: CamerasStep | null = null,
 ): Promise<ImportResult> {
   const refusals: string[] = [];
   let deleted = 0;
   let created = 0;
+  const notes: string[] = [];
+  const gone: Deletions = mode === 'new' ? asNewDeletions(current) : { objects: [], layers: [], kept: [] };
+  for (const l of gone.kept) notes.push(`Layer ${l.name} kept: it holds a MAVLink vehicle`);
+  // "As new" starts from the file alone (owner, ARA A, replacing M11-S4): a file without cameras
+  // (version 1, or exported without them) hands over an empty part, so the cameras there are removed.
+  // "Merge" from such a file leaves them and does not call the service.
+  const emptied = scenario.cameras === undefined && mode === 'new';
+  const part: unknown = emptied ? NO_CAMERAS : scenario.cameras;
+  const service = part === undefined ? null : (cameras?.service ?? null);
+  const others = scenario.objects.filter((o) => o.dataType !== ROUTE_TYPE);
+  const routes = scenario.objects.filter((o) => o.dataType === ROUTE_TYPE);
+  const locks = scenario.layers.filter((l) => l.locked === true);
+  const total = gone.objects.length + gone.layers.length + scenario.layers.length + others.length + routes.length + locks.length + 1 + (service === null ? 0 : 1);
+  let step: ImportStep = 'Deleting';
+  let done = 0;
+  const begin = (next: ImportStep): void => {
+    step = next;
+    onProgress({ step, done, total });
+  };
+  const answered = (): void => {
+    done++;
+    onProgress({ step, done, total });
+  };
+
   if (mode === 'new') {
-    for (const o of current.objects) if ((await submit(changes, changeRequests.deleteObject(o), `Delete ${objectName(o)}`, refusals)) !== false) deleted++;
-    for (const l of current.layers) if ((await submit(changes, changeRequests.deleteLayer(l), `Delete the layer ${l.name}`, refusals)) !== false) deleted++;
+    begin('Deleting');
+    await inFlight(gone.objects, async (o) => {
+      if ((await submit(changes, changeRequests.deleteObject(o), `Delete ${objectName(o)}`, refusals)) !== false) deleted++;
+      answered();
+    }, limit);
+    await inFlight(gone.layers, async (l) => {
+      if ((await submit(changes, changeRequests.deleteLayer(l), `Delete the layer ${l.name}`, refusals)) !== false) deleted++;
+      answered();
+    }, limit);
   }
+  begin('Layers');
   const made = new Map<Uuid, Layer | null>();
-  for (const l of scenario.layers) {
+  await inFlight(scenario.layers, async (l) => {
     const state = await submit(changes, changeRequests.createLayer(l.id, layerContent(l)), `The layer ${l.name}`, refusals);
     if (state !== false) {
       made.set(l.id, state !== null && 'drawOrder' in state ? state : null);
       created++;
     }
-  }
-  // The routes come after every other object: the server part takes an id that is no track of the
-  // simulation off a route's list at once (brief function 9a), so a route must find its tracks there.
-  const routesLast = [...scenario.objects.filter((o) => o.dataType !== ROUTE_TYPE), ...scenario.objects.filter((o) => o.dataType === ROUTE_TYPE)];
-  for (const o of routesLast) {
-    if (!made.has(o.layerId)) continue;
-    if ((await submit(changes, changeRequests.createObject(o.id, objectContent(o)), objectName(o), refusals)) !== false) created++;
-  }
-  // A locked layer is locked after its objects are in it (the store refuses objects into a locked layer).
-  for (const l of scenario.layers) {
+    answered();
+  }, limit);
+  const create = async (o: ScenarioObject): Promise<void> => {
+    // An object whose layer was refused is not sent; it counts as done, its layer's refusal listed.
+    if (made.has(o.layerId) && (await submit(changes, changeRequests.createObject(o.id, objectContent(o)), objectName(o), refusals)) !== false) created++;
+    answered();
+  };
+  begin('Objects');
+  await inFlight(others, create, limit);
+  begin('Routes');
+  await inFlight(routes, create, limit);
+  begin('Locks');
+  await inFlight(locks, async (l) => {
     const layer = made.get(l.id);
-    if (l.locked === true && layer !== undefined && layer !== null) {
+    if (layer !== undefined && layer !== null) {
       await submit(changes, changeRequests.updateLayer(layer, { ...layerContent(l), locked: true }), `Lock the layer ${l.name}`, refusals);
     }
-  }
+    answered();
+  }, limit);
+  begin('Simulator');
   // Function 36 (owner, PX; Q52 B): a sensor of a type not offered (in M6 a generic sensor) is left out and listed; its platform loads as usual.
   const sensors = scenario.simulator.sensors.filter((s) => {
     if (OFFERED_KINDS.includes(kindOf(s.settings))) return true;
@@ -254,5 +385,20 @@ export async function importScenario(
     return false;
   });
   const answer = await server.post('scenario-state', { mode, outputs: scenario.simulator.outputs, sensors });
-  return { created, deleted, refusals, stopped: answer.ok ? null : `The simulator's own part was not taken: ${answer.message}` };
+  answered();
+  // Without uav-simulation there are no cameras to remove, so an emptied part says nothing.
+  if (part !== undefined && !emptied && service === null) refusals.push(`Cameras not imported: ${NOT_INSTALLED}`);
+  if (service !== null) {
+    begin('Cameras');
+    try {
+      const report = await service.importCameras(part, cameras?.ids ?? {}, mode === 'new' ? 'as-new' : 'merge');
+      const lines = reportLines(report);
+      refusals.push(...lines.problems);
+      notes.push(...(emptied ? ['Cameras removed: the file has none'] : lines.notes));
+    } catch (e) {
+      refusals.push(`${emptied ? 'Cameras not removed' : 'Cameras not imported'}: ${reason(e)}`);
+    }
+    answered();
+  }
+  return { created, deleted, refusals, notes, stopped: answer.ok ? null : `The simulator's own part was not taken: ${answer.message}` };
 }

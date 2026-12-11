@@ -267,6 +267,31 @@ describe('a generated form in sections (T-203 part E)', () => {
     expect(screen.getByText('/code: is not in the expected form')).toBeTruthy();
   });
 
+  it('says the validator\'s problems in its own words, an empty required text only once (the UXA\'s U1, M11)', async () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        name: { type: 'string', title: 'Name', minLength: 1, pattern: '^\\S.*$' },
+        port: { type: 'integer', title: 'Port', minimum: 1 },
+      },
+    };
+    const refusal = Response.json({ problems: [
+      { path: '/name', problem: 'does not match the regex pattern ^\\S.*$' },
+      { path: '/name', problem: 'must be at least 1 characters long' },
+      { path: '/port', problem: 'must have a minimum value of 1' },
+    ] }, { status: 400 });
+    const answers = [refusal];
+    const doFetch = vi.fn<typeof fetch>((_input, init) => Promise.resolve((init?.method ?? 'GET') === 'GET'
+      ? Response.json({ schema, values: { name: 'MAVLink', port: 14550 } }) : (answers.shift() ?? Response.json({}))));
+    render(<PluginSettingsView pluginId="mavlink" services={settingsServices(doFetch)} />);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: '' } });
+    await save();
+    expect(await screen.findByText('Required: fill it in.')).toBeTruthy();
+    expect(screen.getByText('At least 1.')).toBeTruthy();
+    expect(document.body.textContent, 'neither at the field nor in the list').not.toMatch(/characters long|minimum value/);
+    expect(screen.getByText('/name: Required: fill it in.')).toBeTruthy();
+  });
+
   it('says an optional object not set is the plugin\'s default, with "Set" and "Use the default" (the MCA\'s fix 2)', async () => {
     show({ name: 'a' });
     await screen.findByLabelText('Name');

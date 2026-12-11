@@ -15,8 +15,9 @@ import org.jspecify.annotations.Nullable;
  *   <li>{@code app6b:} with 15 characters: APP-6B;
  *   <li>{@code app6d:}, {@code app06:} or {@code app6e:} with a code of digits, decided by the code's
  *       version digits: 20 digits of version 10 to 12 are APP-6D; 20 or 30 digits of version 13 or 14
- *       are APP-6E; 30 digits of version 10 to 12 whose last ten are zeros are APP-6D, its first 20
- *       (ANET writes APP-6D so, NV3) <b>[spec check of the scheme names]</b>;
+ *       are APP-6E; 30 digits of version 10 to 12 are APP-6D, its first 20, whatever the last ten
+ *       hold (ANET writes zeros there, NV3; another system the country's ISO number in 21 to 23)
+ *       <b>[spec check of the scheme names and of the 30-digit form]</b>;
  *   <li>anything else ({@code 2525b:}, {@code app6a:}, {@code unknown:unknown}, ...): APP-6D's unknown
  *       symbol, the code kept.
  * </ul>
@@ -83,7 +84,9 @@ final class Symbols {
           if (code.length() == 20) {
             return new Symbol(SymbolStandard.APP_6D, code, null);
           }
-          return code.endsWith("0000000000") ? new Symbol(SymbolStandard.APP_6D, code.substring(0, 20), null) : null;
+          // Digits 21 to 30 are not APP-6D's: ANET writes zeros there, another system the country's ISO
+          // number in 21 to 23 (2026-12-07). The first 20 are the symbol; the text is kept for the way back.
+          return new Symbol(SymbolStandard.APP_6D, code.substring(0, 20), null);
         }
         if (version == 13 || version == 14) {
           return new Symbol(SymbolStandard.APP_6E, code, null);

@@ -44,14 +44,28 @@ function modifierValue(value: Modifiers[keyof Modifiers]): string | null {
 }
 
 /**
+ * A deviation from APP-6D (owner APV B, 2026-12-08; README "Deviations"): its Linear Target and Linear
+ * Smoke Target take two points, but with three or more they are drawn by APP-6E's rule (two or more
+ * points), as other systems draw them. Two points are drawn by APP-6D's rule.
+ */
+export const BENT_LINEAR_TARGETS: ReadonlySet<string> = new Set(['25240701', '25240702']);
+
+/** The standard whose rule draws a request: APP-6E for a deviating APP-6D linear target, else its own. */
+export function drawnStandard(standard: GraphicStandard, sidc: string, pointCount: number): GraphicStandard {
+  return standard === 'APP-6D' && pointCount > 2 && BENT_LINEAR_TARGETS.has(graphicKey(sidc)) ? 'APP-6E' : standard;
+}
+
+/**
  * The renderer call for a request, or the reason it is refused. The SIDC's version digits become
  * mil-sym-ts's (10 for APP-6D, 16 for APP-6E); the request's SIDC is not changed.
+ * A deviating APP-6D linear target is checked against APP-6E's catalogue and drawn as version 16.
  */
 export function prepare(request: GraphicRenderRequest, catalogues: (standard: GraphicStandard) => ReadonlyMap<string, GraphicCatalogEntry>): RendererCall | Refusal {
   const { standard, sidc, points, modifiers, resolution, extent } = request;
   if (!(standard in RENDERER_VERSIONS)) return refuse(`${standard} has no tactical graphics`);
   if (!/^(\d{20}|\d{30})$/.test(sidc)) return refuse(`not a ${standard} SIDC: ${sidc}`);
-  const entry = catalogues(standard).get(graphicKey(sidc));
+  const drawnAs = drawnStandard(standard, sidc, points.length);
+  const entry = catalogues(drawnAs).get(graphicKey(sidc));
   if (entry === undefined) return refuse(`not a tactical graphic of the catalogue: symbol set ${sidc.slice(4, 6)}, entity ${sidc.slice(10, 16)}`);
   if (points.length < entry.minPoints || (entry.maxPoints !== null && points.length > entry.maxPoints)) {
     const min = String(entry.minPoints);
@@ -71,7 +85,7 @@ export function prepare(request: GraphicRenderRequest, catalogues: (standard: Gr
     if (value !== null && key !== undefined) call.set(key, value);
   }
   return {
-    sidc: String(RENDERER_VERSIONS[standard]) + sidc.slice(2),
+    sidc: String(RENDERER_VERSIONS[drawnAs]) + sidc.slice(2),
     points: points.map(([lon, lat]) => `${String(lon)},${String(lat)}`).join(' '),
     scale: (resolution * DOTS_PER_INCH) / METRES_PER_INCH,
     // Across the antimeridian (west > east) mil-sym-ts gets no box and clips nothing.

@@ -252,7 +252,7 @@ A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys:
 - **Value:** a condition:
   - `{ "property": <a sibling property in the same object>, "in": [1 to 32 strings, numbers or booleans] }`, no other keys: it holds while the sibling's value is in `in`;
   - from SDK 1.11.0 (CR-0060), `{ "allOf": [2 to 8 conditions] }`, which holds when all hold, or `{ "anyOf": [2 to 8 conditions] }`, when one does; that one key only, nested at most three levels, the outermost counted. Every leaf names a sibling. Declare `sdkVersion` `^1.11.0`.
-- **The form:** while the condition does not hold, the field is greyed and read only; its value is kept, saved and validated. An absent sibling counts as its `default`; with neither, that leaf holds. A condition the form cannot use (no such sibling, the field itself, no usable value, a compound of the wrong shape; one bad leaf makes the whole condition unusable) is ignored, and the shell logs a warning in the browser console. `settingsConditionHolds(condition, object, properties, self?)` (web SDK) evaluates it: `true`, `false`, or `null` when the form cannot use it.
+- **The form:** while the condition does not hold, the field is greyed and read only; its value is kept, saved and validated. An absent sibling counts as its `default`; with neither, that leaf holds. A condition the form cannot use (no such sibling, the field itself, no usable value, a compound of the wrong shape; one bad leaf makes the whole condition unusable) is ignored, and the shell logs a warning in the browser console. `settingsConditionHolds(condition, object, properties, self?)` (web SDK) evaluates it: `true`, `false`, or `null` when the form cannot use it; `settingsConditionProblem(condition, properties, self?)` (SDK 1.12.0) says why not, in the hints check's words (`allOf/1 names mode, not a sibling`), and is `null` exactly when the other is not.
 ```json
 "tlsCredential": { "type": "string",
   "x-emc2": { "enabledWhen": { "property": "tls", "in": [true] } } }
@@ -260,7 +260,7 @@ A settings schema may carry `"x-emc2": { ... }` on any of its schemas. Its keys:
 
 ### Hint `visibleWhen`
 - **Where, value:** as `enabledWhen`.
-- **The form:** hides the field unless the sibling's value is in `in`; the value is kept, saved and validated. Same rules for an absent sibling and an unusable condition (the field shows). With both, the field is hidden first, then greyed. A setting needed only in some cases is required by the schema's own `if`/`then`.
+- **The form:** hides the field unless the sibling's value is in `in`. **ECore drops a hidden field's value** (from M11, owner ALR A; ECore's, no SDK change): at every save, whose answer comes back without it, at a settings import, and at the start, where the result is stored and each dropped path logged; a hidden object goes with all it holds. The draft keeps it while the form is open, so switching a mode and back before saving loses nothing. A condition the form cannot use shows its field, and its value stays. A field only greyed by `enabledWhen` keeps its value. Before M11 a hidden value was kept, saved and validated. Same rules for an absent sibling and an unusable condition (the field shows). With both, the field is hidden first, then greyed. A setting needed only in some cases is required by the schema's own `if`/`then`.
 ```json
 "host": { "type": "string",
   "x-emc2": { "visibleWhen": { "anyOf": [ { "property": "mode", "in": ["tcp-client"] },

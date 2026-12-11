@@ -76,6 +76,22 @@ final class RenderTask implements ComputeTask<TaskItem> {
     new Loop(task).run();
   }
 
+  /**
+   * The Monitor's detail "ground without imagery (last frame)" (M11 F1): the share of the frame's
+   * ground that no imagery covered, in whole percent; "under 1 %" for a few pixels, so that it is
+   * never 0 % while some are grey; "no ground" for a frame of sky only.
+   */
+  static String withoutImagery(int missing, int ground) {
+    if (ground <= 0) {
+      return "no ground";
+    }
+    if (missing <= 0) {
+      return "0 %";
+    }
+    long percent = Math.round(100.0 * Math.min(missing, ground) / ground);
+    return percent < 1 ? "under 1 %" : percent + " %";
+  }
+
   /** One run's state: only this task touches it. */
   private final class Loop {
     private final ComputeContext<TaskItem> task;
@@ -113,7 +129,13 @@ final class RenderTask implements ComputeTask<TaskItem> {
     private long encoderDropped;
     private long encoded;
     private long muxed;
+    /** Frames whose ground had no imagery at all: a grey picture (criterion 29; M11 F1). */
     private long noImagery;
+    /** Frames with imagery on part of their ground, and none on the rest (M11 F1). */
+    private long partImagery;
+    /** The last frame's ground pixels and those of them without imagery (M11 F1); no frame yet: 0 and 0. */
+    private int lastGround;
+    private int lastMissing;
     private long lastReport = System.nanoTime();
 
     Loop(ComputeContext<TaskItem> task) {
@@ -325,6 +347,7 @@ final class RenderTask implements ComputeTask<TaskItem> {
       Degrader.Settings degraded = link.degraded();
       long start = System.nanoTime();
       int missing;
+      int ground;
       ModelRaster.Scene scene = f.models().isEmpty() || meshes.isEmpty() ? null : new ModelRaster.Scene(f.models(), meshes, terrain, GroundFallback.SEA_LEVEL.height(), f.softness());
       ModelRaster.Result drawn = ModelRaster.Result.NONE;
       if (degraded != null) {
@@ -340,9 +363,11 @@ final class RenderTask implements ComputeTask<TaskItem> {
         } else {
           missing = d.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, link.bilinear(), degraded, out);
         }
+        ground = d.groundPixels();
       } else {
         Renderer.Options options = new Renderer.Options(link.bilinear(), link.haze());
         missing = r.render(pose, terrain, GroundFallback.SEA_LEVEL, imagery, wms, options, out);
+        ground = r.groundPixels();
         if (scene != null) { // the ground, then the models (function 41)
           long modelStart = System.nanoTime();
           ModelRaster m = models;
@@ -368,10 +393,18 @@ final class RenderTask implements ComputeTask<TaskItem> {
       }
       rendered++;
       task.count("rendered", 1);
-      if (missing > 0) {
+      // M11 F1 (owner, in PCA-fmv's session, 2026-12-07): "no imagery" only for a frame whose ground
+      // has none at all; one with imagery on part of it is "part without imagery", as an oblique view
+      // reaching past the imagery is (the ITA's RC1 phase 4: 1 731 of about 2 600 frames before)
+      if (ground > 0 && missing >= ground) {
         noImagery++;
         task.count("no imagery", 1);
+      } else if (missing > 0) {
+        partImagery++;
+        task.count("part without imagery", 1);
       }
+      lastGround = ground;
+      lastMissing = missing;
       renderTimes.addLast(new long[] {start, took});
       while (!renderTimes.isEmpty() && start - renderTimes.peekFirst()[0] > RENDER_WINDOW.toNanos()) {
         renderTimes.removeFirst();
@@ -477,6 +510,9 @@ final class RenderTask implements ComputeTask<TaskItem> {
         task.detail("render time (median, 10 s)", String.format(Locale.ROOT, "%.1f ms", ms));
       }
       task.detail("waiting to load", Integer.toString(loading.size()));
+      if (rendered > 0) {
+        task.detail("ground without imagery (last frame)", withoutImagery(lastMissing, lastGround));
+      }
       if (overlays > 0) {
         task.detail("overlay time (mean)", String.format(Locale.ROOT, "%.2f ms", overlayNanos / 1e6 / overlays));
       }
@@ -484,7 +520,8 @@ final class RenderTask implements ComputeTask<TaskItem> {
         task.detail("models time (median, 10 s)", String.format(Locale.ROOT, "%.1f ms", median(modelTimes)));
         task.detail("models in the last frame", Integer.toString(modelsLastFrame));
       }
-      task.send(worker, new OutputMsg.Rendered(link, rendered, late, encoderDropped, encoded, muxed, noImagery, ms, bitErrorEvents, bitErrorBlocks));
+      task.send(worker, new OutputMsg.Rendered(link, rendered, late, encoderDropped, encoded, muxed, noImagery, partImagery, ms, bitErrorEvents,
+          bitErrorBlocks));
     }
 
     private double median() {

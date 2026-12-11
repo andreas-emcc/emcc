@@ -15,9 +15,9 @@ const webSdk = join(here, '..', '..', '..', 'web', 'plugin-sdk');
 const settingsForm = () => import(pathToFileURL(join(webSdk, 'src', 'settings-form.ts')).href);
 const links = manifest.settings.properties.links;
 
-test('T-204: the manifest needs SDK 1.9.0, has the icon Radio, and the SDK\'s check finds nothing in the settings', async () => {
+test('T-204: the manifest needs SDK 1.12.0, has the icon Radio, and the SDK\'s check finds nothing in the settings', async () => {
   const { settingsHintsProblem, pluginIcon, PLUGIN_ICONS } = await settingsForm();
-  assert.equal(manifest.sdkVersion, '^1.9.0');
+  assert.equal(manifest.sdkVersion, '^1.12.0');
   assert.equal(manifest.icon, 'Radio', 'sdk-v1.md part D suggests Radio for cot');
   assert.ok(Object.hasOwn(PLUGIN_ICONS, manifest.icon) && pluginIcon(manifest.icon) !== null);
   assert.equal(settingsHintsProblem(manifest.settings), null);

@@ -140,8 +140,10 @@ export function makeRunFolders(prefix = 'emc2-ita-', parent = runFoldersParent()
  * `https: true` is for a server whose emcc folder holds an HTTPS certificate (lib/test-ca.mjs, ADR-0061):
  * its `baseUrl` is then `https://`, which the test processes trust through run.mjs's NODE_EXTRA_CA_CERTS.
  * `port` fixes the server's port (default 0: the server chooses one).
+ * `address` is the address it listens on (default 127.0.0.1; `0.0.0.0` for a test that calls it from this
+ * computer's LAN address, as another computer would). `baseUrl` stays on 127.0.0.1.
  */
-export async function startServer({ dataDir, pluginsDir, logFile, extraArgs = [], env = {}, login = false, https = false, port: fixedPort = 0, signal }) {
+export async function startServer({ dataDir, pluginsDir, logFile, extraArgs = [], env = {}, login = false, https = false, port: fixedPort = 0, address = '127.0.0.1', signal }) {
   if (!existsSync(jarPath)) {
     throw new Error(`no server jar at ${jarPath} (build first)`);
   }
@@ -151,13 +153,19 @@ export async function startServer({ dataDir, pluginsDir, logFile, extraArgs = []
     ...(login ? [] : ['-Dspring.profiles.active=dev']),
     '-jar',
     jarPath,
-    '--server.address=127.0.0.1',
+    `--server.address=${address}`,
     `--server.port=${fixedPort}`,
     `--emc2.web.root=${webRoot}`,
     `--emc2.data.directory=${dataDir}`,
     `--emc2.plugins.directory=${pluginsDir}`,
     ...extraArgs,
   ];
+  // T2 (run.mjs --picture-store postgresql): every server keeps its picture in E1, in a schema of its data
+  // folder's own, unless the test chose a store itself or its file tests the file store (fileStoreOnly).
+  if (process.env.EMC2_ITA_PICTURE_STORE === 'postgresql' && process.env.EMC2_ITA_FILE_STORE_ONLY !== '1' && !extraArgs.some((a) => a.startsWith('--emc2.picture.store='))) {
+    const { pictureArgs, storeSchemaOf } = await import('./postgres.mjs');
+    args.push(...pictureArgs(dataDir, { schema: storeSchemaOf(dataDir) }));
+  }
   const emccFolder = emccFolderOf(dataDir);
   const child = spawnGroup(javaCommand, args, { cwd: emccFolder, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   register(child, logFile, dataDir);

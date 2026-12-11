@@ -710,6 +710,100 @@ body,
   margin-top: 8px;
 }
 
+/*
+ * Settings › Certificates, the import form (ui/settings/CertificateImportForm.tsx): its fields one under another a
+ * padding apart; each store a group in a Border frame with a heading-case legend, as a settings group's head; the
+ * check's result as label and value pairs; the file inputs' button as the SDK's Button.
+ */
+.settings-certificate-import > .emc2-field,
+.settings-certificate-import > .emc2-notice,
+.settings-certificate-import > .emc2-checkbox,
+.settings-certificate-import > .settings-certificate-checked {
+  margin: var(--emc2-space-padding) 0 0;
+}
+
+.settings-certificate-store {
+  margin: var(--emc2-space-padding) 0 0;
+  padding: var(--emc2-space-gap) var(--emc2-space-padding) var(--emc2-space-padding);
+  border: 1px solid var(--emc2-color-border);
+  border-radius: var(--emc2-radius);
+}
+
+.settings-certificate-store > legend {
+  padding: 0 var(--emc2-space-gap);
+  color: var(--emc2-color-muted);
+  font-family: var(--emc2-font-heading);
+  font-size: var(--emc2-size-text-small);
+  font-weight: var(--emc2-heading-weight);
+  letter-spacing: var(--emc2-heading-letter-spacing);
+  text-transform: var(--emc2-heading-case);
+}
+
+.settings-certificate-store > .emc2-field + .emc2-field {
+  margin-top: var(--emc2-space-padding);
+}
+
+.settings-certificate-import input[type='file'] {
+  color: var(--emc2-color-text);
+  font: inherit;
+}
+
+.settings-certificate-import input[type='file']::file-selector-button {
+  margin: 0 var(--emc2-space-gap) 0 0;
+  padding: calc((var(--emc2-size-field) - 2px - 1lh) / 2) var(--emc2-space-padding);
+  border: 1px solid var(--emc2-color-field-border);
+  border-radius: var(--emc2-radius-control);
+  background: var(--emc2-color-panel);
+  color: var(--emc2-color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-certificate-import input[type='file']:not(:disabled)::file-selector-button:hover {
+  background: color-mix(in srgb, var(--emc2-color-panel) 92%, var(--emc2-color-text));
+}
+
+.settings-certificate-import input[type='file']:disabled {
+  color: var(--emc2-color-muted);
+}
+
+.settings-certificate-import input[type='file']:disabled::file-selector-button {
+  color: var(--emc2-color-muted);
+  cursor: default;
+}
+
+.settings-certificate-import input[type='file']:focus-visible {
+  outline: var(--emc2-focus-width) solid var(--emc2-focus-color);
+  outline-offset: var(--emc2-focus-offset);
+}
+
+.settings-certificate-checked dl {
+  margin: 0;
+}
+
+/* Each label as a field's label in the look (its font, case and spacing), so the result reads as the fields do. */
+.settings-certificate-checked dt {
+  margin: var(--emc2-space-gap) 0 0;
+  color: var(--emc2-color-muted);
+  font-family: var(--emc2-font-label);
+  font-size: var(--emc2-size-text-small);
+  font-weight: var(--emc2-label-weight);
+  letter-spacing: var(--emc2-label-letter-spacing);
+  text-transform: var(--emc2-label-case);
+}
+
+.settings-certificate-checked dt:first-child {
+  margin-top: 0;
+}
+
+.settings-certificate-checked dd {
+  margin: 0;
+}
+
+.settings-certificate-checked > .emc2-notice {
+  margin: var(--emc2-space-gap) 0 0;
+}
+
 .settings-id {
   font-weight: normal;
   font-size: 0.85rem;

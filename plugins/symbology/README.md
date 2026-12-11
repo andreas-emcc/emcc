@@ -62,6 +62,7 @@ From M5 (brief functions 7 to 10, ADR-0043) the service draws APP-6 tactical gra
   - **Obstacles and obstructions** (table 8-17) are green, `#00FF00`, whatever their identity (8.1.4.3). mil-sym-ts draws most of them green already. emcc also makes the crossings green (bridge or gap, assault crossing, fords, safe lane or gap, ferry, raft site) and the overhead wire (identity colours, or purple in APP-6E). The obstacle bypasses keep the identity colours, as do the field fortifications of table 8-18 (owner, 2026-11-16).
   - **CBRN contaminated areas** (2717–2720) are hatched in yellow, `#FFFF00` (8.1.4.4). Their outline and icon keep the identity colour.
   - The same rules apply to APP-6D graphics. Neutral and unknown control measures stay green and yellow, mil-sym-ts's own.
+  - **Blue friendly control measures on request** (SDK 1.9.0, CR-0048 section 6; 8.1.4.1): with `friendlyColour: 'blue'` in the request, which the caller takes from `ctx.display.friendlyGraphicColour`, a friend's or assumed friend's black lines, fills, texts and icons are drawn `#0060FF` (`FRIENDLY_GRAPHIC_BLUE`). Obstacles stay green, CBRN hatching yellow, and other colours stay, such as a line of contact's red side. Without it, or with `'black'`, they are black. The service keeps no graphic cache, and each request is answered with its own colour; a caller that keeps renderings keys them on `friendlyColour`.
 - **Images inside graphics** (M6, SDK 1.5.0 part 2, brief function 15): for 21 graphics (14 in APP-6D: 270706, 270707, 270800, 270801, 270900, 270901, 271700, 271701, 271800, 271801, 271900, 272000, 272001, 290101; 7 in APP-6E: 271700 to 272001; the mined areas, dummy and dynamic minefields, the mine line, and the biological, chemical, nuclear and radiological contaminated areas) mil-sym-ts's result holds image points. The worker hands each over as a `GraphicImage`: the point as `position`, mil-sym-ts's `image` as `svg` unchanged (a base64 SVG data URI), its `rotation` as `angle`, and the SVG's own `width` and `height` (from its root element, else its `viewBox`), read as text in the worker. mil-sym-ts's `anchorPoint` and offsets are not used. An image that is not an SVG data URI, or whose size cannot be read, is left out, and the graphic still draws. A graphic without image points has no `images`. The images are strings, so they are copied, not transferred; they refer to nothing outside themselves (a test).
 - **Refusals** (`ok: false`): mil-sym-ts's error, NaN in its result, a point count outside the catalogue's, a missing required amplifier, APP-6B, a code outside the catalogue, an empty view, and `timeout`.
 - **The timeout** (`graphicTimeoutSeconds`) counts from when mil-sym-ts has loaded; loading itself may take up to 60 s. A request that times out ends the worker, so that the next request draws in a new one; the other requests that worker held resolve with `timeout` too.
@@ -144,12 +145,14 @@ From M5 (brief functions 7 to 10, ADR-0043) the service draws APP-6 tactical gra
 | ELLIPSE1 | 3 | 3 | Ellipse/Circle | points MultiPoint | 1. the centre | distances, azimuths |
 | RECTANGULAR1 | 19 | 19 | Rectangle, Rectangular | area LineString | 1. the middle of one side<br>2. the middle of the opposite side | distances |
 | RECTANGULAR2 | 1 | 1 | Rectangular Target | points MultiPoint | 1. the centre | distances, azimuths |
-| RECTANGULAR3 | 1 | 1 | Rectangular Target - Single Target, Rectangular Target - Single Target (AEGIS ONLY) | area LineString | 1. the centre<br>2. the orientation of the rectangle | distances |
+| RECTANGULAR3 | 1 | 1 | Rectangular Target - Single Target, Rectangular Target - Single Target (AEGIS ONLY) | area LineString | 1. the middle of one side<br>2. the middle of the opposite side | distances |
 | CIRCULAR1 | 19 | 18 | No Attack (NOTACK) Zone, Circular | points MultiPoint | 1. the centre | distances |
 | CIRCULAR2 | 1 | 1 | Weapon/Sensor Range fan, Circular | points MultiPoint | 1. the weapon or sensor | distances |
 | ARC1 | 1 | 1 | Weapon/Sensor Range fan, Sector | points MultiPoint | 1. the weapon or sensor | distances, azimuths |
 
-Doubtful texts: **LINE50** (Escort) has no description in mil-sym-ts; its three points are a guess from the drawing. **RECTANGULAR3** (Rectangular Target – Single Target) is described with one point, but the lookup asks for two; the second is a guess (the orientation). **LINE26** and **LINE27** describe their three- and four-point forms in one text each.
+Doubtful texts: **LINE50** (Escort) has no description in mil-sym-ts; its three points are a guess from the drawing. **LINE26** and **LINE27** describe their three- and four-point forms in one text each.
+
+**RECTANGULAR3, checked by drawing it** (MCA, 2026-12-11; the text was a guess before): in APP-6D, as RECTANGULAR1, the two points are the middles of the rectangle's two ends, so it runs from point 1 to point 2 and turns with them. AM's first value is its width; a second value is ignored. APP-6E's variant (AEGIS ONLY) is drawn by mil-sym-ts as the straight line between the two points, whatever AM. Both need one AM value; mil-sym-ts draws neither without it (tests in `graphics-render.test.ts`).
 
 ## Vessel symbols
 
@@ -212,6 +215,16 @@ None. milsymbol and mil-sym-ts draw locally and fetch no fonts or images; the wo
 
 - milsymbol 3.0.4: MIT.
 - mil-sym-ts 2.10.9: Apache-2.0, shipped unmodified in the worker's file. One deprecated function in it, `mdlGeodesic.IntersectLines`, carries a note that it is under the Creative Commons Attribution 3.0 Unported licence, with no author named; CR-0029 allows it. Both belong in the third-party notices (the MCA's notices file).
+
+## Deviations
+
+Where emcc draws differently from the standard on purpose. Users read them in the Administrators Manual's section "Deviations" (the UDA's).
+
+- **APP-6D linear targets with three or more points** (owner APV B, 2026-12-08): Linear Target and Linear Smoke Target (`25 240701`, `240702`) take two points in APP-6D: mil-sym-ts's LINE5, the line's ends. APP-6 E V2's text also says two. With three or more points, an APP-6D one is drawn by APP-6E's rule, mil-sym-ts's LINE1 for two or more points, as an external system's NVG files draw them. The renderer gets version 16, and the stored SIDC is unchanged.
+  - Two points are drawn by APP-6D's rule, and one point is refused.
+  - Other APP-6D LINE5 graphics, such as Final Protective Fire (`240703`), keep two points.
+  - The APP-6D catalogue still says two points, so emcc's own tools (draw-tactical) place them as APP-6D says. Only data from elsewhere, such as NVG files, has three or more.
+  - mil-sym-ts is unmodified; `drawnStandard` in `web/src/graphics/render.ts` chooses the rule, and `graphics-render.test.ts` tests it.
 
 ## Known limits
 

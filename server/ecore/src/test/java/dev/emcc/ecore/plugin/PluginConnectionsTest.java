@@ -301,6 +301,28 @@ class PluginConnectionsTest {
 
   @org.junit.jupiter.api.io.TempDir java.nio.file.Path keys;
 
+  @Test
+  void keyedSha256UsesTheNamedKeyAndAMissingOneFailsTheTasksStart() throws Exception {
+    String key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    PluginConnections withKeys = new PluginConnections("cot", runtime, engine,
+        ListenerConfig.DEFAULT.withSigningKeys(SigningKeys.of(java.util.Map.of("uav-1", key), e -> { })));
+    LinkedBlockingQueue<String> results = new LinkedBlockingQueue<>();
+    withKeys.start(ConnectionSpec.of("mavlink", Update.class), () -> task -> {
+      results.add(java.util.HexFormat.of().formatHex(task.keyedSha256("uav-1", "MAVLink".getBytes(java.nio.charset.StandardCharsets.US_ASCII))));
+      try {
+        task.keyedSha256("uav-2", new byte[0]);
+        results.add("accepted");
+      } catch (IllegalArgumentException e) {
+        results.add("refused: " + e.getMessage());
+      }
+      task.take();
+    });
+
+    assertThat(results.poll(10, TimeUnit.SECONDS)).as("as SigningKeysTest's value, through the SDK's TaskContext")
+        .isEqualTo("ec40b60e6cc4d3e0f80ea0159be8688f829dee018190f1f936e9d2ac7a219c0a");
+    assertThat(results.poll(10, TimeUnit.SECONDS)).isEqualTo("refused: no signing key uav-2 (emc2.keys.uav-2.secret in settings/credentials/key-uav-2.properties)");
+  }
+
   private void keytool(String... args) throws IOException, InterruptedException {
     String exe = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
     List<String> command = new ArrayList<>(List.of(exe));

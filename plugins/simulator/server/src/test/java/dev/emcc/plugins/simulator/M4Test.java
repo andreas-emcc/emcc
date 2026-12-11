@@ -53,6 +53,16 @@ class M4Test {
   }
 
   @Test
+  @DisplayName("Criterion 93: the first layer's id is a version 7 UUID (variant 10), so it sorts by creation")
+  void theFirstLayersIdIsVersion7() {
+    FakePluginContext ctx = context();
+    start(ctx);
+    UUID id = simulationLayers(ctx).getFirst().id();
+    assertThat(id.version()).isEqualTo(7);
+    assertThat(id.variant()).isEqualTo(2); // the bits 10
+  }
+
+  @Test
   @DisplayName("Criterion 27: with a Simulation layer, a start creates none; one deleted while running is not made again until the next start")
   void noSecondLayer() {
     FakePluginContext ctx = context();

@@ -132,4 +132,44 @@ class WmsViewTest {
     double dy = Math.max(0, Math.max(s.minY() - xy[1], xy[1] - s.maxY()));
     return Math.hypot(dx, dy);
   }
+
+  // ------------------------------------------------------------------- M11, EPSG:3857 (function 47)
+
+  @Test
+  void epsg3857sRoundIsTwoKilometresOnTheLevelOfItsLatitudeAndNeverMixesLevels() {
+    WmsView view = new WmsView(new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1));
+    WmsView.Plan plan = view.aim(LON, LAT, null, Long.MAX_VALUE);
+    assertThat(view.outside()).isFalse();
+    // about π × 2 km² over tiles of about 283 m of ground at 62.4° N (611 m of the projection)
+    assertThat(plan.add().size()).isBetween(150, 230);
+    assertThat(plan.add()).allSatisfy(t -> {
+      assertThat(t.key()).startsWith("wms-tile-cache.3857-z16-");
+      assertThat(t.grid().level()).isEqualTo(16);
+    });
+    double[] xy = new double[2];
+    plan.add().get(0).grid().project(LON, LAT, xy);
+    ImagerySet.TileSpec first = plan.add().get(0).spec();
+    assertThat(xy[0]).isBetween(first.minX(), first.maxX());
+    assertThat(xy[1]).isBetween(first.minY(), first.maxY());
+
+    // W6: far south a round plans on the level there, and drops the old one's tiles
+    WmsView.Plan south = view.aim(LON, 10, null, Long.MAX_VALUE);
+    assertThat(south.add()).isNotEmpty().allSatisfy(t -> assertThat(t.grid().level()).isEqualTo(17));
+    assertThat(south.drop()).hasSize(plan.add().size());
+  }
+
+  @Test
+  void criterion72BeyondTheEdgeNothingIsPlannedAndTheViewSaysItIsOutside() {
+    WmsView view = new WmsView(new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1));
+    WmsView.Plan near = view.aim(LON, 85.0, null, Long.MAX_VALUE);
+    assertThat(near.add()).isNotEmpty(); // within the edge, the round is cut at row 0
+    assertThat(near.add()).allSatisfy(t -> assertThat(t.row()).isGreaterThanOrEqualTo(0));
+    WmsView.Plan far = view.aim(LON, 86, null, Long.MAX_VALUE);
+    assertThat(view.outside()).isTrue();
+    assertThat(far.add()).isEmpty();
+    assertThat(far.order()).isEmpty();
+    assertThat(far.drop()).hasSize(near.add().size());
+    view.aim(LON, LAT, null, Long.MAX_VALUE);
+    assertThat(view.outside()).isFalse();
+  }
 }

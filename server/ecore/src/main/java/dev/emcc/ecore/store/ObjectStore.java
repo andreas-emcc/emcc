@@ -76,6 +76,8 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
 
   private static final Logger LOG = LoggerFactory.getLogger(ObjectStore.class);
   private static final int MAX_MESSAGE = 1024;
+  /** ADR-0068 point 9: no details, and no fault of the requester's. */
+  static final String UNAVAILABLE = "the picture cannot be saved now: its database is away; try again later";
   /** A rejection detail's longest path and problem ({@code change-rejection.schema.json}). */
   static final int MAX_DETAIL = 512;
   static final String NOT_ONLY_MOVED = "an update that is not saved may change only the geometry, the time, and the "
@@ -91,6 +93,8 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
   private final DeclaredFields declaredFields;
   private final Workspaces workspaces;
   private final StoreCounts counts;
+  /** Whether saved changes are refused: the picture's store is past its limit (C4). */
+  private boolean unavailable;
 
   public ObjectStore(PictureState state, WorkerRuntime runtime, Clock clock, DataTypes dataTypes) {
     this(state, runtime, clock, dataTypes, new StoreCounts());
@@ -131,6 +135,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
   public void handle(StoreMsg message, HandlerContext<StoreMsg> context) {
     switch (message) {
       case StoreMsg.Apply apply -> apply.replyTo().reply(apply(apply.request(), apply.requester(), apply.notSaved()));
+      case StoreMsg.Availability availability -> unavailable = !availability.available();
       case StoreMsg.GetSnapshot get -> get.replyTo().reply(state.snapshot());
       case StoreMsg.GetArea get -> get.replyTo().reply(area(get.area(), get.objects(), get.workspaces()));
       case StoreMsg.GetObjects get -> get.replyTo().reply(objects(get.ids(), get.workspaces()));
@@ -330,8 +335,9 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       ChangeOutcome hidden = requester instanceof Requester.User user ? hidden(request, user, now) : null;
       String refusal = hidden != null ? null : refusal(request, requester, workspace);
       outcome = hidden != null ? hidden
-          : refusal == null ? decide(request, requester, now)
-          : reject(request, ChangeRejection.Code.PERMISSION_DENIED, refusal, List.of(), now);
+          : refusal != null ? reject(request, ChangeRejection.Code.PERMISSION_DENIED, refusal, List.of(), now)
+          : unavailable && !notSaved ? reject(request, ChangeRejection.Code.STORE_UNAVAILABLE, UNAVAILABLE, List.of(), now)
+          : decide(request, requester, now);
       if (notSaved && outcome instanceof ChangeOutcome.Applied && !request.fields().isEmpty()) {
         outcome = invalid(request, "/fields", NOT_SAVED_FIELDS, now);
       } else if (notSaved && outcome instanceof ChangeOutcome.Applied applied && !onlyMoved(applied.event())) {

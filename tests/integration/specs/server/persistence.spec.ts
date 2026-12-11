@@ -2,7 +2,10 @@
 import { expect, test } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stopOwnServer, withOwnServers } from '../../lib/own-server';
+import { fileStoreOnly, stopOwnServer, withOwnServers } from '../../lib/own-server';
+
+// A test of the file store (the journal on disk): its servers stay on it under run.mjs --picture-store postgresql (T2).
+fileStoreOnly();
 
 // T-012, T-025: the object store seeds the "Drawing" layer into an empty store and the file
 // persistence journals it; a restart on the same data folder loads it and seeds nothing.

@@ -406,6 +406,11 @@ body,
   min-width: 0;
 }
 
+/* A long settings key in a note breaks inside the tile (the UXA's U1, M11). */
+.monitor-tile-note {
+  overflow-wrap: anywhere;
+}
+
 .monitor-meter {
   width: 100%;
 }
@@ -575,8 +580,15 @@ body,
 }
 
 .field-check .field-help,
-.field-check .field-problem {
+.field-check .field-help-line,
+.field-check .field-problem,
+.field-check .field-more {
   grid-column: 2;
+}
+
+/* The checkbox stays its own size next to its label, however wide the help line (the UXA's U1, M11). */
+.field-check input[type='checkbox'] {
+  justify-self: start;
 }
 
 .field input[type='text'],
@@ -802,6 +814,38 @@ body,
 
 .settings-table-scroll :is(th, td) {
   vertical-align: middle;
+}
+
+/* Owner AQI (M11): Settings › Certificates; its look is in shell-look.css (UXA). */
+.settings-certificates {
+  max-width: 960px;
+}
+
+.settings-certificate-details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.settings-certificate-details dd {
+  overflow-wrap: anywhere;
+}
+
+/* The import's check (CR-0064): its label/value pairs in two columns, one column below 760 px (UXA's suggestion);
+   on the baseline, so a label with a top margin in the look stays level with its value. */
+.settings-certificate-checked dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.settings-certificate-checked dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .settings-certificate-checked dl {
+    display: block;
+  }
 }
 
 .settings-time {

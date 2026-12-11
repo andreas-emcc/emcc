@@ -1020,42 +1020,71 @@ await step("Simulation: a route, a track on it, run it", async () => {
   await wait(1000);
 });
 
-// ---------- M5: scenarios: export, and the box that import opens (nothing is imported) ----------
-await step("Simulation: export and import a scenario", async () => {
+// ---------- M5, M11: a simulation: export, and the box that import opens (a small import for the progress picture) ----------
+await step("Simulation: export and import a simulation", async () => {
   await p.getByRole("tab", { name: "Simulation" }).click();
   await wait(1500);
-  // Since M7 the two buttons are in the top bar: the Scenario button opens a menu (T-152).
-  const scenarioMenu = async () => {
-    await btn("Scenario", { exact: true }).click();
+  // Since M7 the two buttons are in the top bar: the Simulation button opens a menu (T-152); since M11 it is called Simulation, not Scenario.
+  const simMenu = async () => {
+    await btn("Simulation", { exact: true }).click();
     await wait(500);
   };
-  const imp = () => p.getByRole("menuitem", { name: /^Import scenario/ });
-  await scenarioMenu();
+  const imp = () => p.getByRole("menuitem", { name: /^Import simulation/ });
+  await simMenu();
   if (await imp().isDisabled()) {
     await p.keyboard.press("Escape");
     await btn(/^Pause all/).first().click().catch(() => {});
     await wait(1500);
-    await scenarioMenu();
+    await simMenu();
   }
-  await must(imp().isEnabled(), "Import scenario is off although the simulation is reset");
-  await shot("sim-scenario-menu", pad(await boxOf(p.getByRole("menu", { name: "Scenario" })), 40));
-  await p.getByRole("menuitem", { name: /^Export scenario/ }).click();
+  await must(imp().isEnabled(), "Import simulation is off although the simulation is reset");
+  await shot("sim-scenario-menu", pad(await boxOf(p.getByRole("menu", { name: "Simulation" })), 40));
+  await p.getByRole("menuitem", { name: /^Export simulation/ }).click();
   await wait(600);
   const d1 = dlg();
-  await must(d1.getByText("Scenario name").isVisible(), "the Export scenario box has no name field");
+  await must(d1.getByText("Simulation name").isVisible(), "the Export simulation box has no name field");
   await shot("sim-scenario-export", pad(await boxOf(d1.locator(".emc2-dialog")), 10));
   const [dl] = await Promise.all([p.waitForEvent("download"), d1.getByRole("button", { name: "Export", exact: true }).click()]);
-  await must(Promise.resolve(dl.suggestedFilename() === "Scenario.emcc-scenario.json"), "the file is named " + dl.suggestedFilename());
-  const file = path.join(SRC, "x-scenario.tmp.json");
+  await must(Promise.resolve(dl.suggestedFilename() === "Simulation.emcc-simulation.json"), "the file is named " + dl.suggestedFilename());
+  const file = path.join(SRC, "x-simulation.tmp.json");
   await dl.saveAs(file);
-  await scenarioMenu();
+  await simMenu();
   const [fc] = await Promise.all([p.waitForEvent("filechooser"), imp().click()]);
   await fc.setFiles(file);
   await wait(1200);
   const d2 = dlg();
-  await must(d2.getByText(/layer and \d+ objects?/).isVisible(), "the Import scenario box does not say what the file holds");
+  await must(d2.getByText(/layer and \d+ objects?/).isVisible(), "the Import simulation box does not say what the file holds");
   await shot("sim-scenario-import", pad(await boxOf(d2.locator(".emc2-dialog")), 10));
   await d2.getByRole("button", { name: "Cancel" }).click();
+  fs.rmSync(file, { force: true });
+  await wait(500);
+});
+
+// ---------- M11: the import's progress: every request waits a little, so that the box can be seen while it runs ----------
+await step("Simulation: the import in progress", async () => {
+  await p.getByRole("tab", { name: "Simulation" }).click();
+  await wait(1500);
+  await btn("Simulation", { exact: true }).click();
+  await wait(400);
+  const [dl] = await Promise.all([p.waitForEvent("download"), p.getByRole("menuitem", { name: /^Export simulation/ }).click().then(() => wait(600)).then(() => dlg().getByRole("button", { name: "Export", exact: true }).click())]);
+  const file = path.join(SRC, "x-simulation2.tmp.json");
+  await dl.saveAs(file);
+  await btn("Simulation", { exact: true }).click();
+  await wait(400);
+  const [fc] = await Promise.all([p.waitForEvent("filechooser"), p.getByRole("menuitem", { name: /^Import simulation/ }).click()]);
+  await fc.setFiles(file);
+  await wait(1200);
+  const d = dlg();
+  await d.getByLabel(/As new|Merge/).first().selectOption({ label: "Merge" }).catch(() => {});
+  await p.route("**/api/**", async (route) => {
+    if (route.request().method() !== "GET") await new Promise((r) => setTimeout(r, 4000));
+    await route.continue();
+  });
+  await d.getByRole("button", { name: "Import", exact: true }).click();
+  await wait(1500);
+  await shot("sim-import-progress", pad(await boxOf(dlg()), 10));
+  await p.unroute("**/api/**");
+  await d.getByRole("button", { name: "Close" }).click({ timeout: 90000 }); // enabled again when the import has ended
   fs.rmSync(file, { force: true });
   await wait(500);
 });
@@ -1517,7 +1546,7 @@ await step("Settings: the categories", async () => {
   const names = (await p.locator(".settings-list-entry").allInnerTexts()).map((n) => n.split("\n")[0].trim());
   // Since M7 the list stands under six headings (T-174): Data Links, GeoMetoc, Map and Symbols, Drawing, Simulation, General.
   // Since M8 FMV is a category of Data Links, and the list has a filter over the names of the categories (T-203 part C).
-  const expect = ["ADS-B aircraft", "AIS", "Cursor on Target", "FMV", "GMTI", "NVG", "Natural Earth background", "OpenStreetMap background", "Terrain", "WMS background maps", "2D map view", "Coordinates", "Symbology", "Draw shapes", "Draw symbols", "Draw tactical graphics", "Simulator", "General", "Display", "Data types", "Layers", "Labeling", "Bookmarks", "Objects"];
+  const expect = ["ADS-B aircraft", "AIS", "Cursor on Target", "FMV", "GMTI", "NVG", "Natural Earth background", "OpenStreetMap background", "Terrain", "WMS background maps", "2D map view", "Coordinates", "Symbology", "Draw shapes", "Draw symbols", "Draw tactical graphics", "MAVLink", "Simulator", "General", "Display", "Data types", "Layers", "Labeling", "Export and import", "Certificates", "Bookmarks", "Objects"];
   const heads = await p.locator(".settings-list-heading").allInnerTexts();
   await must(heads.join("|").toLowerCase() === ["Data Links", "GeoMetoc", "Map and Symbols", "Drawing", "Simulation", "General"].join("|").toLowerCase(), "the headings are: " + heads.join(", "));
   await must(names.join("|") === expect.join("|"), "the settings categories are: " + names.join(", "));

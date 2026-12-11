@@ -23,7 +23,7 @@ export interface SelectedTrack {
 /** B5: how often the panel reads the cameras while it is mounted. */
 export const READ_EVERY_MS = 2000;
 
-export type Mode = 'trackPoint' | 'trackObject' | 'fixed' | 'sweep';
+export type Mode = 'trackPoint' | 'trackObject' | 'fixed' | 'sweep' | 'controlled';
 export type CameraState = 'running' | 'stopped' | 'platformGone' | 'platformMissing' | 'targetGone' | 'outputMissing';
 
 export const MODE_LABELS: Readonly<Record<Mode, string>> = {
@@ -31,7 +31,14 @@ export const MODE_LABELS: Readonly<Record<Mode, string>> = {
   trackObject: 'Track an object',
   fixed: 'Fixed angles',
   sweep: 'Sweep',
+  controlled: 'Controlled',
 };
+
+/** M11, function 30: the row's mode, and for Controlled whether a command has come yet. */
+export function modeLabel(c: CameraInfo): string {
+  if (c.settings.mode === 'controlled' && !c.commanded) return 'Controlled (no commands yet)';
+  return MODE_LABELS[c.settings.mode];
+}
 
 export const STATE_LABELS: Readonly<Record<CameraState, string>> = {
   running: 'Running',
@@ -112,6 +119,8 @@ export interface CameraInfo {
   readonly outputState: LinkState | null;
   /** The link's detail for its state, e.g. "No destination"; may be empty; null as `outputState`. */
   readonly outputDetail: string | null;
+  /** M11, function 30: a Controlled camera has had a command from the camera-control channel; false in the other modes. */
+  readonly commanded: boolean;
 }
 
 /** An output link's state for its senders, as its plugin set it (part U, CR-0050). */

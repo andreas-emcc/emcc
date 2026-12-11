@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { setLinks } from '../../lib/cot';
 import { direct, distance } from '../../lib/geodesy.mjs';
 import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
@@ -129,15 +129,28 @@ async function simulation(server: OwnServer, all: LiveClient): Promise<{ layerId
   return { layerId: layer.entityId, runner: runner.entityId, route: route.entityId };
 }
 
-/** The simulator's Scenario item in the top bar (T-152, function 48; from M7 instead of the Routes panel's two buttons): its menu, its file input, and its popover, which shows the import's results. */
+/**
+ * The simulator's Simulation item in the top bar (T-152, function 48; "Scenario" until M11, owner APS A): its menu, its
+ * file input, its popover (which shows a file's refusals), and an import's own dialog with its progress and, at its
+ * end, its results (M11 N2): `done(name)` waits for "Done: …", returns the dialog's text and closes it.
+ */
 function scenarioItem(page: Page) {
   return {
     choose: async (item: string) => {
-      await page.getByRole('banner').getByRole('button', { name: 'Scenario', exact: true }).click();
-      await page.getByRole('menu', { name: 'Scenario', exact: true }).getByRole('menuitem', { name: item, exact: true }).click();
+      await page.getByRole('banner').getByRole('button', { name: 'Simulation', exact: true }).click();
+      await page.getByRole('menu', { name: 'Simulation', exact: true }).getByRole('menuitem', { name: item, exact: true }).click();
     },
-    input: page.getByLabel('Scenario file', { exact: true }),
-    box: page.getByRole('dialog', { name: 'Scenario', exact: true }),
+    input: page.getByLabel('Simulation file', { exact: true }),
+    box: page.getByRole('dialog', { name: 'Simulation', exact: true }),
+    done: async (name: string, check: (dialog: Locator) => Promise<void> = async () => {}) => {
+      const dialog = page.getByRole('dialog', { name: `Import ${name}`, exact: true });
+      await expect(dialog.getByText(/^Done: \d+ created, \d+ deleted$/), `the import of ${name} at its end`).toBeVisible({ timeout: 60_000 });
+      const text = ((await dialog.textContent()) ?? '').replace(/\s+/g, ' ').trim();
+      await check(dialog);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      return text;
+    },
   };
 }
 
@@ -855,19 +868,19 @@ test('criterion 46 (with 47\'s Mission): a simulation of two routes, three track
 
       const page = await open();
       await switchTo(page, 'Simulation');
-      await scenarioItem(page).choose('Export scenario…');
-      const dialog = page.getByRole('alertdialog', { name: 'Export scenario', exact: true });
-      await dialog.getByRole('textbox', { name: 'Scenario name', exact: true }).fill('ITA scenario');
+      await scenarioItem(page).choose('Export simulation…');
+      const dialog = page.getByRole('alertdialog', { name: 'Export simulation', exact: true });
+      await dialog.getByRole('textbox', { name: 'Simulation name', exact: true }).fill('ITA scenario');
       const download = page.waitForEvent('download');
       await dialog.getByRole('button', { name: 'Export', exact: true }).click();
       const file = await download;
-      expect(file.suggestedFilename(), 'the file name').toBe('ITA scenario.emcc-scenario.json');
+      expect(file.suggestedFilename(), 'the file name').toBe('ITA scenario.emcc-simulation.json');
       fileText = readFileSync((await file.path())!, 'utf8');
       exported = JSON.parse(fileText);
       testInfo.annotations.push({ type: 'exported', description: `${fileText.length} characters` });
 
       const picture = await simulationPicture(server);
-      expect(exported, 'the format').toMatchObject({ format: 'emcc-simulator-scenario', version: 1, name: 'ITA scenario' });
+      expect(exported, 'the format').toMatchObject({ format: 'emcc-simulator-scenario', version: 2, name: 'ITA scenario' });
       expect((exported.layers as State[]).map((l) => l.id).sort(), 'every Simulation layer').toEqual(picture.layers.map((l) => l.id).sort());
       expect((exported.objects as State[]).map(nameOf).sort(), 'two routes, three tracks').toEqual(['Hawk', 'Route B', 'Runner', 'Runner route', 'TRACK B']);
       expect(exported.simulator.sensors, 'the sensor with its Mission and output').toMatchObject([{ platform: hawk.entityId, settings: { mission: 'ATO-2611-BRAVO', revisitSeconds: 7, outputs: ['gmti/vista'] } }]);
@@ -890,20 +903,20 @@ test('criterion 46 (with 47\'s Mission): a simulation of two routes, three track
 
       const page = await open();
       await switchTo(page, 'Simulation');
-      const { input, box: routes } = scenarioItem(page); // the results show in the Scenario item's popover
+      const { input, box: routes, done } = scenarioItem(page); // a file's refusals in the popover, an import's results in its own dialog (M11)
       const load = (name: string, text: string) => input.setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
 
-      // Refused before any change: a newer version, and a simulator part over 1 MiB.
-      await load('v2.emcc-scenario.json', JSON.stringify({ ...exported, version: 2 }));
-      await expect(routes).toContainText('The scenario is of version 2, made by a newer emcc; this one reads version 1');
-      await load('big.emcc-scenario.json', JSON.stringify({ ...exported, simulator: { ...exported.simulator, outputs: Array.from({ length: 25_000 }, (_, i) => `cot/link-${i}-${'x'.repeat(40)}`) } }));
-      await expect(routes).toContainText('The scenario\'s simulator part is larger than 1 MiB, the most the server takes');
+      // Refused before any change: a newer version (3, from M11; version 2 is M11's own), and a simulator part over 1 MiB.
+      await load('v3.emcc-simulation.json', JSON.stringify({ ...exported, version: 3 }));
+      await expect(routes).toContainText('The simulation file is of version 3, made by a newer emcc; this one reads up to version 2');
+      await load('big.emcc-simulation.json', JSON.stringify({ ...exported, simulator: { ...exported.simulator, outputs: Array.from({ length: 25_000 }, (_, i) => `cot/link-${i}-${'x'.repeat(40)}`) } }));
+      await expect(routes).toContainText('The simulation file\'s simulator part is larger than 1 MiB, the most the server takes');
       expect(ids(await simulationPicture(server)), 'nothing changed').toEqual(ids(before));
 
       // As new, cancelled: nothing changes.
       const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
       const question = `Delete ${count(before.layers.length, 'layer')} and ${count(before.objects.length, 'object')} of Simulation?`;
-      await load('ITA scenario.emcc-scenario.json', fileText);
+      await load('ITA scenario.emcc-simulation.json', fileText);
       let ask = page.getByRole('alertdialog', { name: 'Import ITA scenario', exact: true });
       await expect(ask).toContainText(`${count((exported.layers as State[]).length, 'layer')} and 5 objects.`);
       await expect(ask.getByRole('combobox', { name: 'Import', exact: true }).locator('option:checked')).toHaveText('As new');
@@ -915,15 +928,15 @@ test('criterion 46 (with 47\'s Mission): a simulation of two routes, three track
       expect(ids(await simulationPicture(server)), 'cancelled: nothing changed').toEqual(ids(before));
 
       // As new, confirmed: the old objects go, but the locked layer's are refused and listed.
-      await load('ITA scenario.emcc-scenario.json', fileText);
+      await load('ITA scenario.emcc-simulation.json', fileText);
       ask = page.getByRole('alertdialog', { name: 'Import ITA scenario', exact: true });
       await ask.getByRole('button', { name: 'Import', exact: true }).click();
       confirm = page.getByRole('alertdialog', { name: 'Import as new', exact: true });
       await confirm.getByRole('button', { name: 'Delete and import', exact: true }).click();
-      await expect(routes).toContainText(/Imported: \d+ layers and objects created/, { timeout: 30_000 });
-      const refused = routes.getByRole('list', { name: 'Refused' });
-      await expect(refused, 'the locked layer\'s refusal').toContainText(/lock/i);
-      testInfo.annotations.push({ type: 'as new', description: (await routes.textContent()) ?? '' });
+      const asNew = await done('ITA scenario', async (dialog) => {
+        await expect(dialog.getByRole('list', { name: 'Refused' }), 'the locked layer\'s refusal').toContainText(/lock/i);
+      });
+      testInfo.annotations.push({ type: 'as new', description: asNew });
 
       const after = await simulationPicture(server);
       expect(after.objects.filter((o) => o.id === oldTrack.entityId), 'the locked layer\'s track stays').toHaveLength(1);
@@ -961,11 +974,12 @@ test('criterion 46 (with 47\'s Mission): a simulation of two routes, three track
       expect(JSON.stringify(state), 'no old id in the simulator\'s state').not.toMatch(new RegExp([...oldIds].join('|')));
 
       // Merge: added beside, what is there kept.
-      await load('ITA scenario.emcc-scenario.json', fileText);
+      await load('ITA scenario.emcc-simulation.json', fileText);
       ask = page.getByRole('alertdialog', { name: 'Import ITA scenario', exact: true });
       await ask.getByRole('combobox', { name: 'Import', exact: true }).selectOption({ label: 'Merge' });
       await ask.getByRole('button', { name: 'Import', exact: true }).click();
       await expect(page.getByRole('alertdialog', { name: 'Import as new', exact: true }), 'merge asks nothing more').toHaveCount(0);
+      testInfo.annotations.push({ type: 'merge', description: await done('ITA scenario') });
       await expect.poll(async () => (await simulationPicture(server)).objects.length, { timeout: 30_000, message: 'merged beside' }).toBe(after.objects.length + 5);
       const merged = await simulationPicture(server);
       for (const o of after.objects) expect(merged.objects.some((m) => m.id === o.id), `${nameOf(o)} kept`).toBe(true);
@@ -1139,10 +1153,9 @@ test('a scenario file with a generic sensor (criterion 52; owner PX and Q52 B): 
       const page = await open();
       await switchTo(page, 'Simulation');
       const scenario = scenarioItem(page);
-      const routes = scenario.box; // the results show in the Scenario item's popover (T-152)
-      await scenario.choose('Export scenario…');
-      const dialog = page.getByRole('alertdialog', { name: 'Export scenario', exact: true });
-      await dialog.getByRole('textbox', { name: 'Scenario name', exact: true }).fill('ITA generic');
+      await scenario.choose('Export simulation…');
+      const dialog = page.getByRole('alertdialog', { name: 'Export simulation', exact: true });
+      await dialog.getByRole('textbox', { name: 'Simulation name', exact: true }).fill('ITA generic');
       const download = page.waitForEvent('download');
       await dialog.getByRole('button', { name: 'Export', exact: true }).click();
       const exported = JSON.parse(readFileSync((await (await download).path())!, 'utf8'));
@@ -1154,12 +1167,13 @@ test('a scenario file with a generic sensor (criterion 52; owner PX and Q52 B): 
 
       // Imported beside what is there (Merge): the rest loads, the generic sensor is listed and not loaded.
       const before = await simulationPicture(server);
-      await scenario.input.setInputFiles({ name: 'ITA generic.emcc-scenario.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+      await scenario.input.setInputFiles({ name: 'ITA generic.emcc-simulation.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
       const ask = page.getByRole('alertdialog', { name: 'Import ITA generic', exact: true });
       await ask.getByRole('combobox', { name: 'Import', exact: true }).selectOption({ label: 'Merge' });
       await ask.getByRole('button', { name: 'Import', exact: true }).click();
-      await expect(routes).toContainText('Eye: generic sensors come later; not loaded', { timeout: 30_000 });
-      testInfo.annotations.push({ type: 'after the import', description: (await routes.textContent()) ?? '' });
+      const result = await scenario.done('ITA generic');
+      testInfo.annotations.push({ type: 'after the import', description: result });
+      expect(result, 'the generic sensor listed').toContain('Eye: generic sensors come later; not loaded');
 
       await expect.poll(async () => (await simulationPicture(server)).objects.length, { timeout: 30_000, message: 'both platforms loaded' }).toBe(before.objects.length + 2);
       const fresh = (await simulationPicture(server)).objects.filter((o) => !before.objects.some((b) => b.id === o.id));

@@ -17,7 +17,7 @@ public final class Sdk {
    * is the version the plugin is built against. Equal to the web SDK's {@code SDK_VERSION} and to
    * this artifact's Maven version without {@code -SNAPSHOT} (checked by the SDK's tests).
    */
-  public static final String VERSION = "1.11.0";
+  public static final String VERSION = "1.13.0";
 
   private Sdk() {}
 }

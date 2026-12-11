@@ -94,6 +94,8 @@ public final class Renderer {
   private final float[] rowF;
   private final float[] ccolF;
   private final float[] crowF;
+  /** The last picture's ground pixels (not sky), so that its share without imagery is known (M11 F1). */
+  private int ground;
 
   /**
    * @param width the frame's width, a multiple of {@link #STEP} and of 2
@@ -137,6 +139,14 @@ public final class Renderer {
 
   public int height() {
     return height;
+  }
+
+  /**
+   * The last picture's ground pixels, the sky's left out: what {@link #render}'s pixels without
+   * imagery are a share of (M11 F1). 0 before the first picture and for a picture of sky only.
+   */
+  public int groundPixels() {
+    return ground;
   }
 
   /** The bytes of one I420 picture of this size: {@code width × height × 3 / 2}. */
@@ -276,6 +286,7 @@ public final class Renderer {
 
   private int luma(@Nullable Imagery imagery, @Nullable Imagery wms, Options options, byte[] out) {
     int missing = 0;
+    ground = 0;
     boolean bilinear = options.bilinear();
     boolean grey = options.greyHaze() > 0;
     boolean haze = options.haze() && !grey;
@@ -294,6 +305,7 @@ public final class Renderer {
           }
           continue;
         }
+        ground += STEP * STEP;
         // the fast path's layer: the set's tile if one holds the whole cell, else a WMS tile's
         Imagery layer = imagery;
         double[] lx = gx;

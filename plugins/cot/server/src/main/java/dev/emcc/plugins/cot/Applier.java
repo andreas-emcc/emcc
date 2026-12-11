@@ -24,6 +24,7 @@ import dev.emcc.sdk.model.ChangeRejection;
 import dev.emcc.sdk.model.EntityType;
 import dev.emcc.sdk.model.Extensions;
 import dev.emcc.sdk.model.ExternalRef;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
@@ -39,7 +40,6 @@ import dev.emcc.sdk.worker.Handler;
 import dev.emcc.sdk.worker.Overflow;
 import dev.emcc.sdk.worker.WorkerContext;
 import dev.emcc.sdk.worker.WorkerRef;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -103,7 +103,6 @@ final class Applier implements Handler<ApplierMsg> {
 
   private final PluginContext context;
   private final Clock clock;
-  private final SecureRandom random = new SecureRandom();
   private final OutputEngine output;
 
   private @Nullable WorkerRef<ApplierMsg> self;
@@ -489,7 +488,7 @@ final class Applier implements Handler<ApplierMsg> {
     CotEvent event = work.event();
     SecurityLabel label = labelOf(link);
     MapObjectContent content = CotMapper.toContent(event, new Placement(link.config.name(), layerId, label, null));
-    UUID id = UuidV7.next(clock.millis(), random);
+    UUID id = Ids.uuidV7(clock.millis());
     Change change = Change.createObject(id, content).withExternalRef(new ExternalRef(CotMapper.NAMESPACE, event.uid())).bySystem(work.link());
     submit(event.uid(), new UidState(Phase.CREATING, ++tickets, work), change);
   }
@@ -662,7 +661,7 @@ final class Applier implements Handler<ApplierMsg> {
     }
     double top = layers.values().stream().mapToDouble(l -> l.content().drawOrder()).max().orElse(0) + 1;
     var content = new LayerContent(name, top, true, labelOf(link), Extensions.empty());
-    UUID id = UuidV7.next(clock.millis(), random);
+    UUID id = Ids.uuidV7(clock.millis());
     long ticket = ++tickets;
     layersInMaking.put(name, ticket);
     context.store().submit(Change.createLayer(id, content).bySystem(link.config.name()), SUBMIT_TIMEOUT, Objects.requireNonNull(self),

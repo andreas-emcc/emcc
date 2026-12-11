@@ -1,7 +1,9 @@
 package dev.emcc.plugins.uavsimulation;
 
+import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.json.JsonValue;
+import dev.emcc.sdk.testkit.FakePluginContext;
 import dev.emcc.sdk.testkit.TestJson;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -50,6 +52,32 @@ final class Manifest {
       defaults.put(name, value);
     });
     return defaults.build();
+  }
+
+  /**
+   * Declares the manifest's {@code channelKinds} to the fake channels, as ECore does from the manifest
+   * (M11, function 26), so the plugin's own channel takes its kind and items are checked by its schema.
+   * Returns the context.
+   */
+  static FakePluginContext withKinds(FakePluginContext ctx) {
+    String id = id();
+    if (read().get("channelKinds") instanceof JsonArray kinds) {
+      for (JsonValue k : kinds.values()) {
+        JsonObject kind = (JsonObject) k;
+        ctx.channels().declare(id + "." + kind.getString("name"), kind.getObject("payload"));
+      }
+    }
+    return ctx;
+  }
+
+  /** The schema of the manifest's channel kind {@code name}. */
+  static JsonObject kindSchema(String name) {
+    for (JsonValue k : ((JsonArray) read().get("channelKinds")).values()) {
+      if (((JsonObject) k).getString("name").equals(name)) {
+        return ((JsonObject) k).getObject("payload");
+      }
+    }
+    throw new IllegalArgumentException("no channel kind " + name);
   }
 
   static Path pluginFolder() {

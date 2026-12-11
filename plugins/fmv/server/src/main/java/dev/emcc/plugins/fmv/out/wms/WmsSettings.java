@@ -18,6 +18,10 @@ import org.jspecify.annotations.Nullable;
  *
  * @param url the server's address without parameters, or {@code null}
  * @param token the name of an HTTP credential in the server's configuration, or {@code null}
+ * @param requestsAtOnce the most tile requests under way at a time, 1 to {@link #MAX_REQUESTS_AT_ONCE}
+ *     (M11, the brief's function 46)
+ * @param cacheMegabytes the cache's size in MB of 1 048 576 bytes, at least {@link #MIN_CACHE_MEGABYTES}
+ *     and with no upper limit (M11, function 48; the owner's APK B)
  */
 public record WmsSettings(
     boolean enabled,
@@ -29,10 +33,25 @@ public record WmsSettings(
     double metresPerPixel,
     @Nullable String source,
     @Nullable String licence,
-    @Nullable String token) {
+    @Nullable String token,
+    int requestsAtOnce,
+    long cacheMegabytes) {
 
-  /** The settings when there are none: off, EPSG:3006, JPEG, 256 pixels at 1 m. */
-  public static final WmsSettings OFF = new WmsSettings(false, null, null, ImagerySet.Crs.EPSG_3006, "image/jpeg", 256, 1, null, null, null);
+  /** The most requests at a time (W2): the SDK's 16 less 4 for GetCapabilities and {@code fmv}'s other calls. */
+  public static final int MAX_REQUESTS_AT_ONCE = 12;
+
+  /** The requests at a time when none are set (function 46; O7's fixed 4 before M11). */
+  public static final int DEFAULT_REQUESTS_AT_ONCE = 8;
+
+  /** The smallest cache, in MB (function 48). */
+  public static final long MIN_CACHE_MEGABYTES = 10;
+
+  /** The cache's size when none is set, in MB (W4: about M10's 9 000 small JPEG tiles). */
+  public static final long DEFAULT_CACHE_MEGABYTES = 250;
+
+  /** The settings when there are none: off, EPSG:3006, JPEG, 256 pixels at 1 m, 8 at a time, 250 MB. */
+  public static final WmsSettings OFF = new WmsSettings(false, null, null, ImagerySet.Crs.EPSG_3006, "image/jpeg", 256, 1, null, null, null,
+      DEFAULT_REQUESTS_AT_ONCE, DEFAULT_CACHE_MEGABYTES);
 
   private static final Pattern URL = Pattern.compile("https?://[^\\s?#@]+");
   private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
@@ -47,7 +66,8 @@ public record WmsSettings(
     }
     boolean enabled = w.get("enabled") instanceof JsonBoolean b && b.value();
     String url = url(text(w, "url", 2048));
-    ImagerySet.Crs crs = "EPSG:4326".equals(text(w, "crs", 16)) ? ImagerySet.Crs.EPSG_4326 : ImagerySet.Crs.EPSG_3006;
+    String crsText = text(w, "crs", 16);
+    ImagerySet.Crs crs = "EPSG:4326".equals(crsText) ? ImagerySet.Crs.EPSG_4326 : "EPSG:3857".equals(crsText) ? ImagerySet.Crs.EPSG_3857 : ImagerySet.Crs.EPSG_3006;
     String format = "image/png".equals(text(w, "format", 16)) ? "image/png" : "image/jpeg";
     int tilePixels = w.get("tilePixels") instanceof JsonNumber n && n.doubleValue() == 512 ? 512 : 256;
     double mpp = w.get("metresPerPixel") instanceof JsonNumber n && n.doubleValue() >= 0.25 && n.doubleValue() <= 10 ? n.doubleValue() : 1;
@@ -55,7 +75,36 @@ public record WmsSettings(
     if (token != null && !TOKEN.matcher(token).matches()) {
       token = null;
     }
-    return new WmsSettings(enabled, url, text(w, "layer", 256), crs, format, tilePixels, mpp, text(w, "source", 256), text(w, "licence", 256), token);
+    int atOnce = w.get("requestsAtOnce") instanceof JsonNumber n && whole(n) && n.doubleValue() >= 1 && n.doubleValue() <= MAX_REQUESTS_AT_ONCE
+        ? (int) n.doubleValue() : DEFAULT_REQUESTS_AT_ONCE;
+    long megabytes = w.get("cacheMegabytes") instanceof JsonNumber n && whole(n) && n.doubleValue() >= MIN_CACHE_MEGABYTES
+        ? (long) Math.min(n.doubleValue(), Long.MAX_VALUE / (1024 * 1024)) : DEFAULT_CACHE_MEGABYTES;
+    return new WmsSettings(enabled, url, text(w, "layer", 256), crs, format, tilePixels, mpp, text(w, "source", 256), text(w, "licence", 256), token,
+        atOnce, megabytes);
+  }
+
+  private static boolean whole(JsonNumber n) {
+    double d = n.doubleValue();
+    return !Double.isInfinite(d) && d == Math.rint(d);
+  }
+
+  /**
+   * Whether these settings fetch the same tiles from the same source as another's: all but the
+   * requests at a time and the cache's size, which apply without the views planning again (function
+   * 46: "to the next request"; function 48: "at once").
+   */
+  public boolean sameSource(WmsSettings o) {
+    return withLimits(o.requestsAtOnce, o.cacheMegabytes).equals(o);
+  }
+
+  /** These settings with other limits. */
+  public WmsSettings withLimits(int atOnce, long megabytes) {
+    return new WmsSettings(enabled, url, layer, crs, format, tilePixels, metresPerPixel, source, licence, token, atOnce, megabytes);
+  }
+
+  /** The cache's size in bytes (1 MB = 1 048 576 bytes). */
+  public long cacheBytes() {
+    return cacheMegabytes * 1024 * 1024;
   }
 
   /**

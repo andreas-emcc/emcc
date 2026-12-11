@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GraphicRenderRequest, GraphicRendering, MilSymbol, Position, SymbolService, Uuid } from '@emc2/plugin-sdk';
 import { createFakeSymbolService } from '@emc2/plugin-sdk/testing';
 import type { DrawItem } from '../../src/core/drawData.ts';
-import { contains, drawsGraphics, extentOfRing, GraphicRenderer, MAX_IN_FLIGHT, reaches, scaled, translatedParts, type GraphicView, type LonLatExtent } from '../../src/core/graphics.ts';
+import { contains, drawsGraphics, extentOfRing, GraphicRenderer, type FriendlyColour, MAX_IN_FLIGHT, reaches, scaled, translatedParts, type GraphicView, type LonLatExtent } from '../../src/core/graphics.ts';
 import { FakeClock, uuid } from '../fixtures.ts';
 
 type Graphic = Extract<DrawItem, { readonly kind: 'graphic' }>;
@@ -19,12 +19,13 @@ function setup(options: { service?: SymbolService | null; extent?: LonLatExtent 
   const clock = new FakeClock();
   const service = options.service === undefined ? createFakeSymbolService() : options.service;
   const view: GraphicView = { extent: options.extent ?? [10, 55, 20, 65], groundResolution: 1000, resolution: 1000 };
-  const state = { view: view as GraphicView | null, service };
+  const state = { view: view as GraphicView | null, service, colour: 'black' as FriendlyColour };
   const delivered: { layerId: Uuid; items: ReadonlyMap<Uuid, DrawItem> }[] = [];
   const warn = vi.fn();
   const renderer = new GraphicRenderer({
     symbols: () => state.service,
     view: () => state.view,
+    friendlyColour: () => state.colour,
     deliver: (layerId, items) => {
       delivered.push({ layerId, items });
     },
@@ -43,6 +44,30 @@ function setup(options: { service?: SymbolService | null; extent?: LonLatExtent 
 }
 
 const POINTS: Position[] = [[12, 60], [14, 61], [16, 60.5]]; // longitude ≠ latitude
+
+const BLUE = '#0060FF';
+
+/** A fake service that draws like the real one for a friendly graphic: black, or blue when the request says so. Records the requests. */
+function colouringService() {
+  const service = createFakeSymbolService();
+  const real = service.renderGraphic.bind(service);
+  const requests: GraphicRenderRequest[] = [];
+  const answers: { release: () => void }[] = [];
+  let hold = false;
+  service.renderGraphic = async (request) => {
+    requests.push(request);
+    const answer = await real(request);
+    if (!answer.ok) return answer;
+    const painted: GraphicRendering = { ...answer, lines: answer.lines.map((line) => ({ ...line, color: request.friendlyColour === 'blue' ? BLUE : '#000000' })) };
+    if (!hold) return painted;
+    return new Promise<GraphicRendering>((resolve) => {
+      answers.push({ release: () => { resolve(painted); } });
+    });
+  };
+  return { service, requests, answers, holdAnswers: () => { hold = true; } };
+}
+
+const colourOf = (item: DrawItem | undefined): string | undefined => (item?.kind === 'graphic' ? item.parts?.lines[0]?.color : undefined);
 
 describe('GraphicRenderer (brief function 29, criteria 61 to 63)', () => {
   it('asks the service for a graphic in view, and hands on the drawing in place of the marker', async () => {
@@ -208,6 +233,7 @@ describe('GraphicRenderer (brief function 29, criteria 61 to 63)', () => {
     const costly = new GraphicRenderer({
       symbols: () => createFakeSymbolService(),
       view: () => ({ extent: [10, 55, 20, 65], groundResolution: 1000, resolution: 1000 }),
+      friendlyColour: () => 'black',
       deliver: (layerId, batch) => {
         delivered.push({ layerId, items: batch });
         clock.time += 8 * batch.size;
@@ -304,5 +330,75 @@ describe('the extent of a graphic request', () => {
     const moved = translatedParts(parts, 2, 1);
     expect([...(moved.lines[0]?.coordinates ?? [])]).toEqual([12, 61, 22, 90]);
     expect(moved.labels[0]?.position).toEqual([12, 61]);
+  });
+});
+
+describe('the friendly colour of control measures (SDK 1.9.0; ctx.display.friendlyGraphicColour)', () => {
+  it('asks in the colour of the display: black while it says black, blue when it says blue', async () => {
+    const fake = colouringService();
+    const { renderer, state, deliveredItems, settle } = setup({ service: fake.service });
+    renderer.attach(graphic(1, POINTS));
+    await settle();
+    expect(fake.requests.map((r) => r.friendlyColour)).toEqual(['black']);
+    expect(colourOf(deliveredItems().at(-1))).toBe('#000000');
+    state.colour = 'blue';
+    renderer.attach(graphic(2, POINTS)); // a graphic that is new while the display says blue
+    await settle();
+    expect(fake.requests.at(-1)?.friendlyColour).toBe('blue');
+    expect(colourOf(deliveredItems().at(-1))).toBe(BLUE);
+  });
+
+  it('draws the graphics in view again in the new colour when it changes, and keeps the old drawing until the new one has come', async () => {
+    const fake = colouringService();
+    const { renderer, state, deliveredItems, settle } = setup({ service: fake.service });
+    const item = graphic(1, POINTS);
+    renderer.attach(item);
+    await settle();
+    expect(fake.requests).toHaveLength(1);
+    state.colour = 'blue';
+    fake.holdAnswers();
+    renderer.viewChanged(); // what the controller does when the display's colour changes
+    await settle();
+    expect(fake.requests).toHaveLength(2);
+    expect(renderer.current(item).parts).not.toBeNull(); // still the black drawing, not the marker
+    expect(colourOf(renderer.current(item))).toBe('#000000');
+    fake.answers[0]?.release();
+    await settle();
+    expect(colourOf(deliveredItems().at(-1))).toBe(BLUE);
+    expect(colourOf(renderer.current(item))).toBe(BLUE);
+    renderer.viewChanged();
+    expect(fake.requests).toHaveLength(2); // nothing is asked for again while the colour is the same
+  });
+
+  it('drops an answer in a colour that is no longer the one of the display, and asks again in the right one', async () => {
+    const fake = colouringService();
+    fake.holdAnswers();
+    const { renderer, state, deliveredItems, settle } = setup({ service: fake.service });
+    renderer.attach(graphic(1, POINTS)); // asked in black, not yet answered
+    await settle();
+    state.colour = 'blue';
+    fake.answers[0]?.release(); // the black answer arrives after the change
+    await settle();
+    expect(deliveredItems()).toHaveLength(0); // not drawn
+    expect(fake.requests.map((r) => r.friendlyColour)).toEqual(['black', 'blue']);
+    fake.answers[1]?.release();
+    await settle();
+    expect(deliveredItems().map(colourOf)).toEqual([BLUE]);
+  });
+
+  it('draws a graphic that was out of view when the colour changed in the new colour when it comes into view', async () => {
+    const fake = colouringService();
+    const { renderer, state, deliveredItems, settle } = setup({ service: fake.service });
+    renderer.attach(graphic(1, [[100, 10], [101, 11], [102, 10]])); // far from the view
+    await settle();
+    expect(fake.requests).toHaveLength(0);
+    state.colour = 'blue';
+    renderer.viewChanged();
+    expect(fake.requests).toHaveLength(0);
+    state.view = { extent: [95, 5, 105, 15], groundResolution: 1000, resolution: 1000 };
+    renderer.viewChanged();
+    await settle();
+    expect(fake.requests.map((r) => r.friendlyColour)).toEqual(['blue']);
+    expect(deliveredItems().map(colourOf)).toEqual([BLUE]);
   });
 });

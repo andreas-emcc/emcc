@@ -13,7 +13,9 @@ import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import org.apache.catalina.connector.Connector;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -197,6 +199,45 @@ class HttpsConfiguration {
     ServerCertificate(SslBundles bundles, String name) {
       this.bundles = bundles;
       this.name = name;
+    }
+
+    /** The server's chain, its own certificate first (owner AQI, the Certificates panel). */
+    record Chain(List<X509Certificate> certificates, @Nullable String error) {
+      Chain {
+        certificates = List.copyOf(certificates);
+      }
+    }
+
+    /** The bundle's chain, or null over plain HTTP. */
+    @Nullable Chain chain() {
+      if (name.isEmpty()) {
+        return null;
+      }
+      try {
+        SslBundle bundle = bundles.getBundle(name);
+        KeyStore store = bundle.getStores().getKeyStore();
+        if (store == null) {
+          return new Chain(List.of(), "the bundle has no key store");
+        }
+        X509Certificate own = certificate(store, bundle.getKey().getAlias());
+        if (own == null) {
+          return new Chain(List.of(), "the key store has no certificate with a key");
+        }
+        List<X509Certificate> chain = new ArrayList<>();
+        for (String a : Collections.list(store.aliases())) {
+          if (own.equals(store.getCertificate(a)) && store.getCertificateChain(a) != null) {
+            for (Certificate c : store.getCertificateChain(a)) {
+              if (c instanceof X509Certificate x) {
+                chain.add(x);
+              }
+            }
+            break;
+          }
+        }
+        return new Chain(chain.isEmpty() ? List.of(own) : chain, null);
+      } catch (NoSuchSslBundleException | KeyStoreException e) {
+        return new Chain(List.of(), e.getMessage());
+      }
     }
 
     @Nullable Https now(Instant now) {

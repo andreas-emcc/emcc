@@ -1,6 +1,7 @@
 package dev.emcc.plugins.cot;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.emcc.plugins.cot.codec.Samples;
 import dev.emcc.sdk.PluginState;
@@ -84,6 +85,29 @@ class CotPluginTest {
     assertThat(object.id().version()).isEqualTo(7);
     assertThat(rig.layerOf(object).content().name()).isEqualTo("tak-north");
     assertThat(rig.layerOf(object).content().drawOrder()).isGreaterThan(2.0);
+  }
+
+  /** Criterion 48 (M11, function 34): the ids of what cot makes are the SDK's version 7, with the plugin's clock in their first 48 bits. */
+  @Test
+  void criterion48_aNewObjectAndANewLayerHaveVersionSevenIdsWithTheClocksTime() {
+    var rig = new Rig("tak-north");
+    long before = rig.clock.millis();
+    rig.feed("tak-north", Samples.UNIT);
+    long after = rig.clock.millis();
+    MapObject object = rig.object("ANDROID-358240051111110");
+    java.util.UUID layer = rig.layerOf(object).id();
+    for (java.util.UUID id : new java.util.UUID[] {object.id(), layer}) {
+      assertThat(id.version()).isEqualTo(7);
+      assertThat(id.variant()).isEqualTo(2);
+      assertThat(id.getMostSignificantBits() >>> 16).isBetween(before, after);
+    }
+    assertThat(layer).isNotEqualTo(object.id());
+  }
+
+  @Test
+  void criterion48_theKitsOwnGeneratorIsTheOnlyOneAndTheManifestNeedsSdk1120() throws Exception {
+    assertThatThrownBy(() -> Class.forName("dev.emcc.plugins.cot.UuidV7")).isInstanceOf(ClassNotFoundException.class);
+    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.12.0");
   }
 
   @Test

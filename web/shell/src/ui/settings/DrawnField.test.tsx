@@ -139,7 +139,8 @@ describe('a settings field the plugin draws (SDK 1.10.0, CR-0056 part 2)', () =>
 
     fireEvent.change(within(group).getByRole('combobox', { name: 'WMS layer' }), { target: { value: 'rivers' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => { expect(saves).toEqual([{ url: 'http://wms.test/wms', layer: 'rivers' }]); });
+    // The save went past the shared 5 s in a loaded whole run (2026-12-08), as Forms.test.tsx's did
+    await waitFor(() => { expect(saves).toEqual([{ url: 'http://wms.test/wms', layer: 'rivers' }]); }, { timeout: 15_000 });
   });
 
   it('draws the generated input without the component: another name, another plugin\'s, or none', async () => {

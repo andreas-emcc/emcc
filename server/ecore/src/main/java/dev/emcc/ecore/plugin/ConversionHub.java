@@ -732,6 +732,8 @@ public final class ConversionHub {
     private volatile long lastInput;
     private volatile long lastOutput;
     private volatile long cpuMillis = -1;
+    /** When its process was launched, by the hub's nanos; 0 before (M11 C6: the log of a start that gave no output). */
+    private volatile long launched;
     /** When it ended, by the hub's nanos; set when it joins the recent ones (under the member's lock). */
     volatile long endedNanos;
     private final StringBuilder errorTail = new StringBuilder(); // guarded by itself
@@ -907,6 +909,7 @@ public final class ConversionHub {
       }
       try {
         p = launcher.start(job instanceof EncoderJob<?> e ? encoderCommand(e.spec) : command(((StreamJob) job).spec), own);
+        launched = nanos.getAsLong();
       } catch (IOException | RuntimeException e) {
         removeFolder(own);
         String blocked = ConverterCheck.blocked(limits.ffmpeg().toAbsolutePath().toString(), e);
@@ -1123,7 +1126,28 @@ public final class ConversionHub {
       synchronized (errorTail) {
         tail = errorTail.toString().strip();
       }
+      Failure planned;
+      synchronized (lock) {
+        planned = failure;
+      }
+      if (planned == Failure.START) {
+        LOG.warn("Conversion {}/{} gave no output {} s after its first input: {}", member.pluginId, job.name(),
+            Conversions.START_TIMEOUT.toSeconds(), startDetail(tail));
+      }
       end(Failure.EXITED, "exit code " + code + (tail.isEmpty() ? "" : "; " + tail));
+    }
+
+    /**
+     * M11 C6 (owner, in the CDA's session: no longer wait, a better log): what may tell why a start gave no output.
+     * The first input's delay after the launch, the bytes in, ffmpeg's CPU time, the machine's CPU load, and the end of
+     * ffmpeg's error output (made printable, as the Monitor's detail is).
+     */
+    private String startDetail(String tail) {
+      double load = -1;
+      if (java.lang.management.ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os) {
+        load = os.getCpuLoad();
+      }
+      return describeStart(launched, firstInput, bytesIn.get(), cpuMillis, load, tail);
     }
 
     private void cpu(Process p) {
@@ -1268,6 +1292,17 @@ public final class ConversionHub {
       return new ConversionStatus(member.pluginId, job.name(), job.kind(), shownState.name(), bytesIn.get(), bytesOut.get(), dropped.get(),
           job.lost(), cpuMillis, detail);
     }
+  }
+
+  /**
+   * M11 C6: the log's detail of a start that gave no output. Times by the hub's nanos (0: not yet), the CPU time in ms
+   * and the load from 0 to 1 (below 0: the platform does not say); {@code tail} is already printable.
+   */
+  static String describeStart(long launched, long firstInput, long bytesIn, long cpuMillis, double load, String tail) {
+    String delay = launched == 0 || firstInput == 0 ? "unknown" : TimeUnit.NANOSECONDS.toMillis(firstInput - launched) + " ms";
+    return "first input " + delay + " after the launch, " + bytesIn + " bytes in, ffmpeg's CPU time "
+        + (cpuMillis < 0 ? "unknown" : cpuMillis + " ms") + ", the machine's CPU load "
+        + (load < 0 ? "unknown" : Math.round(load * 100) + " %") + "; ffmpeg said: " + (tail.isEmpty() ? "nothing" : tail);
   }
 
   /** Untrusted text as one line of printable characters. */

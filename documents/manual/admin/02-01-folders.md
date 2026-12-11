@@ -14,9 +14,11 @@ These are the parts that matter to an administrator.
 | `settings/emcc.properties` | The installation's settings, with a comment on every setting. See [emcc.properties](03-01-emcc-properties.md) |
 | `settings/credentials/` | One file for each secret: the login's client secret, the HTTPS certificate's password, the TLS credentials. See [The credentials folder](03-02-credentials.md) |
 | `settings/terrain/` | Height data for the terrain tools and the simulated cameras. See [Every file](03-00-settings-files.md#every-file) |
+| `settings/models/` | 3D models for the simulated cameras, one file for each model, and the rules from symbols to models. Read once at the start. See [3D models for the simulated camera](02-08-models.md) |
 | `settings/imagery/` | Photographs for the simulated cameras: one subfolder for each set. See [Every file](03-00-settings-files.md#every-file) |
 | `plugins/` | The installed plugins, one folder each. See [Plugins from others](02-06-plugins.md) |
-| `data/` | What emcc keeps: the live map, and the settings made in the Settings workspace (`ecore-config.json`). It is made at the first start. **Back it up** |
+| `data/` | What emcc keeps: the live map (`snapshot.json`, `journal.jsonl`; not there when the picture is kept in PostgreSQL, see [The picture in PostgreSQL](02-07-postgresql.md)), and the settings made in the Settings workspace (`ecore-config.json`). It is made at the first start. **Back it up** |
+| `data/cache/` | The plugins' caches: one folder for each plugin that has one, made when the plugin first uses its cache. It holds only what a plugin can fetch again, so it is a cache and not a store: you may empty it **while emcc is stopped**, and a backup may leave it out. The limits then go back to 256 MiB until each plugin sets its own. See [More about a plugin](06-01-reading.md#more-about-a-plugin) |
 | `logs/` | `emcc.log`, and procrun's log of the service, `procrun.<date>.log`. A new `emcc.log` is begun at 20 MB; older ones are kept 14 days, at most 280 MB. Made at the first start |
 | `app/`, `web/` | The server and the web part of emcc: the release itself |
 | `service/` | procrun (Apache Commons Daemon), which runs emcc as a service |

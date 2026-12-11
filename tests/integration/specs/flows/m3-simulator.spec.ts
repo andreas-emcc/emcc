@@ -5,9 +5,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setLinks } from '../../lib/cot';
 import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
-import { stopOwnServer, withOwnServers, type OwnServer } from '../../lib/own-server';
+import { fileStoreOnly, stopOwnServer, withOwnServers, type OwnServer } from '../../lib/own-server';
 import { installPlugins } from '../../lib/plugins.mjs';
 import { startTakDouble } from '../../lib/tak-double.mjs';
+
+// Criteria 17 to 19 read the journal on disk: its servers stay on the file store under run.mjs --picture-store postgresql (T2).
+fileStoreOnly();
 
 // The simulator's output through cot, against the TAK test double (T-086 part 4; the simulator
 // brief's criteria 12, 13, 15 to 19; ADR-0040, ADR-0041), on servers of the test's own with only

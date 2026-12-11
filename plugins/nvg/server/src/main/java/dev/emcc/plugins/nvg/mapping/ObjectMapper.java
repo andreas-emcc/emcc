@@ -82,7 +82,9 @@ public final class ObjectMapper {
       }
       default -> {
         kind = kindOf(c, keptElement);
-        b = geometry(Item.builder(kind, uri(object)), kind, c.geometry(), number(ext, "width"));
+        // A graphic that came as a corridor or circle goes back as one, its AM as the width or radius.
+        Double width = kind == Kind.CORRIDOR || kind == Kind.CIRCLE ? firstDistance(c) : number(ext, "width");
+        b = geometry(Item.builder(kind, uri(object)), kind, c.geometry(), width);
         if (c.symbol() != null) {
           b.attribute("symbol", Symbols.write(c.symbol(), keptSymbol));
         } else if (keptSymbol != null) {
@@ -135,11 +137,13 @@ public final class ObjectMapper {
   private static Kind kindOf(MapObjectContent c, @Nullable String keptElement) {
     return switch (c.geometry()) {
       case Geometry.Point p -> Kind.POINT;
-      case Geometry.MultiPoint m -> Kind.MULTIPOINT;
+      case Geometry.MultiPoint m -> "circle".equals(keptElement) && m.coordinates().size() == 1 && firstDistance(c) != null
+          ? Kind.CIRCLE : Kind.MULTIPOINT;
       case Geometry.LineString l -> {
         boolean arrowhead = c.style() != null && c.style().arrowhead() == Style.Arrowhead.END;
         boolean cameAsArrow = "arrow".equals(keptElement) && c.type().equals(MapObjectContent.MULTIPOINT);
-        yield arrowhead || cameAsArrow ? Kind.ARROW : Kind.POLYLINE;
+        boolean cameAsCorridor = "corridor".equals(keptElement) && c.type().equals(MapObjectContent.MULTIPOINT) && firstDistance(c) != null;
+        yield cameAsCorridor ? Kind.CORRIDOR : arrowhead || cameAsArrow ? Kind.ARROW : Kind.POLYLINE;
       }
       case Geometry.Polygon p -> Kind.POLYGON;
       case Geometry.Circle ci -> Kind.CIRCLE;
@@ -152,10 +156,16 @@ public final class ObjectMapper {
   private static Item.Builder geometry(Item.Builder b, Kind kind, Geometry g, @Nullable Double width) {
     switch (g) {
       case Geometry.Point p -> b.attribute("x", Values.coordinate(p.coordinates().longitude())).attribute("y", Values.coordinate(p.coordinates().latitude()));
-      case Geometry.MultiPoint m -> b.attribute("points", Values.points(m.coordinates()));
+      case Geometry.MultiPoint m -> {
+        if (kind == Kind.CIRCLE) {
+          center(b, m.coordinates().getFirst()).attribute("r", Values.number(width == null ? 0 : width));
+        } else {
+          b.attribute("points", Values.points(m.coordinates()));
+        }
+      }
       case Geometry.LineString l -> {
         b.attribute("points", Values.points(l.coordinates()));
-        if (kind == Kind.ARROW) {
+        if (kind == Kind.ARROW || kind == Kind.CORRIDOR) {
           b.attribute("width", Values.number(width == null ? 0 : width));
         }
       }
@@ -178,6 +188,12 @@ public final class ObjectMapper {
           .attribute("endangle", Values.number(a.endBearing()));
     }
     return b;
+  }
+
+  /** A graphic's first distance (AM), or {@code null}. */
+  private static @Nullable Double firstDistance(MapObjectContent c) {
+    Modifiers m = c.symbol() == null ? null : c.symbol().modifiers();
+    return m == null || m.distances().isEmpty() ? null : m.distances().getFirst();
   }
 
   private static Item.Builder center(Item.Builder b, Position c) {

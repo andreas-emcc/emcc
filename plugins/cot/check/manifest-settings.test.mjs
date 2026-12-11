@@ -24,8 +24,8 @@ function compile() {
   return ajv.compile(manifest.settings);
 }
 
-test('the manifest needs SDK 1.9.0 and the settings schema compiles in strict mode', () => {
-  assert.equal(manifest.sdkVersion, '^1.9.0');
+test('the manifest needs SDK 1.12.0 and the settings schema compiles in strict mode', () => {
+  assert.equal(manifest.sdkVersion, '^1.12.0');
   assert.equal(typeof compile(), 'function');
 });
 

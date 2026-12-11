@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PLUGIN_ICONS, fieldHint, formSections, itemColumns, itemWords, settingsHintsProblem, type JsonValue, type Layer, type SettingsSchema, type WorkspaceInfo } from '@emc2/plugin-sdk';
+import { PLUGIN_ICONS, fieldHint, formSections, itemTableColumns, itemWords, settingsHintsProblem, type JsonValue, type Layer, type SettingsSchema, type WorkspaceInfo } from '@emc2/plugin-sdk';
 import { Network } from 'lucide-react';
 import { checkLookCss, createFakeContext, createFakeUser } from '@emc2/plugin-sdk/testing';
 import manifest from '../../plugin.json' with { type: 'json' };
@@ -114,17 +114,17 @@ describe('T-204: SDK 1.8.0 parts C and D (settings hints, name once, icon always
 
   it('the three lists name their items: links, filter answers and layers', () => {
     expect(itemWords(links).add).toBe('Add link');
-    expect(itemColumns(links)).toEqual(['kind', 'url']);
+    expect(itemTableColumns(links).map((c) => c.key)).toEqual(['kind', 'url']);
     const filter = link.properties?.filter as SettingsSchema;
     expect(itemWords(filter).add).toBe('Add filter answer');
-    expect(itemColumns(filter)).toEqual(['value']);
+    expect(itemTableColumns(filter).map((c) => c.key)).toEqual(['value']);
     expect(itemWords(link.properties?.sourceLayers as SettingsSchema).add).toBe('Add layer');
   });
 
   it('the manifest and the panel have the icon Network, and the panel does not repeat its title', async () => {
     expect(manifest.icon).toBe('Network');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
-    expect(manifest.sdkVersion).toBe('^1.8.0');
+    expect(manifest.sdkVersion).toBe('^1.12.0'); // M11 (N4): the store ids' Ids.uuidV7()
     const ctx = await shown();
     expect(ctx.addedPanels[0]?.panel.icon).toBe(Network);
     expect(screen.queryByRole('heading', { name: 'NVG' })).toBeNull();

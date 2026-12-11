@@ -1,7 +1,9 @@
 package dev.emcc.plugins.uavsimulation.pose;
 
+import org.jspecify.annotations.Nullable;
+
 /**
- * The four pointing modes (brief function 6; ADR-0058 point 1). Azimuths are relative to the
+ * The pointing modes (brief function 6; ADR-0058 point 1), and M11's fifth, Controlled (function 28). Azimuths are relative to the
  * platform's heading, clockwise; depressions below the horizontal, positive down. The value limits of
  * brief section 5 are the endpoints' to check; these records refuse only what the geometry cannot use.
  */
@@ -73,6 +75,21 @@ public sealed interface Pointing {
     /** The sector's width, clockwise from the start to the end: above 0, below 360. */
     public double width() {
       return Angles.azimuth(end - start);
+    }
+  }
+
+  /**
+   * Controlled (M11, brief function 28; ADR-0069 point 9): the newest command for the platform, or,
+   * until the first, Fixed angles' azimuth and depression (U14).
+   *
+   * @param command the newest command, held with no time-out, or {@code null} before the first
+   * @param azimuth Fixed angles' azimuth, until the first command
+   * @param depression Fixed angles' depression, until the first command
+   */
+  record Controlled(@Nullable Command command, double azimuth, double depression) implements Pointing {
+    public Controlled {
+      azimuth = Angles.azimuth(requireAngle(azimuth, 0, 360, "azimuth"));
+      requireAngle(depression, -90, 90, "depression");
     }
   }
 

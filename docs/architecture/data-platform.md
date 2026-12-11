@@ -198,7 +198,7 @@ Every one of these is a deployment choice behind the persistence manager (ADR-00
 
 ## 8. Relation to M6's PostgreSQL persistence
 
-PostgreSQL with PostGIS comes in M6 (moved to M11), before this platform. One choice there makes this paper cheaper later: an **append-only event table** with the current state as a projection, instead of the current state only. History, query layers and synchronization could then come without a data migration. M6's plan should put that choice to the owner, with its cost; this paper does not decide it. **Decided in M11** (owner ANE C, 2026-12-06; ADR-0068, proposed): the event table beside the current state, kept with no limit, with room for thinning in M12.
+PostgreSQL with PostGIS comes in M6 (moved to M11), before this platform. One choice there makes this paper cheaper later: an **append-only event table** with the current state as a projection, instead of the current state only. History, query layers and synchronization could then come without a data migration. M6's plan should put that choice to the owner, with its cost; this paper does not decide it. **Decided in M11** (owner ANE C, 2026-12-06; ADR-0068, accepted by the owner, ANY A, 2026-12-07): the event table beside the current state, kept with no limit, with room for thinning in M12.
 
 ## 9. Spike S8 (when a milestone takes it up)
 

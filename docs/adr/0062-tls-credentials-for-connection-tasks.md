@@ -1,6 +1,6 @@
 # ADR-0062: TLS credentials for connection tasks, named apart from links
 
-- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification")
+- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification"). **Point 5 amended in place by CR-0064** (for the owner's AQI and AQJ A, 2026-12-08; CQ1 to CQ4 A, the owner in the ACA's session; in effect when the owner approves CR-0064): an imported credential applies without a restart, to new handshakes.
 - Date: 2026-11-16
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0036 point 5 (TLS by name, through the SDK), ADR-0060 (settings and credentials files)
@@ -38,7 +38,8 @@
 5. **The rest stays as ADR-0036 has it:**
    - TLS 1.2 and 1.3;
    - the host check on the peer;
-   - read at start: a changed credential needs a restart in M9;
+   - read at start: a credential changed by hand needs a restart;
+   - **an imported credential applies without a restart** (from M11, CR-0064): ECore reloads it once the import has written it. Every new handshake uses it, also through a factory or `SSLContext` a plugin already holds, and a connected link keeps the old one until it reconnects;
    - **TLS for connections that listen comes later** (ADR-0036, A5).
 
 ## Alternatives considered

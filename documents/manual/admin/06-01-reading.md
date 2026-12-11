@@ -1,12 +1,12 @@
 # Reading the Monitor
 
-The Monitor has four parts, from the top: the **Core** cards, the **TLS credentials**, the **Plugins** table and the **Core workers** table.
+The Monitor has these parts, from the top: the **Core** cards, the **TLS credentials**, the section **3D models**, the **Plugins** table and the **Core workers** table. The section 3D models is described in [3D models for the simulated camera](02-08-models.md#the-monitor).
 
 ## Core
 
-Nine cards show the state of the server's core.
+Eleven cards show the state of the server's core.
 
-![The Core cards](images/admin-monitor-tiles.png "The nine cards of the Core. Here the OpenTelemetry card says Failing, because nobody listens at the collector's address.")
+![The Core cards](images/admin-monitor-tiles.png "The eleven cards of the Core. Here the picture is kept in files, and no collector is set for OpenTelemetry.")
 
 | Card | What it shows |
 |---|---|
@@ -19,10 +19,12 @@ Nine cards show the state of the server's core.
 | Compute threads | How many of the compute threads that the server allows the plugins' compute tasks hold, for example *1 of 11*. The limit is `emc2.compute.max-threads`. See [Compute threads](02-05-compute-threads.md) |
 | HTTPS | *Off* with *plain HTTP: no certificate is set (ADR-0061)* (the number names the project's design decision about HTTPS; you need nothing from it), or the state of the certificate: *until* and the date it expires, a mark *expires soon* when it is within 30 days, and *expired* in red. The certificate's subject and issuer are below. See [HTTPS](05-01-https.md) |
 | OpenTelemetry | *Off* with *no collector is set*, or the state of the sending of these numbers to a collector: *Waiting*, *Sending* or *Failing*. See [OpenTelemetry](06-03-opentelemetry.md) |
+| Picture store | Where the live picture is kept: *Files* with *snapshot and journal in the data folder*, or *PostgreSQL* with how many saved changes wait to be written, when the last write was and how long it took. While the database cannot be written the card says *Degraded* (the changes wait in memory) or *Unavailable* (saved changes are refused), with a mark, since when, the error and the limits. See [When the database goes away](02-07-postgresql.md#when-the-database-goes-away) |
+| 3D models | How many 3D models the simulated cameras can draw, how many of them come with emcc and how many are yours, how many rules for symbols, and the memory they take. A mark says how many files or rules were refused. Below the cards the section **3D models** lists each model and each refusal. See [3D models for the simulated camera](02-08-models.md) |
 
 A line under the cards says that allocation is not shown for each plugin, because the plugins' workers share threads, so the server cannot tell their bytes apart. The share of ECore is approximate. `emc2.monitor.allocation=false` switches off the sampling of ECore's own share.
 
-**What to watch:** ECore must say Running. Java heap should not stay near its limit: a heap that is full all the time means that the server needs more memory, or that something holds on to what it should let go (the Live picture has many more objects than you expect, for example). Browser sessions that grow without users to explain them are worth a look. Compute threads at their limit means that a plugin that needs one waits: see [Compute threads](02-05-compute-threads.md).
+**What to watch:** ECore must say Running, Picture store must not say Degraded or Unavailable, and 3D models must not say that files were refused. Java heap should not stay near its limit: a heap that is full all the time means that the server needs more memory, or that something holds on to what it should let go (the Live picture has many more objects than you expect, for example). Browser sessions that grow without users to explain them are worth a look. Compute threads at their limit means that a plugin that needs one waits: see [Compute threads](02-05-compute-threads.md).
 
 ## TLS credentials
 
@@ -80,7 +82,12 @@ Click the name of a plugin and a part opens under its row. It shows:
 - the plugin's **workers**: a table with the worker's name, its state (RUNNING, or another state that says what is wrong), how many messages wait, how many per second it handles, the average and the longest time to handle one, and how many times it failed, hung, was restarted and lost messages;
 - for a plugin with links, its **connection tasks**: one row for each running link, with its state, for how long it has run, its restarts, the address it listens on or the peer it is connected to, its counters, how many messages wait in its inbox and when it last did anything;
 - for a plugin that sends, its **output channels**;
-- for the Terrain plugin, its folders and whether they can be read.
+- for the Terrain plugin, its folders and whether they can be read;
+- for a plugin that keeps a **cache**, a line "Cache: 0 entries, 0 B of 250 MiB (CR-0062)": how many entries the cache holds and how many bytes of its limit they take. The line is there only when the plugin has used its cache since the server started; at first it says 0. When the plugin's last put was refused because the data folder's drive has less than 1 GiB free, the line adds "its last put was refused: the data folder's drive has less than 1 GiB free". A line with entries was seen after a simulated camera had fetched imagery for its pictures: *Cache: 22 entries, 3.7 MiB of 250 MiB (CR-0062)*. The second sentence was seen with a development setting that makes the drive look nearly full, because a really full drive was not made: *Cache: 0 entries, 0 B of 250 MiB (CR-0062) · its last put was refused: the data folder's drive has less than 1 GiB free*.
+
+![A plugin's cache in the Monitor](images/admin-monitor-cache.png "The opened row of FMV: the last line says Cache: 0 entries, 0 B of 250 MiB (CR-0062).")
+
+A plugin's cache is a place where it keeps what it can fetch again, such as map tiles, so that it need not fetch them twice. emcc sets **no upper limit** on a cache's size: the limit is the plugin's own, and FMV, which keeps its WMS tiles in its cache, has it among its settings as **Cache size** (250 MB by default). **You keep the limit small enough for the drive** that holds the `data` folder: FMV does not check the free space. As a safety net, emcc refuses to add to any cache while that drive has less than **1 GiB free**; it removes nothing for it, and the Monitor says so on the plugin's row, as above. A refused put costs the plugin nothing but a fetch the next time. Free some space on the drive, or lower the plugin's limit, and the caches fill again.
 
 ![The opened row of GMTI](../src/images/gmti-monitor-links.png "The row of GMTI, opened: its workers, its two connection tasks and its output channel.")
 

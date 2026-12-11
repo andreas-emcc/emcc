@@ -6,6 +6,11 @@
   - ADR-0055 (NVG in and out; the owner's Q1 to Q9), the ACA's note `docs/architecture/nvg.md` (sources, format, mapping, gaps), ADR-0037 (links and output channels), ADR-0004 (workers, rule C7), ADR-0030 (offline, hosts only from settings), ADR-0007 (coordinates, labels, extensions), ADR-0042 (locked layers) and ADR-0053 point 5 (checking the user in an endpoint);
   - the ESA's sheet `external/anet/README.md`: ANET 3.9.0, an NVG 2.0.2 provider at `http://localhost:8380/cxf/nvg/20`, with its access token in the ESA's credentials folder.
 - **Built against SDK 1.6.0** (`sdkVersion` `^1.6.0`): part A of CR-0041 (outbound `POST`, a named credential, raw bodies, service endpoints, `core.text`). Nothing can be built before part A, except the parser and the mapping (work package 1) against the test kit.
+- **Updated 2026-12-07 for M11 (N4; M11's plan point 22; owner Q16 B, ANR; Q20 A, ANV): section 5's store ids, criterion 18.** The store's ids by the SDK's `Ids.uuidV7()`; `sdkVersion` `^1.12.0`. No behaviour change. **Approved by the owner (2026-12-07, API A).**
+- **Updated 2026-12-07 after PCA-nvg's check against an external system's files** (`pca-nvg/external-files` `74fc8881`, merged into `integration/sdk-v1.13` as `b4ee22e6`; the owner's choices in PCA-nvg's session, numbered by the MCA): **section 3**, criteria 3, 4 and 19.
+  - **APT:** a `circle` or `corridor` with a tactical graphic's code is a `core.multipoint` with the radius or width as AM, and goes back as `circle` or `corridor`.
+  - **APU:** the `modifiers` text's `<letter>:<value>;` pairs are read into the text amplifiers and not written back: the text goes out as it came.
+  - **The 30-digit codes:** `app06:`, `app6d:` or `app6e:` with 30 digits of version 10 to 12 are APP-6D, their first 20 digits, whatever digits 21 to 30 hold. The external system writes its country's ISO number in digits 21 to 23.
 - **The specification is not public** (ADR-0055). The plugin is built from the TIDE XSDs and WSDLs and from ANET. **[spec check]** marks a point only the specification settles; the owner may have a `PCA-nvg` session on a local model check them (owner, 2026-11-10). Until then the brief's choice stands and is listed in the plugin's README, "Spec checks".
 
 ## 1. Purpose
@@ -56,20 +61,21 @@ One plugin, `nvg`, **in and out** (ADR-0055 point 1), for NVG 2.0.x:
 | NVG | In | Out |
 |---|---|---|
 | `point` with `app6b:` | `core.symbol`, standard `APP-6B`, the 15 characters | The other way |
-| `point` with `app6d:` or `app06:` + 20 digits | `core.symbol`, `APP-6D` (`app06:`, as ANET writes it, is read as APP-6D: owner, NV3 A) | `app6d:` (owner, Q3) |
-| `point` with `app6e:` + 30 digits | `core.symbol`, `APP-6E` | `app6e:` (owner, Q3) **[spec check of both scheme names]** |
+| `point` with `app6d:`, `app06:` or `app6e:` and a code of digits | **By the code's version (its first two digits), whichever of the three names it has:** 20 digits of version 10 to 12 → `core.symbol`, `APP-6D`; **30 digits of version 10 to 12 → `APP-6D`, its first 20 digits, whatever digits 21 to 30 hold** (ANET writes zeros there, NV3 A; an external system its country's ISO number in digits 21 to 23: owner, 2026-12-07); 20 or 30 digits of version 13 or 14 → `APP-6E`. Any other length or version → the unknown symbol, as below. (`app06:`, as ANET writes it, is read as APP-6D: owner, NV3 A) | The text as it came while it still names the object's symbol; else `app6d:` and the 20 digits, or `app6e:` and the 30 (owner, Q3) **[spec check of the scheme names and of the 30-digit form]** |
 | `point` with another scheme (`2525b`, `2525c`, `app6a`, `app6c`, `unknown`) | `core.symbol`, the APP-6D unknown symbol (`10000000000000000000`), the code kept in `extensions.nvg.symbol` | Written back with its kept code (owner, 2026-11-11: anything in a layer is written out) |
 | `point`'s `speed` (km/h), `course` | `symbol.modifiers.speed` in m/s (÷ 3.6), `modifiers.direction` | The other way |
-| `point`'s `modifiers` | Kept as text in `extensions.nvg.modifiers` **[spec check: its format]** | Written back as it came |
+| `point`'s and a graphic's `modifiers` | **Read into the text amplifiers** (owner **APU**, 2026-12-07): `<letter>:<value>` pairs separated by `;`, e.g. `H:Bridge;X:112.0 M MSL;J:F6`, each APP-6 amplifier letter into the symbol's text amplifier of that letter (`C` quantity, `G` staff comments, `H` additional information, `T` unique designation, `X` altitude or depth, and the others the model has); a letter the model has no text amplifier for (e.g. `X1`), an empty value and a part without a colon are left out, and a value over the model's length is cut and counted. **The whole text is also kept** in `extensions.nvg.modifiers` **[spec check: its format]** | **Not written from the amplifiers:** the kept text goes back as it came, even after an amplifier was edited in emcc (APU) |
 | Vessel symbols (ADR-0047) | – | `point` as the APP-6D sea surface symbol of its identity (owner, Q4): `app6d:` and the 20 digits `10`, `0`, the identity's digit, `30`, `0`, `0`, `00`, `140000`, `0000`: sea surface, civilian, `ais`'s generic vessel (its brief, section 3) **[spec check]** |
 | `multipoint`, `polyline`, `polygon`, `arrow` whose `symbol` is an APP-6 tactical graphic | `core.multipoint`: the points are the control points in the order sent | The other way. The point order compared with mil-sym-ts's (`GraphicCatalogEntry.points`) is a **[spec check]**; until then the order is kept as it is |
 | `text` | **`core.text`** (CR-0041 part A): `x`, `y` → its `Point`; the text → `text.value`; `rotation` (counter-clockwise from north) → `text.rotation` = (360 − rotation) mod 360 | The other way |
 | `polyline` | `core.shape` `LineString`; `rhumb-line` is densified (ADR-0019), the leg type kept | The other way, great circle |
 | `polygon` with `exclude` | `core.shape` `Polygon` with holes; holes of other ring kinds are densified to linear rings | The other way |
 | `circle` | `core.shape` `Circle` | The other way |
+| `circle` with a tactical graphic's code (e.g. a circular target) | **`core.multipoint`** (owner **APT**, 2026-12-07): a `MultiPoint` of its centre, the graphic's code as its symbol, and the radius `r` as the distance amplifier **AM** | Back as `circle`, `r` from AM |
 | `ellipse` | `core.shape` `Ellipse`: `rx` and `ry` are the E/W and N/S semi-axes before the rotation. The larger becomes `semiMajor`, and `bearing` = (90 − rotation) mod 180 when `rx` ≥ `ry`, else (360 − rotation) mod 180 | The other way, `rx` = `semiMajor` along the bearing |
 | `rect` | `core.shape` `Polygon` of its four corners, computed geodesically | – (written as `polygon`) |
 | `corridor` | `core.shape` `Corridor` | The other way |
+| `corridor` with a tactical graphic's code (e.g. an air corridor) | **`core.multipoint`** (owner **APT**, 2026-12-07): a `LineString` of its points as sent (its control points; a rhumb line is not densified, its leg type kept), the graphic's code as its symbol, and the `width` as the distance amplifier **AM** | Back as `corridor`, `width` from AM |
 | `arcband` | `core.shape` `ArcBand` | The other way |
 | `arc` | `core.shape` `LineString`, densified (at most 1° apart) | – (written as `polyline`) |
 | `arrow` without a graphic | `core.shape` `LineString` with `style.arrowhead: end`; the width kept | The other way |
@@ -80,7 +86,7 @@ One plugin, `nvg`, **in and out** (ADR-0055 point 1), for NVG 2.0.x:
 
 **Everything in a layer is written out** (owner, 2026-11-11), by its type and geometry:
 - `core.symbol` → `point` with its scheme, and a vessel as above;
-- `core.multipoint` → `multipoint` with its graphic's code, APP-6B as `app6b:`;
+- `core.multipoint` → `multipoint` with its graphic's code, APP-6B as `app6b:`; one that came as a `circle` or `corridor` and still has its AM goes back as that element (APT);
 - `core.text` → `text`;
 - `core.shape` and **any other object type** (a plugin's own, e.g. a route) by its geometry:
   - `Point` → `point` with `unknown:unknown`;
@@ -169,6 +175,7 @@ The `links` setting, from `Link`'s schema in the template, with `mode` replaced 
   - **no data types** (owner, RK A): it writes `core.general` objects;
   - the relation kind `nvg.part`.
 - **Settings change at once:** a changed interval, filter, layer or label applies at the next poll, without a restart.
+- **Store ids (from M11, N4):** the ids of the layers the links make and of the objects the sync plan creates (a poll's and a file import's) come from **`Ids.uuidV7()`**, no longer `UUID.randomUUID()`: version 4 ids do not sort by creation, which `queryLayer`'s order expects. The manifest declares **`^1.12.0`**. Ids that never reach the store stay `UUID.randomUUID()`: import and export jobs, sync runs, capability calls.
 - **Permissions:** none of its own in M7. Import and Export check the user's workspace permissions (section 4). The provider has no permission (no authentication, owner Q1). `nvg.serve` comes with authentication, later.
 
 ## 6. Status and counters
@@ -197,8 +204,8 @@ Imports and exports report their counts in the panel, not in the Monitor.
 
 1. **Versions:** documents of 2.0.0, 2.0.1 and 2.0.2 are read; 1.5 and 3.0 are refused with the reason; a written document has `version="2.0.2"` and validates against the TIDE XSDs of the test resources.
 2. **Safety:** a document with a DTD, with an external entity, deeper than 64, with more than 100 000 items or over 16 MiB is refused with its reason, nothing written; no outside request is made (the test kit's `OutboundHttp` sees none).
-3. **Points and symbols:** a `point` at `x="15.2" y="58.4"` with `app6b:SFGPUCI----D---`, `speed="36"` and `course="45"` gives a `core.symbol` at [15.2, 58.4], APP-6B, speed 10 m/s, direction 45; `app6d:` and `app06:` with 20 digits give APP-6D; `app6e:` with 30 digits APP-6E; `2525b:…` gives the unknown symbol with the code kept; and each goes out as it came, the unknown one with its kept `2525b:` code.
-4. **Shapes:** a polyline, a polygon with one linear `exclude`, a circle, a corridor and an arcband, each latitude ≠ longitude, give their `core.shape` geometries and go out as the same elements with the same values within 1e-7° and 1 mm.
+3. **Points and symbols:** a `point` at `x="15.2" y="58.4"` with `app6b:SFGPUCI----D---`, `speed="36"` and `course="45"` gives a `core.symbol` at [15.2, 58.4], APP-6B, speed 10 m/s, direction 45; `app6d:` and `app06:` with 20 digits give APP-6D; `app06:` with 30 digits of version 10 and `840` in digits 21 to 23 gives APP-6D, its first 20 digits, and goes out as it came; `app6e:` with 30 digits of version 13 APP-6E; `2525b:…` gives the unknown symbol with the code kept; and each goes out as it came, the unknown one with its kept `2525b:` code.
+4. **Shapes:** a polyline, a polygon with one linear `exclude`, a circle, a corridor and an arcband, each latitude ≠ longitude, give their `core.shape` geometries and go out as the same elements with the same values within 1e-7° and 1 mm. **A circle and a corridor with a tactical graphic's code** (APT) give a `core.multipoint` (the centre; the points as a `LineString`) with the radius or width as AM, and go out as `circle` and `corridor` with the same values.
 5. **The ellipse:** `rx="2000" ry="1000" rotation="30"` gives `semiMajor` 2 000, `semiMinor` 1 000, bearing 60; `rx="1000" ry="2000" rotation="30"` bearing 150; both go out with the same footprint (four points of each, compared within 1 m).
 6. **Rect, arc, orbit:** each gives a `core.shape` whose corners or points lie on the element's geodesic outline within 1 m.
 7. **Text:** a `text` at [15.2, 58.4] with `rotation="30"` gives a `core.text` with `text.rotation` 330, and goes back with `rotation="30"`.
@@ -212,6 +219,8 @@ Imports and exports report their counts in the panel, not in the Monitor.
 15. **Provider:** a `GetCapabilities` lists the source layers; a `GetNvg` answers their objects, without an object above `highestClassification` and without one that came in through this link; after a delete, the next answer lacks it; an unknown link answers 404; a SOAP 1.2 request gets a SOAP 1.2 answer; any other body a fault.
 16. **Rules:** `PluginRules` passes: no threads, no sockets, no file I/O, parsing large documents on a compute worker.
 17. **Live check** (section 7).
+18. **(M11) Store ids** (section 5): with the test kit, a consumer's new layer and the objects of a first poll and of a file import have version 7 ids (version 7, variant `10`); the manifest declares `^1.12.0`.
+19. **(M11) The `modifiers` text** (APU): a `point` with `modifiers="H:Bridge;X:112.0 M MSL;J:F6;X1:3;Q:;nocolon"` gives the additional information `Bridge`, the altitude or depth `112.0 M MSL` and the evaluation rating `F6`, and nothing for `X1`, the empty value or the part without a colon; the text is kept, and goes out as it came after the additional information is edited in emcc.
 
 ## 9. Out of scope
 

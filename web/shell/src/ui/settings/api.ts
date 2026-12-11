@@ -6,6 +6,7 @@
 import type { DataType, DataTypeDefaults, DisplayChoices } from '@emc2/plugin-sdk';
 import { premadeOf, type Premade } from './labeling/model.ts';
 import type { Json, JsonObject } from './schema.ts';
+import { certificatesOf, importAnswerOf, type ImportAnswer, type ImportRequest, type InstalledCertificates } from './certificates.ts';
 
 export interface Problem {
   /** A JSON Pointer into the values sent; empty for the whole. */
@@ -150,6 +151,54 @@ export class SettingsApi {
     if (!answer.ok) return answer.invalid === true ? { ...answer, message: 'The server refused the file; nothing was changed.' } : answer;
     const report = reportOf(answer.value);
     return report === null ? refused('The server sent an answer this page cannot read.') : { ok: true, value: report };
+  }
+
+  /** Owner AQI (M11): every installed certificate, read now (`settings.admin`); never a path or a password. */
+  async certificates(): Promise<Answer<InstalledCertificates>> {
+    const answer = await this.call<unknown>('GET', '/api/settings/certificates', undefined, 'setting');
+    if (!answer.ok) return answer;
+    const value = certificatesOf(answer.value);
+    return value === null ? refused('The server sent an answer this page cannot read.') : { ok: true, value };
+  }
+
+  /** C11 (CR-0064): opens the stores on the server and checks them; writes nothing. */
+  checkCertificate(request: ImportRequest): Promise<Answer<ImportAnswer>> {
+    return this.certificateCall('/api/settings/certificates/check', request);
+  }
+
+  /** C11 (CR-0064): checks again, then writes the files and applies them. */
+  importCertificate(request: ImportRequest): Promise<Answer<ImportAnswer>> {
+    return this.certificateCall('/api/settings/certificates/import', request);
+  }
+
+  /** The server's reason is the message: a refusal names its check (and never a password). */
+  private async certificateCall(path: string, request: ImportRequest): Promise<Answer<ImportAnswer>> {
+    let response: Response;
+    try {
+      response = await this.doFetch(path, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+    } catch {
+      return refused('The server did not answer; nothing is known to have changed. Read the list again.');
+    }
+    if (response.ok) {
+      let value: ImportAnswer | null = null;
+      try {
+        value = importAnswerOf(await response.json());
+      } catch {
+        // below
+      }
+      return value === null ? refused('The server sent an answer this page cannot read.') : { ok: true, value };
+    }
+    if (response.status === 401) return refused('Your login has ended. Reload the page to log in again.');
+    const problems = await problemsOf(response);
+    if (problems.length > 0) return refused(`Not imported: ${problems.map((p) => p.problem).join('; ')}.`, problems);
+    if (response.status === 403) return refused('This needs the settings.admin permission.');
+    if (response.status === 413) return refused('The files are too large: at most 1 MiB each.');
+    return refused(`The server answered HTTP ${String(response.status)}; nothing was imported.`);
   }
 
   private call<T>(method: string, path: string, body: Json | undefined, what: string): Promise<Answer<T>> {

@@ -1,6 +1,6 @@
-# The emc2 plugin SDK reference
+# The emcc plugin SDK reference
 
-The plugin SDK as it is today: **SDK 1.11.0** (Java and web; frozen on 2026-11-28, [sdk-v1.md](../sdk-v1.md)) with **data model 1.11.0**. One page per concept, each with its rules and its tests. The Javadoc and the TSDoc hold the detail; these pages say which part to use, and how.
+The plugin SDK as it is today: **SDK 1.12.0** (Java and web; frozen as it is made, owner ANV A, [sdk-v1.md](../sdk-v1.md)) with **data model 1.12.0**. One page per concept, each with its rules and its tests. The Javadoc and the TSDoc hold the detail; these pages say which part to use, and how.
 
 A plugin is a folder with a `plugin.json`, a server part in Java, a web part in TypeScript, or both. It depends on the SDKs only, and starts from the template, `plugins/_template/`.
 
@@ -36,15 +36,18 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 
 **Objects and data**
 - … create, change or delete objects? Change requests: [objects.md](objects.md).
+- … make an id for a new object or layer in Java? `Ids.uuidV7()` (1.12.0): [objects.md](objects.md).
 - … add my own fields to objects, or edit another plugin's? Extensions and declared fields: [objects.md](objects.md).
 - … find or follow objects? Queries and subscriptions: [objects.md](objects.md).
 - … declare a data type, a field set or a relation kind? [objects.md](objects.md), [manifest.md#data](manifest.md#data).
 - … keep my own small state? Plugin documents: [objects.md](objects.md).
+- … keep a large cache of data I can fetch again, e.g. map tiles? The plugin cache (SDK 1.13.0): [objects.md](objects.md).
 - … label what I create, and keep classified data in? [permissions-and-labels.md](permissions-and-labels.md).
 
 **Talk to the outside**
 - … listen on, or connect to, a socket (TCP, UDP, multicast)? Connection tasks: [connections.md](connections.md).
 - … use TLS? A named TLS credential: [connections.md](connections.md).
+- … sign frames as MAVLink 2 does, with a key the plugin never sees? `task.keyedSha256(key, data)` (1.12.0): [connections.md](connections.md#a-keyed-hash-for-a-protocols-signing).
 - … call an HTTP service, such as a WMS? Outbound HTTP: [connections.md](connections.md).
 - … read local files, such as imagery or height data? Declared folders: [connections.md](connections.md).
 - … offer an HTTP endpoint to my web part? [connections.md](connections.md), [permissions-and-labels.md](permissions-and-labels.md).

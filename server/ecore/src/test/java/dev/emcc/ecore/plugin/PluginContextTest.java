@@ -51,6 +51,8 @@ class PluginContextTest {
     enum Block implements Msg { BLOCK }
 
     record Doc(dev.emcc.sdk.document.DocumentResult result) implements Msg {}
+
+    record Cached(dev.emcc.sdk.cache.CacheResult result) implements Msg {}
   }
 
   static final String ID = "test-plugin";
@@ -119,6 +121,7 @@ class PluginContextTest {
         }
         case Msg.Answer a -> seen.add(name + " got answer " + a.reply());
         case Msg.Doc d -> seen.add(name + " got " + d.result());
+        case Msg.Cached c -> seen.add(name + " got " + c.result());
         case Msg.Block b -> {
           seen.add(name + " blocks");
           try {
@@ -204,6 +207,41 @@ class PluginContextTest {
     documents.delete("layers", worker, Msg.Doc::new);
     assertThat(seen.next()).isEqualTo("recorder got Written[key=layers]");
     assertThat(context.owner().outstandingAsks()).isZero();
+  }
+
+  @Test
+  void theCacheIsAskedOnItsOwnWorkerAndEveryCallIsAnswered() {
+    WorkerRef<Msg> worker = recorder("recorder");
+    var cache = new PluginCaches(ID, context.owner(), runtime,
+        PluginCaches.startWorker(runtime, new dev.emcc.ecore.persistence.PluginCacheStore(null)));
+
+    cache.get("tile-1", worker, Msg.Cached::new);
+    assertThat(seen.next()).isEqualTo("recorder got Missing[key=tile-1]");
+    cache.put("tile-1", dev.emcc.sdk.Bytes.of(new byte[100]), worker, Msg.Cached::new);
+    assertThat(seen.next()).isEqualTo("recorder got Written[key=tile-1]");
+    cache.get("tile-1", worker, Msg.Cached::new);
+    assertThat(seen.next()).startsWith("recorder got Found[key=tile-1");
+    cache.limit(50, worker, Msg.Cached::new);
+    assertThat(seen.next()).as("past the new limit at once").isEqualTo("recorder got Usage[entries=0, bytes=0, limit=50, driveReserve=false]");
+    cache.put("tile-2", dev.emcc.sdk.Bytes.of(new byte[51]), worker, Msg.Cached::new);
+    assertThat(seen.next()).startsWith("recorder got Failed[key=tile-2, reason=TOO_LARGE");
+    cache.usage(worker, Msg.Cached::new);
+    assertThat(seen.next()).isEqualTo("recorder got Usage[entries=0, bytes=0, limit=50, driveReserve=false]");
+    assertThat(context.owner().outstandingAsks()).isZero();
+
+    assertThatThrownBy(() -> cache.get("Not A Key", worker, Msg.Cached::new)).as("as Documents.checkKey").isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> cache.put("big", dev.emcc.sdk.Bytes.of(new byte[dev.emcc.sdk.cache.PluginCache.MAX_ENTRY_BYTES + 1]), worker,
+        Msg.Cached::new)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> cache.limit(-1, worker, Msg.Cached::new)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> context.cache().usage(worker, Msg.Cached::new)).as("a context without ECore's cache")
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void theStoresFiguresAreTheSdks() {
+    assertThat(dev.emcc.ecore.persistence.PluginCacheStore.MAX_ENTRY_BYTES).isEqualTo(dev.emcc.sdk.cache.PluginCache.MAX_ENTRY_BYTES);
+    assertThat(dev.emcc.ecore.persistence.PluginCacheStore.DEFAULT_LIMIT).isEqualTo(dev.emcc.sdk.cache.PluginCache.DEFAULT_LIMIT);
+    assertThat(dev.emcc.ecore.persistence.PluginCacheStore.DRIVE_RESERVE_BYTES).isEqualTo(dev.emcc.sdk.cache.PluginCache.DRIVE_RESERVE_BYTES);
   }
 
   @Test

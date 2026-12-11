@@ -17,8 +17,8 @@ function setup() {
 }
 
 describe('T-204: the manifest', () => {
-  it('names SDK 1.8.0 and the icon Swords, a name the shell knows', () => {
-    expect(manifest.sdkVersion).toBe('^1.8.0');
+  it('names SDK 1.9.0 (the friendly colour; T-204 used 1.8.0) and the icon Swords, a name the shell knows', () => {
+    expect(manifest.sdkVersion).toBe('^1.9.0');
     expect(manifest.icon).toBe('Swords');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();

@@ -33,7 +33,7 @@ A plugin's POM names the parent by its coordinates, as [`plugins/_template/serve
 <parent>
   <groupId>dev.emcc</groupId>
   <artifactId>emc2-plugin-parent</artifactId>
-  <version>1.11.0</version>
+  <version>1.13.0</version>
   <relativePath>../../../server/plugin-sdk/plugin-parent/pom.xml</relativePath>
 </parent>
 <artifactId>emc2-plugin-<id></artifactId>
@@ -52,7 +52,7 @@ Inside this repository the `relativePath` finds the parent. Outside it, Maven do
 
 **The package.** Inside this repository the web part is an npm workspace named `@emc2/plugin-<id>`: the root `package.json` takes every `plugins/*/web` as a workspace, npm refuses two workspaces with the same name, and the template's web test checks the name. The build and the shell never read the package name (the build reads the manifest, the shell loads by plugin id), so a plugin built outside this repository may name its package as it likes; change that test to match.
 
-**Shared libraries.** The shell provides these to every web part through its import map, at exact versions (`SHARED_LIBRARIES` in [`version.ts`](../../../web/plugin-sdk/src/version.ts)): `react` and `react-dom` 19.3.0, `ol` 10.10.0, `milsymbol` 3.0.4, `proj4` 2.22.0, `lucide-react` 1.49.0 and `@emc2/plugin-sdk` 1.11.0. A web part lists the ones it uses as `peerDependencies` at those versions, and never bundles another copy.
+**Shared libraries.** The shell provides these to every web part through its import map, at exact versions (`SHARED_LIBRARIES` in [`version.ts`](../../../web/plugin-sdk/src/version.ts)): `react` and `react-dom` 19.3.0, `ol` 10.10.0, `milsymbol` 3.0.4, `proj4` 2.22.0, `lucide-react` 1.49.0 and `@emc2/plugin-sdk` 1.13.0. A web part lists the ones it uses as `peerDependencies` at those versions, and never bundles another copy.
 
 **The build plugin.** `emc2Plugin({ manifest, importMap })` from `@emc2/plugin-sdk/build` ([`build/index.ts`](../../../web/plugin-sdk/src/build/index.ts)) gives two Vite plugins:
 
@@ -144,7 +144,7 @@ export default definePlugin({
 - The folder name, the manifest's `id` and the Maven artifact `emc2-plugin-<id>` must match; the entry class lives in `dev.emcc.plugins.<id without hyphens>`.
 - The server part's parent must be `dev.emcc:emc2-plugin-parent`; pin every other version exactly in the plugin's own POM or `package.json`.
 - Never bundle the SDK, JSpecify or a shared web library; never write `web.shared` by hand.
-- `sdkVersion` must accept the SDK the plugin is built against (`^1.11.0` for a plugin that uses anything of 1.11.0).
+- `sdkVersion` must accept the SDK the plugin is built against (`^1.13.0` for a plugin that uses anything of 1.13.0).
 - `init`, `start`, `stop` and `activate` must return quickly and never do I/O or wait.
 - Install only by copying the packaged folder and restarting the server.
 

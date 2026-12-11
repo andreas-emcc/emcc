@@ -94,6 +94,40 @@ public interface TaskContext<I extends Message> {
   /** As {@link #tls}, the {@code SSLContext} itself, e.g. for an {@code SSLEngine} with NIO. */
   SSLContext sslContext(String credentials);
 
+  /** SDK 1.12.0: the length of a key for {@link #keyedSha256}, in bytes. */
+  int KEY_BYTES = 32;
+
+  /**
+   * SDK 1.12.0 (CR-0061 part 5, owner AOS A): the SHA-256 of the named key's secret bytes followed by
+   * {@code data}: SHA-256(key ‖ data), 32 bytes. <b>The plugin never gets the key,</b> as with {@link
+   * #tls}: ECore reads it from local server configuration (its credentials folder, ADR-0060), where
+   * an admin puts it under the name a setting gives, and keys and secrets never appear in settings,
+   * the repository, a log or the browser.
+   *
+   * <p><b>This is the secret-prefix SHA-256 that MAVLink 2's message signing defines</b> (its
+   * signature is the first 6 bytes, over the key, the frame and the link id and timestamp). It is not
+   * HMAC and not a general message signature: a secret-prefix hash can be extended by anyone who sees
+   * one. Use it only for a protocol that defines this scheme; never to make a signature of your own.
+   *
+   * <pre>{@code
+   * byte[] hash = task.keyedSha256(settings.signingKey(), signedPart);   // e.g. "uav-1"
+   * byte[] signature = Arrays.copyOf(hash, 6);                           // MAVLink 2
+   * }</pre>
+   *
+   * <p>No lock: a new digest per call (overview 4.2). ECore's connection tasks give it. The test kit's
+   * {@code FakeTaskContext.key} and {@code FakePluginContext.Builder.key} set test keys and compute
+   * it as ECore does.
+   *
+   * @param key the key's name: 1 to 64 letters, digits, {@code .}, {@code _} or {@code -}, as an
+   *     HTTP credential's
+   * @param data the bytes after the key
+   * @return the 32-byte hash
+   * @throws IllegalArgumentException if the name is not valid, no key of that name is configured, or
+   *     its value is not {@link #KEY_BYTES} bytes; a task fails its start with it, as with a missing
+   *     TLS credential
+   */
+  byte[] keyedSha256(String key, byte[] data);
+
   /** True once the task is being stopped; it should then return. */
   boolean stopping();
 

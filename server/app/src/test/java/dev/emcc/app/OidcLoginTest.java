@@ -483,6 +483,11 @@ class OidcLoginTest {
     assertThat(putDisplay("/api/settings/plugins/echo/compute", "{\"allowed\":0}").statusCode()).isEqualTo(403);
     assertThat(get("/api/settings/tls-credentials").statusCode()).as("the TLS credentials' names: settings.admin only (ADR-0062)")
         .isEqualTo(403);
+    assertThat(get(CertificatesController.PATH).statusCode()).as("the certificates: settings.admin only (owner AQI)").isEqualTo(403);
+    for (String path : List.of(CertificateImportController.CHECK_PATH, CertificateImportController.IMPORT_PATH)) { // CR-0064 point 4
+      assertThat(send(HttpRequest.newBuilder(uri(path)).header("Origin", base()).header("Content-Type", "application/json")
+          .POST(HttpRequest.BodyPublishers.ofString("{\"kind\":\"tls\"}"))).statusCode()).as(path + ": settings.admin only").isEqualTo(403);
+    }
     assertThat(get("/api/display").body()).isEqualTo("{\"choices\":{\"symbolSize\":40,\"labels\":[\"name\"]},\"defaults\":{}}");
 
     cookies.getCookieStore().removeAll();

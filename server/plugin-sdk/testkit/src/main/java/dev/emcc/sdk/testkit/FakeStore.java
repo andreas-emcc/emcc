@@ -17,6 +17,7 @@ import dev.emcc.sdk.model.Extensions;
 import dev.emcc.sdk.model.ExternalRef;
 import dev.emcc.sdk.model.FieldRef;
 import dev.emcc.sdk.model.FieldValue;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
@@ -234,11 +235,14 @@ public final class FakeStore implements Store {
     saved.put(object.id(), object);
   }
 
-  /** Seeds a visible layer with the default label on top of the others, and returns it. */
+  /**
+   * Seeds a visible layer with the default label on top of the others, and returns it. Its id is a
+   * UUID version 7 ({@link Ids}, SDK 1.12.0), as a plugin's own layers have.
+   */
   public Layer seedLayer(String name) {
     double top = layers.values().stream().mapToDouble(l -> l.content().drawOrder()).max().orElse(0) + 1;
     var audit = new Meta.Audit(ctx.clock(), Actor.plugin("layer-panel"));
-    var layer = new Layer(UUID.randomUUID(), 1, new LayerContent(name, top, true, ctx.defaultLabel(), Extensions.empty()), new Meta(audit, audit, null));
+    var layer = new Layer(Ids.uuidV7(), 1, new LayerContent(name, top, true, ctx.defaultLabel(), Extensions.empty()), new Meta(audit, audit, null));
     seed(layer);
     return layer;
   }

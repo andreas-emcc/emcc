@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
-/** The four pointing modes as angles at a frame time (brief function 6). Pure functions. */
+/** The pointing modes as angles at a frame time (brief functions 6 and 28). Pure functions. */
 public final class Gimbal {
 
   private Gimbal() {}
@@ -37,6 +37,20 @@ public final class Gimbal {
         double height = at.altitude() != null ? at.altitude() : o.height();
         yield new Pointed(towards(camera, heading, at.longitude(), at.latitude(), height), false);
       }
+      case Pointing.Controlled c -> new Pointed(controlled(c, camera, heading), false);
+    };
+  }
+
+  /**
+   * Controlled (function 28): Fixed angles' until the first command (U14); angles as sent, an azimuth
+   * relative to north turned into the heading's frame at this frame's heading; a point to look at
+   * aimed as Track a point, from this frame's position.
+   */
+  private static Aim controlled(Pointing.Controlled c, Position camera, double heading) {
+    return switch (c.command()) {
+      case null -> new Aim(c.azimuth(), c.depression());
+      case Command.Aimed a -> new Aim(a.north() ? Angles.relative(a.azimuth(), heading) : a.azimuth(), a.depression());
+      case Command.LookAt l -> towards(camera, heading, l.longitude(), l.latitude(), l.height());
     };
   }
 

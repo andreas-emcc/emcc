@@ -78,6 +78,14 @@ class MonitorTest {
       MonitorSnapshot s = core.monitor().snapshot();
 
       assertThat(s.core().state()).isEqualTo("RUNNING");
+      assertThat(s.core().picture()).isEqualTo(new MonitorSnapshot.Picture("files", "OK", 0, null, 0, null, null, 0, 0)); // M11 C4
+      assertThat(s.core().models()).satisfies(m -> { // CR-0063: no folder, the shipped models
+        assertThat(m.state()).isEqualTo(dev.emcc.ecore.plugin.model3d.ModelFolder.NONE);
+        assertThat(m.shipped()).isEqualTo(4);
+        assertThat(m.admins()).isZero();
+        assertThat(m.models()).extracting(dev.emcc.ecore.plugin.model3d.ModelFolder.Model::id).containsExactly("tank", "truck", "helicopter", "fighter");
+        assertThat(m.refused()).isEmpty();
+      });
       assertThat(s.core().layers()).as("the Drawing layer").isEqualTo(1);
       assertThat(s.core().objects()).isZero();
       assertThat(s.core().sequenceNo()).isEqualTo(1);

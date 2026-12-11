@@ -217,6 +217,8 @@ export interface MonitorPlugin {
   readonly conversions: readonly MonitorConversion[];
   /** SDK 1.9.0 (ADR-0064 point 5): its compute threads while it runs and declares some; null otherwise. */
   readonly compute: MonitorCompute | null;
+  /** SDK 1.13.0 (CR-0062 part 1): its cache as last changed; null before its first cache call since the start. */
+  readonly cache: MonitorCache | null;
 }
 
 /** ADR-0062 point 4 (M9 C3): a TLS credential of the server; never a path or a password. */
@@ -231,7 +233,51 @@ export interface MonitorTlsCredential {
   readonly trusted: readonly MonitorCertificate[];
 }
 
-/** A certificate: `soon` is within 30 days of its expiry. */
+/**
+ * M11 C4 (ADR-0068 points 8 and 9): the picture's store. `DEGRADED`: writes fail and the changes wait in memory;
+ * `UNAVAILABLE`: past a limit, saved changes are refused (STORE_UNAVAILABLE) until a write succeeds.
+ */
+export interface MonitorPicture {
+  /** `files`, `postgresql` or `memory`. */
+  readonly store: string;
+  /** `OK`, `DEGRADED` or `UNAVAILABLE`. */
+  readonly state: string;
+  readonly backlog: number;
+  readonly lastWrittenMillis: number | null;
+  readonly lastWriteMillis: number;
+  readonly awaySinceMillis: number | null;
+  readonly lastError: string | null;
+  /** 0 for a store without limits. */
+  readonly maxBacklog: number;
+  readonly maxAwaySeconds: number;
+}
+
+/** CR-0063: one model of the 3D models library: `shipped` or `admin`, its size in metres and its file's bytes. */
+export interface MonitorModel {
+  readonly id: string;
+  readonly source: string;
+  readonly length: number;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+}
+
+/** CR-0063: the 3D models library, read once at the start: the shipped models, the admin's folder, what it refused. */
+export interface MonitorModels {
+  /** The folder as set, or null: none. */
+  readonly folder: string | null;
+  /** `NONE`, `MISSING`, `UNREADABLE` or `READ`. */
+  readonly state: string;
+  readonly readAtMillis: number;
+  readonly shipped: number;
+  readonly admins: number;
+  readonly rules: number;
+  readonly bytes: number;
+  readonly models: readonly MonitorModel[];
+  /** A file (`tank.glb`), a rule (`models.json/symbols/3`) or the folder, and why. */
+  readonly refused: readonly { readonly what: string; readonly reason: string }[];
+}
+
 /** M10 C6 (server/docs/otlp-export.md): the OTLP export's state. */
 export interface MonitorTelemetry {
   /** `off`, `waiting` (nothing sent yet), `ok` or `failing`. */
@@ -247,11 +293,21 @@ export interface MonitorTelemetry {
   readonly skipped: number;
 }
 
+/** A certificate: `soon` is within 30 days of its expiry. */
 export interface MonitorCertificate {
   readonly subject: string;
   readonly issuer: string;
   readonly notAfterMillis: number;
   readonly state: 'valid' | 'soon' | 'expired';
+}
+
+/** SDK 1.13.0 (CR-0062 part 1): a plugin's cache: its entries, their bytes and its limit. */
+export interface MonitorCache {
+  readonly entries: number;
+  readonly bytes: number;
+  readonly limit: number;
+  /** Whether its last put was refused because the data folder's drive had less than 1 GiB free. */
+  readonly driveReserve: boolean;
 }
 
 /** SDK 1.9.0 (ADR-0064 point 5): a plugin's compute threads. */
@@ -328,6 +384,10 @@ export interface MonitorSnapshot {
     readonly tls: readonly MonitorTlsCredential[];
     /** M10 C6: the OTLP export; missing from a server before it. */
     readonly telemetry?: MonitorTelemetry;
+    /** M11 C4: the picture's store; missing from a server before it. */
+    readonly picture?: MonitorPicture;
+    /** CR-0063; missing from a server before it. */
+    readonly models?: MonitorModels;
   };
   readonly plugins: readonly MonitorPlugin[];
   readonly coreWorkers: readonly MonitorWorker[];

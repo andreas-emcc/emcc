@@ -52,8 +52,8 @@ final class Rig {
   /** With {@code documents} seeded, as after a restart (criterion 5). */
   Rig(@Nullable Map<String, JsonObject> documents) {
     // SDK 1.11.0: the plugin's own version, as ECore gives it from the manifest (CR-0059 part 6).
-    ctx = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).workspaces(SIMULATION)
-        .pluginVersion(Manifest.read().getString("version")).build();
+    ctx = Manifest.withKinds(FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).workspaces(SIMULATION)
+        .pluginVersion(Manifest.read().getString("version")).build());
     if (documents != null) {
       documents.forEach(ctx.documents()::seed);
     }

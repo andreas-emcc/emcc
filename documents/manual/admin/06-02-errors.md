@@ -74,7 +74,7 @@ A plugin that was refused is not running. The log has the same reasons, one line
 
 **Cause.** The certificate's end date is near or has passed. A browser that opens an expired HTTPS certificate refuses to open the page without a warning; a link whose TLS credential has expired fails at its start.
 
-**What to do.** Get a new certificate and replace the files. A renewed **HTTPS** certificate, the same files replaced, is picked up **without a restart**: the card changed from the first picture to the second only by replacing the key store file. A **TLS credential** for a link is read at the start, so after the new files are in place, restart the server. See [HTTPS](05-01-https.md) and [TLS credentials and TAK Server](05-02-tls-credentials.md).
+**What to do.** Get a new certificate and **Replace…** it in [Settings › Certificates](05-03-settings-certificates.md): the HTTPS certificate and the TLS credentials both apply at once. Or replace the files by hand: a renewed **HTTPS** certificate, the same files replaced, is picked up **without a restart**: the card changed from the first picture to the second only by replacing the key store file. A **TLS credential** for a link is read at the start, so after the new files are in place, restart the server. See [HTTPS](05-01-https.md) and [TLS credentials and TAK Server](05-02-tls-credentials.md).
 
 The log also says it at every start, once for each credential: *TLS credential old: its certificate expired on 2025-10-30T22:00:00Z*, and *TLS credential soon: its certificate expires on 2026-12-09T23:00:00Z*.
 
@@ -112,6 +112,18 @@ The FMV plugin and the UAV simulation then say *No converter installed* or *No e
 
 *How it was provoked:* `emc2.conversions.ffmpeg` set to a file that does not exist. The log's warning was seen; the states of FMV and of a camera were not provoked here, and their texts are those of the User Manual's chapters on FMV and the camera.
 
+## The picture's database is away
+
+![The card Picture store, unavailable](images/admin-monitor-picture-unavailable.png "The card Picture store when the database has been away longer than the limit.")
+
+**What you see.** The card **Picture store** says *Degraded* with the mark *changes wait in memory*, and after the limit *Unavailable* with the mark *saved changes refused*. Under the name it says since when the writes fail, how many changes wait, the database's error, when it was last written, and the limits: *away since 9:47:12 PM · 1 waiting · PSQLException: Connection to 127.0.0.1:15450 refused · last written 9:46:23 PM in 9 ms · refused past 100000 waiting or 40 s away*. Users who make a change in the Unavailable step see *the picture cannot be saved now: its database is away; try again later (STORE_UNAVAILABLE)*.
+
+**Cause.** The database does not answer: it is stopped, a firewall or the network is in the way, or its login was changed. The error on the card is the database driver's.
+
+**What to do.** Get the database back and check the login. Nothing that was saved is lost while the card says Degraded: what waited is written, in order, at the first write that succeeds, and a card that said Unavailable is back at *PostgreSQL* within about 10 seconds after that. Then tell the users to repeat what was refused. Chapter [The picture in PostgreSQL](02-07-postgresql.md#when-the-database-goes-away) says more, and which settings move the limits.
+
+*How it was provoked:* the test database reached through a small relay program on another port, with `emc2.picture.postgresql.max-away=40s`; the relay was stopped, a layer was made, and 40 seconds after the first failed write another layer was refused; then the relay was started.
+
 ## What could not be provoked
 
 These states exist, and a row that has them looks like the examples above, but they could not be made to happen on purpose in a healthy release, so there is no example of them here.
@@ -119,5 +131,6 @@ These states exist, and a row that has them looks like the examples above, but t
 - **A worker that fails or hangs.** The table *Core workers*, and the workers of a plugin, have the columns *Failures*, *Hung*, *Restarts* and *Lost*. In a healthy release they stay at 0. If one of them grows, a worker has failed or stopped responding and the server has restarted it: report it with the log.
 - **Messages refused because a plugin is too busy.** The column *Refused* counts them. It stays at 0 unless a plugin's queue is full.
 - **No compute thread free.** A plugin that needs a compute thread when the server's limit is reached waits: the card *Compute threads* shows the limit reached, and a camera says *No render thread*. See [Compute threads](02-05-compute-threads.md).
+- **A cache put that is refused because the drive is nearly full.** The plugin's row says "its last put was refused: the data folder's drive has less than 1 GiB free". It needs a drive with less than 1 GiB free, and a plugin that uses its cache. Free space on the drive: see [More about a plugin](06-01-reading.md#more-about-a-plugin). Seen with a development setting that makes the drive look nearly full; a really full drive was not made.
 - **A plugin that fails while it runs**, not at the start.
 - **The identity system being down** is not shown on the Monitor: see [When the login does not work](04-07-problems.md).

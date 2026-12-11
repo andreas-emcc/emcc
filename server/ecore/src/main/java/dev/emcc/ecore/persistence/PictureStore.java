@@ -49,6 +49,32 @@ public interface PictureStore extends AutoCloseable {
   /** Makes everything appended so far durable. */
   void flush();
 
+  /**
+   * Makes everything appended so far durable now, at a drain before the stop: a store that waits
+   * between tries after a failed write tries once more at once.
+   */
+  default void flushNow() {
+    flush();
+  }
+
+  /**
+   * Whether the persistence worker writes a snapshot every so many events. A store whose current
+   * state is always up to date, as PostgreSQL's (ADR-0068), answers false and gets {@link
+   * #replaceWith} only when persistence lost events.
+   */
+  default boolean compacts() {
+    return true;
+  }
+
+  /**
+   * How the store is doing (M11 C4), asked after each flush. A store that cannot go away, as the
+   * file store, is always {@link PictureHealth#OK}: a snapshot it cannot write is the persistence
+   * worker's to retry, and nothing waits in memory meanwhile.
+   */
+  default PictureHealth health() {
+    return PictureHealth.always("files");
+  }
+
   /** Replaces the stored picture with {@code snapshot} and empties the journal (compaction). */
   void replaceWith(PictureSnapshot snapshot);
 

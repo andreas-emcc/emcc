@@ -1,6 +1,8 @@
 package dev.emcc.ecore.monitor;
 
 import dev.emcc.ecore.live.LiveGateway;
+import dev.emcc.ecore.persistence.PictureHealth;
+import dev.emcc.ecore.plugin.model3d.ModelFolder;
 import dev.emcc.ecore.plugin.PluginHost;
 import dev.emcc.ecore.plugin.StreamHub;
 import dev.emcc.ecore.plugin.TlsCredentials;
@@ -44,6 +46,8 @@ public final class Monitor implements AutoCloseable {
   private final Supplier<String> state;
   private final Allocation allocation;
   private volatile Supplier<MonitorSnapshot.Telemetry> telemetry = () -> MonitorSnapshot.Telemetry.OFF;
+  private volatile Supplier<PictureHealth> picture = () -> PictureHealth.always("files");
+  private volatile ModelFolder.Report models = ModelFolder.EMPTY;
 
   public Monitor(WorkerRuntime runtime, PluginHost plugins, LiveGateway live, StoreCounts counts, Clock clock, Instant startedAt,
       Supplier<String> state, Allocation allocation) {
@@ -60,6 +64,16 @@ public final class Monitor implements AutoCloseable {
   /** M10 C6: where the OTLP export's state comes from, once it runs. */
   public void telemetry(Supplier<MonitorSnapshot.Telemetry> source) {
     telemetry = Objects.requireNonNull(source, "source");
+  }
+
+  /** M11 C4: where the picture store's health comes from (the persistence worker's board). */
+  public void picture(Supplier<PictureHealth> source) {
+    picture = Objects.requireNonNull(source, "source");
+  }
+
+  /** CR-0063: the 3D models library's report, fixed at the start. */
+  public void models(ModelFolder.Report report) {
+    models = Objects.requireNonNull(report, "report");
   }
 
   public MonitorSnapshot snapshot() {
@@ -82,12 +96,13 @@ public final class Monitor implements AutoCloseable {
     plugins.streams().stats().forEach(s -> streams.computeIfAbsent(s.plugin(), p -> new ArrayList<>()).add(s));
 
     List<MonitorSnapshot.Plugin> pluginViews = new ArrayList<>();
+    Map<String, dev.emcc.ecore.persistence.PluginCacheStore.Usage> caches = plugins.caches();
     for (PluginHost.Health h : plugins.health()) {
       pluginViews.add(new MonitorSnapshot.Plugin(h.id(), h.name(), h.active(), h.state(), h.detail(), caps(owners.get(h.id())),
           workersByOwner.getOrDefault(h.id(), List.of()), listeners.getOrDefault(h.id(), List.of()), h.internet(),
           counts.notSaved(h.id()), h.connections(), tasks.getOrDefault(h.id(), List.of()), channels.getOrDefault(h.id(), List.of()),
           h.capabilities(), h.capabilityFault(), folders.getOrDefault(h.id(), List.of()), streams.getOrDefault(h.id(), List.of()),
-          plugins.conversions().stats(h.id()), declaresCompute(plugins.computeStatus(h.id()))));
+          plugins.conversions().stats(h.id()), declaresCompute(plugins.computeStatus(h.id())), cache(caches.get(h.id()))));
       workersByOwner.remove(h.id());
     }
     List<MonitorSnapshot.Worker> core = new ArrayList<>();
@@ -97,7 +112,7 @@ public final class Monitor implements AutoCloseable {
     StoreCounts.Counts c = counts.current();
     return new MonitorSnapshot(now.toEpochMilli(), new MonitorSnapshot.Core(state.get(),
         Math.max(0, Duration.between(startedAt, now).toSeconds()), jvm(), live.openSessions(), c.layers(), c.objects(),
-        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now), telemetry.get()),
+        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now), telemetry.get(), MonitorSnapshot.Picture.of(picture.get()), models),
         pluginViews, core);
   }
 
@@ -117,6 +132,10 @@ public final class Monitor implements AutoCloseable {
     String state = notAfter.isBefore(now) ? "expired" : notAfter.isBefore(now.plus(Duration.ofDays(TlsCredentials.EXPIRY_WARNING_DAYS))) ? "soon" : "valid";
     return new MonitorSnapshot.Certificate(x.getSubjectX500Principal().getName(), x.getIssuerX500Principal().getName(),
         notAfter.toEpochMilli(), state);
+  }
+
+  private static MonitorSnapshot.@Nullable Cache cache(dev.emcc.ecore.persistence.PluginCacheStore.@Nullable Usage u) {
+    return u == null ? null : new MonitorSnapshot.Cache(u.entries(), u.bytes(), u.limit(), u.driveReserve());
   }
 
   /** A plugin's compute threads only when it declares some: the Monitor shows nothing for the others. */

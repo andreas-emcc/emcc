@@ -143,6 +143,7 @@ export function GraphicsPanel(props: { readonly controller: GraphicsController }
             controller={controller}
             catalogue={catalogue.entries}
             chosen={entry}
+            friendlyColour={state.friendlyColour}
             onChoose={(key) => {
               controller.chooseGraphic(key);
             }}

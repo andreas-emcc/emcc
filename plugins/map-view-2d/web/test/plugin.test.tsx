@@ -38,8 +38,8 @@ describe('map-view-2d web part', () => {
     expect(manifest).not.toHaveProperty('requires');
   });
 
-  it('T-204 (SDK 1.8.0 part D; owner UZ A): the settings hints pass the SDK check; the form has the groups, hints and units; the projections list is named by its code; the icon is MapPin; it needs SDK 1.8.0', () => {
-    expect(manifest.sdkVersion).toBe('^1.8.0');
+  it('T-204 (SDK 1.8.0 part D; owner UZ A): the settings hints pass the SDK check; the form has the groups, hints and units; the projections list is named by its code; the icon is MapPin; it needs SDK 1.9.0 (the friendly graphic colour, the newest API it reads)', () => {
+    expect(manifest.sdkVersion).toBe('^1.9.0');
     expect(manifest.icon).toBe('MapPin');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();

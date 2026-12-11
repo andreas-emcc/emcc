@@ -15,6 +15,7 @@
 // plugin must refuse. `refuseConnections()` closes the open connections and resets every new one
 // while the port stays taken (a server that went away). Nothing is fetched from anywhere.
 import { createServer } from 'node:http';
+import { crc32, deflateSync } from 'node:zlib';
 import { solidPng } from './fake-tiles.mjs';
 
 /** The layers' colours (RGB), unlike the fake tiles', Natural Earth's and the symbols'. */
@@ -23,8 +24,44 @@ export const WMS_COLOURS = { 'ita:land': [150, 0, 200], 'ita:roads': [0, 150, 15
 /** The GetMap parameters the plugin's server part sends, each once (basemap-wms brief, function 2). */
 export const GETMAP_PARAMETERS = ['SERVICE', 'VERSION', 'REQUEST', 'LAYERS', 'STYLES', 'FORMAT', 'TRANSPARENT', 'BBOX', 'WIDTH', 'HEIGHT'];
 
-/** Starts a double on a free port. `version`: '1.3.0' (default) or '1.1.1'; `doctype` as above. */
-export function startWmsDouble({ version = '1.3.0', doctype = 'none' } = {}) {
+/**
+ * A grey PNG of 8-pixel cells, each a grey from 40 to 215 drawn from `seed` (the same tile, the same picture): a picture
+ * with something in it, for fmv, which takes a one-colour tile as no imagery (its README, "no imagery for the area"),
+ * and a few kB a tile, so that a cache fills.
+ */
+function checkerPng(width, height, seed) {
+  let state = seed >>> 0 || 1;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state;
+  };
+  const columns = Math.ceil(width / 8);
+  const cells = Array.from({ length: Math.ceil(height / 8) * columns }, () => 40 + (next() % 176));
+  const rows = Buffer.alloc(height * (width + 1));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) rows[y * (width + 1) + 1 + x] = cells[(y >> 3) * columns + (x >> 3)];
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 0; // grey
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/**
+ * Starts a double on a free port. `version`: '1.3.0' (default) or '1.1.1'; `doctype` as above. `checker: true` answers
+ * GetMap with grey cells in place of the layer's one colour (for fmv's WMS imagery).
+ */
+export function startWmsDouble({ version = '1.3.0', doctype = 'none', checker = false } = {}) {
   const requests = [];
   let refusing = false;
   const refused = { count: 0 };
@@ -59,7 +96,7 @@ export function startWmsDouble({ version = '1.3.0', doctype = 'none' } = {}) {
         return;
       }
       res.writeHead(200, { 'Content-Type': 'image/png' });
-      res.end(solidPng(width, height, colour));
+      res.end(checker ? checkerPng(width, height, crc32(params.get('BBOX') ?? '')) : solidPng(width, height, colour));
     } else {
       res.writeHead(400, { 'Content-Type': 'text/plain' });
       res.end('unknown request');

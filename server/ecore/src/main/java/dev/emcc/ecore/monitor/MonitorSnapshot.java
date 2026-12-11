@@ -34,12 +34,29 @@ public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, Li
    * @param objects objects in the live picture
    * @param sequenceNo the last applied change event
    * @param telemetry the OTLP export's state (M10 C6)
+   * @param picture the picture store's state (M11 C4)
+   * @param models the 3D models library: the shipped models, the admin's folder, what it refused (CR-0063)
    */
   public record Core(String state, long uptimeSeconds, Jvm jvm, int liveSessions, int layers, int objects, long sequenceNo,
-      Compute compute, List<TlsCredential> tls, Telemetry telemetry) {
+      Compute compute, List<TlsCredential> tls, Telemetry telemetry, Picture picture,
+      dev.emcc.ecore.plugin.model3d.ModelFolder.Report models) {
 
     public Core {
       tls = List.copyOf(tls);
+    }
+  }
+
+  /**
+   * M11 C4 (ADR-0068 points 8 and 9): the picture's store. {@code state} is {@code OK}, {@code
+   * DEGRADED} (writes fail; the changes wait in memory) or {@code UNAVAILABLE} (past a limit: saved
+   * changes are refused with {@code STORE_UNAVAILABLE}). The limits are 0 for a store without them.
+   */
+  public record Picture(String store, String state, long backlog, @Nullable Long lastWrittenMillis, long lastWriteMillis,
+      @Nullable Long awaySinceMillis, @Nullable String lastError, long maxBacklog, long maxAwaySeconds) {
+
+    static Picture of(dev.emcc.ecore.persistence.PictureHealth h) {
+      return new Picture(h.store(), h.state(), h.backlog(), h.lastWrittenMillis(), h.lastWriteMillis(), h.awaySinceMillis(),
+          h.lastError(), h.maxBacklog(), h.maxAwaySeconds());
     }
   }
 
@@ -133,7 +150,7 @@ public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, Li
       List<PluginManifest.Connection> connections, List<PluginHost.TaskStatus> tasks, List<PluginHost.ChannelStatus> channels,
       List<String> capabilities, PluginHost.@Nullable CapabilityFault capabilityFault, List<PluginHost.FolderStatus> folders,
       List<StreamHub.StreamStatus> streams, List<ConversionHub.ConversionStatus> conversions,
-      dev.emcc.ecore.plugin.PluginComputes.@Nullable Status compute) {
+      dev.emcc.ecore.plugin.PluginComputes.@Nullable Status compute, @Nullable Cache cache) {
     public Plugin {
       streams = List.copyOf(streams);
       folders = List.copyOf(folders);
@@ -145,6 +162,13 @@ public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, Li
       channels = List.copyOf(channels);
     }
   }
+
+  /**
+   * SDK 1.13.0 (CR-0062 part 1): a plugin's cache, as last changed; null before its first call since the start.
+   *
+   * @param driveReserve whether its last put was refused at the data folder's drive's reserve (1 GiB free)
+   */
+  public record Cache(long entries, long bytes, long limit, boolean driveReserve) {}
 
   /** An owner's asks and timers now, their caps, and how many were refused since the start (CR-0005). */
   public record Caps(int outstandingAsks, int maxAsks, long refusedAsks, int activeTimers, int maxTimers, long refusedTimers) {}

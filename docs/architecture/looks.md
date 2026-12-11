@@ -85,6 +85,11 @@ Status colours are best kept off Accent soft: in a selected row, the lowest is B
   - its edges: 2 px violet over a 4 px white line at 90 % opacity, dashed (both) where a corner was cut at 20 km;
   - the line of sight: 1 px violet over a 3 px white line at 90 % opacity, dashed when it meets no ground;
   - violet on the white halo is 5.9:1, on OpenStreetMap's land 5.1:1, on its forest 3.5:1 and on its water 3.7:1; its hue stands apart from the affiliation fills, the selection's yellow and every accent.
+- a vehicle's mission, drawn by mavlink in Simulation (K5; the UXA, 2026-12-09): magenta `#b8007a` on a white halo, the "magenta line" of a planned route in aircraft displays. Not near-black, which the map already uses for speed vectors and APP-6 graphics, and not the simulator's navy routes:
+  - the line: 2 px magenta, dashed, a circle at each item, over a solid 4 px white line at 90 % opacity;
+  - the numbers: magenta on a white halo, 12 px; the current item "▶ n" at 16 px;
+  - magenta on the white halo is 6.3:1, on Natural Earth's land 5.1:1 and water 4.7:1, on OpenStreetMap's land 5.5:1, forest 3.7:1 and water 3.9:1;
+  - it is as light as the camera's violet and shows with it on the same vehicle, so the two differ by hue (about 40° apart) and by form: the mission is a dashed, numbered line, the camera a filled footprint.
 
 **How the accents stand apart from them.** The accent colours are for the controls, never for the map, so a mix-up costs little. Still:
 - **A's** teal sits between the friend fill's cyan and the neutral fill's green, darker than both in light and about as light as the friend fill in dark; only its hue tells them apart.

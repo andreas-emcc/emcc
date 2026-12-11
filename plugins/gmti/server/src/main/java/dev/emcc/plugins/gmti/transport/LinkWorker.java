@@ -109,8 +109,6 @@ public final class LinkWorker implements Handler<TransportMsg> {
     final Map<UUID, String> up = new LinkedHashMap<>();
     @Nullable String lastError;
     boolean listening;
-    /** A {@code udp in} link's "Port" that it does not use, or 0 ({@link Link#unusedPort}). */
-    int unusedPort;
     // in
     @Nullable Receiver receiver;
     final Set<String> platforms = new HashSet<>();
@@ -216,7 +214,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
 
   /** Starts, stops and restarts tasks so that they match the settings; only a changed connection restarts. */
   private void apply(JsonObject settings) {
-    record Wanted(Link link, LinkSettings settings, int unusedPort) {}
+    record Wanted(Link link, LinkSettings settings) {}
     Map<String, Wanted> wanted = new LinkedHashMap<>();
     problems.clear();
     try {
@@ -232,7 +230,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
         JsonObject o = entry instanceof JsonObject j ? j : JsonObject.empty();
         try {
           Link link = Link.from(o);
-          var w = new Wanted(link, LinkSettings.from(o, link.name()), link.unusedPort(o));
+          var w = new Wanted(link, LinkSettings.from(o, link.name()));
           if (wanted.putIfAbsent(link.name(), w) != null) {
             problems.add("link " + link.name() + " is named twice");
           }
@@ -249,7 +247,6 @@ public final class LinkWorker implements Handler<TransportMsg> {
         it.remove();
       } else {
         r.settings = w.settings(); // the same connection: the rest applies at once
-        unusedPort(r, w.unusedPort());
         if (r.receiver != null) {
           r.receiver.settings(w.settings().maxReportsPerDwell(), w.settings().time(), w.settings().coverage(), new Sink(r));
         }
@@ -268,7 +265,6 @@ public final class LinkWorker implements Handler<TransportMsg> {
           r.sender = new Sender(senderSettings(r), context.classifications(), now.get());
         }
         links.put(w.link().name(), r);
-        unusedPort(r, w.unusedPort());
         if (w.link().enabled()) {
           start(r);
         }
@@ -314,21 +310,6 @@ public final class LinkWorker implements Handler<TransportMsg> {
         r.lastError = "cannot offer its channel: " + e.getMessage();
       }
     }
-  }
-
-  /**
-   * A {@code udp in} link's "Port" that it does not use (owner, 2026-12-01, ALP): named in the status while it is there,
-   * and warned of when it comes or changes, not at every change of the settings. From SDK 1.11.0 the form hides Port
-   * for such a link (CR-0060), so the warning says how to reach it; the value stays stored until ECore drops what a
-   * form hides (M11, owner ALR A).
-   */
-  private void unusedPort(Running r, int port) {
-    if (port != 0 && port != r.unusedPort) {
-      context.log().warn("{}: its Port {} is not used. A udp in link listens on \"Listen on\" > Port, here {}. "
-          + "To clear it: in the link's settings set Direction to out, clear Port, set Direction back to in and save",
-          r.link.name(), port, Objects.requireNonNull(r.link.listen()).port());
-    }
-    r.unusedPort = port;
   }
 
   private void stop(Running r) {
@@ -602,8 +583,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
           ? r.packetRate.count(r.packets) + " packets, " + r.dwellRate.count(r.dwells) + " dwells, " + r.reportRate.count(r.reports)
               + " reports " + r.reportRate.period() + ", " + r.platforms.size() + " platforms"
           : r.sentRate.count(r.sent) + " dwells sent " + r.sentRate.period() + ", " + r.dropped + " dropped";
-      String unused = r.unusedPort == 0 ? "" : ", Port " + r.unusedPort + " is not used";
-      parts.add(r.link.name() + " [" + r.link.where() + unused + "]: " + state + ", " + what);
+      parts.add(r.link.name() + " [" + r.link.where() + "]: " + state + ", " + what);
     }
     String detail = parts.isEmpty() ? "no links" : String.join("; ", parts);
     if (detail.length() > PluginStatus.MAX_DETAIL) {

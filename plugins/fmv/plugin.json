@@ -2,7 +2,7 @@
   "id": "fmv",
   "name": "FMV",
   "version": "0.1.0",
-  "sdkVersion": "^1.11.0",
+  "sdkVersion": "^1.13.0",
   "kind": "general",
   "category": "data-links",
   "icon": "Video",
@@ -1109,7 +1109,7 @@
       },
       "wms": {
         "title": "WMS imagery",
-        "description": "Imagery for the output links' cameras from a WMS 1.3.0 server, where the imagery folder has none: tiles within 2 km of where a camera looks, fetched at most 4 at a time and 20 a second, and kept (at most 9 000 tiles) so that a flown area works offline. The source and the licence may be empty; the Monitor then says they are not given. The video carries the imagery onward, so its terms decide where the video may go.",
+        "description": "Imagery for the output links' cameras from a WMS 1.3.0 server in EPSG:3006, EPSG:4326 or EPSG:3857, where the imagery folder has none: tiles within 2 km of where a camera looks, those ahead of it first, fetched as many at a time as set below and at most 20 a second, and kept up to the cache size so that a flown area works offline. The source and the licence may be empty; the Monitor then says they are not given. The video carries the imagery onward, so its terms decide where the video may go.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -1120,7 +1120,9 @@
           "crs": "EPSG:3006",
           "format": "image/jpeg",
           "tilePixels": 256,
-          "metresPerPixel": 1
+          "metresPerPixel": 1,
+          "requestsAtOnce": 8,
+          "cacheMegabytes": 250
         },
         "x-emc2": {
           "hint": "Off by default; tiles where the imagery folder has none"
@@ -1169,10 +1171,11 @@
           },
           "crs": {
             "title": "CRS",
-            "description": "The tiles' coordinate system: EPSG:3006 (SWEREF 99 TM) or EPSG:4326 (WGS84). The server must offer it for the layer.",
+            "description": "The tiles' coordinate system: EPSG:3006 (SWEREF 99 TM), EPSG:4326 (WGS84) or EPSG:3857 (Web Mercator, which most web map servers offer; its tiles follow the zoom level nearest the ground resolution). The server must offer it for the layer under that code.",
             "enum": [
               "EPSG:3006",
-              "EPSG:4326"
+              "EPSG:4326",
+              "EPSG:3857"
             ],
             "default": "EPSG:3006",
             "x-emc2": {
@@ -1240,6 +1243,24 @@
               }
             }
           },
+          "requestsAtOnce": {
+            "title": "Requests at a time",
+            "description": "The most tile requests under way at once, 1 to 12. More fill the view sooner from a fast server; a public server may ask for fewer. At most 20 start in any second.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 8,
+            "x-emc2": {
+              "hint": "1 to 12; a public server may ask for fewer",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
           "source": {
             "title": "Source",
             "description": "Who made the imagery, e.g. Lantmäteriet. Shown in the Monitor with the licence and kept with each tile; may be empty.",
@@ -1285,6 +1306,17 @@
                   true
                 ]
               }
+            }
+          },
+          "cacheMegabytes": {
+            "title": "Cache size",
+            "description": "The most the kept tiles may take in fmv's plugin cache, at least 10 MB (1 GB = 1 024 MB); past it the least recently used blocks of up to 16 tiles go. Keep it small enough for the server's drive: fmv does not check the free space, and emcc keeps no tiles while the drive has less than 1 GiB free.",
+            "type": "integer",
+            "minimum": 10,
+            "default": 250,
+            "x-emc2": {
+              "field": "wms-cache-size",
+              "unit": "MB"
             }
           }
         }

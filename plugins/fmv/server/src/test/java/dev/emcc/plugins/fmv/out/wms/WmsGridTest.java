@@ -115,4 +115,69 @@ class WmsGridTest {
     assertThat(b).doesNotContain("E"); // plain numbers, no exponent
     return Arrays.stream(b.split(",")).mapToDouble(Double::parseDouble).toArray();
   }
+
+  // ------------------------------------------------------------------- M11, EPSG:3857 (function 47)
+
+  @Test
+  void criterion70TheLevelTheTileItsBlockItsGetMapEastingFirstAndItsKey() {
+    WmsGrid settings = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1);
+    assertThat(settings.level()).isEqualTo(WmsGrid.NO_LEVEL);
+    assertThat(settings.at(LAT).level()).isEqualTo(16);
+    assertThat(settings.at(0).level()).isEqualTo(17);
+    assertThat(new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 10).at(LAT).level()).isEqualTo(13);
+    assertThat(new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 0.25).at(LAT).level()).isEqualTo(18);
+    assertThat(new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 1).at(LAT).level()).isEqualTo(WmsGrid.NO_LEVEL); // only EPSG:3857 has levels
+
+    WmsGrid grid = settings.at(LAT);
+    double[] xy = new double[2];
+    grid.project(LON, LAT, xy);
+    WmsGrid.Tile t = grid.tile(grid.column(xy[0]), grid.row(xy[1]));
+    assertThat(t.column()).isEqualTo(35_917);
+    assertThat(t.row()).isEqualTo(18_124);
+    assertThat(grid.blockKey(t.column(), t.row())).isEqualTo("wms-tile-cache.3857-z16-256-b8979-4531");
+    assertThat(Documents.checkKey(grid.blockKey(t.column(), t.row()))).isNotEmpty();
+    assertThat(t.key()).isEqualTo("wms-tile-cache.3857-z16-35917-18124");
+    assertThat(xy[0]).isBetween(t.spec().minX(), t.spec().maxX());
+    assertThat(xy[1]).isBetween(t.spec().minY(), t.spec().maxY());
+
+    URI uri = grid.getMap("https://wms.example/ows", "ortho", "image/jpeg", t);
+    assertThat(uri.getRawQuery()).contains("&CRS=EPSG:3857&");
+    String bbox = Arrays.stream(uri.getRawQuery().split("&")).filter(p -> p.startsWith("BBOX=")).findFirst().orElseThrow().substring(5);
+    double[] b = Arrays.stream(bbox.split(",")).mapToDouble(Double::parseDouble).toArray();
+    assertThat(b[0]).as("easting first").isCloseTo(1_925_601.617, within(0.001));
+    assertThat(b[1]).isCloseTo(8_954_139.241, within(0.001));
+    assertThat(b[2]).isCloseTo(1_926_213.113, within(0.001));
+    assertThat(b[3]).isCloseTo(8_954_750.738, within(0.001));
+  }
+
+  @Test
+  void epsg3857sRowsCountDownwardsFromTheTopLeftAndA512PixelTileCoversTwoByTwo() {
+    WmsGrid z1 = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1, 1);
+    assertThat(z1.count()).isEqualTo(2);
+    assertThat(z1.tile(0, 0).spec().minX()).isCloseTo(-Math.PI * 6_378_137, within(1e-6));
+    assertThat(z1.tile(0, 0).spec().maxY()).isCloseTo(Math.PI * 6_378_137, within(1e-6)); // row 0 is the top
+    assertThat(z1.tile(1, 1).spec().maxY()).isCloseTo(0, within(1e-6));
+    double[] xy = new double[2];
+    z1.project(LON, LAT, xy); // north-east of 0, 0
+    assertThat(z1.column(xy[0])).isEqualTo(1);
+    assertThat(z1.row(xy[1])).isEqualTo(0);
+
+    WmsGrid small = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1, 16);
+    WmsGrid large = new WmsGrid(ImagerySet.Crs.EPSG_3857, 512, 1, 16);
+    assertThat(large.size()).isCloseTo(2 * small.size(), within(1e-9));
+    small.project(LON, LAT, xy);
+    assertThat(large.column(xy[0])).isEqualTo(small.column(xy[0]) / 2);
+    assertThat(large.row(xy[1])).isEqualTo(small.row(xy[1]) / 2);
+    assertThat(large.blockKey(large.column(xy[0]), large.row(xy[1]))).startsWith("wms-tile-cache.3857-z16-512-b");
+  }
+
+  @Test
+  void epsg3857sGridEndsAtItsLastColumnAndRow() {
+    WmsGrid z2 = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1, 2);
+    assertThat(z2.count()).isEqualTo(4);
+    assertThat(z2.tile(3, 3).key()).isEqualTo("wms-tile-cache.3857-z2-3-3");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> z2.tile(4, 0)).isInstanceOf(IllegalArgumentException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 1).size())
+        .isInstanceOf(IllegalStateException.class); // no level before a round chooses one
+  }
 }

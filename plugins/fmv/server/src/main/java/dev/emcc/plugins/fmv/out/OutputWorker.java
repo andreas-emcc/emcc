@@ -32,6 +32,8 @@ import dev.emcc.sdk.connection.ConnectionEvent;
 import dev.emcc.sdk.connection.ConnectionRef;
 import dev.emcc.sdk.connection.ConnectionSpec;
 import dev.emcc.sdk.connection.Restart;
+import dev.emcc.sdk.cache.CacheResult;
+import dev.emcc.sdk.cache.PluginCache;
 import dev.emcc.sdk.document.DocumentResult;
 import dev.emcc.sdk.http.EndpointRequest;
 import dev.emcc.sdk.http.HttpCall;
@@ -120,6 +122,11 @@ public final class OutputWorker implements Handler<OutputMsg> {
 
   /** The WMS cache's answers as this worker's messages. */
   private static final WmsCache.Wrap<OutputMsg> WRAP = new WmsCache.Wrap<>() {
+    @Override
+    public OutputMsg cache(WmsCache.Op op, String key, CacheResult result) {
+      return new OutputMsg.WmsCached(op, key, result);
+    }
+
     @Override
     public OutputMsg document(WmsCache.Op op, String key, DocumentResult result) {
       return new OutputMsg.WmsDocument(op, key, result);
@@ -301,8 +308,10 @@ public final class OutputWorker implements Handler<OutputMsg> {
     b.put("url", s.url() == null ? JsonNull.INSTANCE : JsonString.of(Objects.requireNonNull(s.url())));
     b.put("capabilities", offer == null ? JsonNull.INSTANCE : Objects.requireNonNull(offer).json());
     b.put("capabilitiesReason", offerReason == null ? JsonNull.INSTANCE : JsonString.of(Objects.requireNonNull(offerReason)));
-    b.put("tiles", JsonObject.builder().put("kept", JsonNumber.of(c.kept())).put("bytes", JsonNumber.of(c.keptBytes()))
-        .put("fetched", JsonNumber.of(c.fetchedTotal())).build());
+    String notKeeping = c.notKeeping();
+    b.put("tiles", JsonObject.builder().put("blocks", JsonNumber.of(c.keptBlocks())).put("bytes", JsonNumber.of(c.keptBytes()))
+        .put("fetched", JsonNumber.of(c.fetchedTotal())).put("limitMegabytes", JsonNumber.of(s.cacheMegabytes()))
+        .put("notKeeping", notKeeping == null ? JsonNull.INSTANCE : JsonString.of(notKeeping)).build()); // M11, function 50
     WmsCache.Reason reason = c.reason();
     b.put("reason", reason == null ? JsonNull.INSTANCE
         : JsonObject.builder().put("text", JsonString.of(reason.text())).put("since", JsonString.of(reason.sinceText())).build());
@@ -316,7 +325,14 @@ public final class OutputWorker implements Handler<OutputMsg> {
       ticker = context.timers().every(TICK, ctx.self(), new OutputMsg.Tick());
     }
     if (wms == null) {
-      wms = new WmsCache<>(context.documents(), context.http(), ctx.self(), WRAP, now, context.log());
+      PluginCache pluginCache;
+      try {
+        pluginCache = context.cache(); // SDK 1.13.0 (function 50)
+      } catch (UnsupportedOperationException e) {
+        pluginCache = null; // an ECore before the CDA's part: tiles are fetched, not kept
+        context.log().warn("WMS: this ECore gives no plugin cache; WMS tiles are fetched and not kept");
+      }
+      wms = new WmsCache<>(context.documents(), pluginCache, context.http(), ctx.self(), WRAP, now, context.log());
     }
     switch (message) {
       case OutputMsg.SettingsChanged m -> {
@@ -348,7 +364,8 @@ public final class OutputWorker implements Handler<OutputMsg> {
           out.sent = m;
         }
       }
-      case OutputMsg.WmsDocument m -> wmsOutcomes(cache().onDocument(m.op(), m.key(), m.result()));
+      case OutputMsg.WmsDocument m -> cache().onDocument(m.op(), m.key(), m.result());
+      case OutputMsg.WmsCached m -> wmsOutcomes(cache().onCache(m.op(), m.key(), m.result()));
       case OutputMsg.WmsFetched m -> wmsOutcomes(cache().onFetched(m.key(), m.result()));
       case OutputMsg.WmsLooked m -> onWmsLooked(m);
       case OutputMsg.WmsCapabilitiesAsked m -> askCapabilities(m.request());
@@ -434,7 +451,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     this.folders = folders;
     WmsCache<OutputMsg> c = cache();
     WmsSettings w = WmsSettings.from(settings);
-    boolean changed = !w.equals(c.settings());
+    boolean changed = !w.sameSource(c.settings()); // the requests at a time and the cache's size apply without planning again (M11)
     c.apply(w); // a change forgets the wants: each view plans again, on the new grid
     if (changed) {
       for (Out out : outs.values()) {
@@ -1341,6 +1358,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
         appendNonZero(b, "late", out.rendered.late());
         appendNonZero(b, "encoder dropped", out.rendered.encoderDropped());
         appendNonZero(b, "no imagery", out.rendered.noImagery());
+        appendNonZero(b, "part without imagery", out.rendered.partImagery());
         appendNonZero(b, "bit error events", out.rendered.bitErrorEvents());
         appendNonZero(b, "bit error blocks", out.rendered.bitErrorBlocks());
       }
@@ -1377,28 +1395,45 @@ public final class OutputWorker implements Handler<OutputMsg> {
     links.send(new TransportMsg.OutputStatus(faults, lines, degraded));
   }
 
+  /**
+   * Why the WMS fetches nothing: the settings' reason, or {@code outside EPSG:3857} while a camera
+   * looks beyond the projection's edge (M11, function 47).
+   */
+  private @Nullable String whyNotFetching(WmsSettings s) {
+    String why = s.whyNotFetching();
+    if (why == null) {
+      for (Out out : outs.values()) {
+        WmsView view = out.wmsView;
+        if (view != null && view.outside()) {
+          return "outside EPSG:3857";
+        }
+      }
+    }
+    return why;
+  }
+
   /** The WMS in the plugin's status, short: whether it fetches, why not, and the tiles kept (M10). */
   private @Nullable String wmsShort() {
     WmsCache<OutputMsg> c = wms;
-    if (c == null || !c.settings().enabled() && c.kept() == 0) {
+    if (c == null || !c.settings().enabled() && c.keptBlocks() == 0) {
       return null;
     }
     WmsSettings s = c.settings();
-    String why = s.whyNotFetching();
+    String why = whyNotFetching(s);
     WmsCache.Reason reason = c.reason();
     String state = why != null ? "not fetching (" + why + ")"
         : reason != null ? "not fetching from " + s.host() + " (" + reason.text() + ")" : "fetching from " + s.host();
-    return "WMS: " + state + ", " + c.kept() + " tiles kept";
+    return "WMS: " + state + ", " + c.keptText(); // "<size> MB of <limit> kept (<n> blocks)" (M11, function 50)
   }
 
   /** The WMS and its cache in the Monitor (section 10.7 point 24): what it fetches from, the tiles kept, the source and licence. */
   private @Nullable String wmsLine() {
     WmsCache<OutputMsg> c = wms;
-    if (c == null || !c.settings().enabled() && c.kept() == 0) {
+    if (c == null || !c.settings().enabled() && c.keptBlocks() == 0) {
       return null;
     }
     WmsSettings s = c.settings();
-    String why = s.whyNotFetching();
+    String why = whyNotFetching(s);
     WmsCache.Reason reason = c.reason();
     StringBuilder b = new StringBuilder("WMS imagery: ");
     if (why != null) {
@@ -1408,7 +1443,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     } else {
       b.append("fetching from ").append(s.host());
     }
-    b.append(", ").append(c.kept()).append(" tiles kept (").append(String.format(java.util.Locale.ROOT, "%.1f", c.keptBytes() / 1_048_576.0)).append(" MB)");
+    b.append(", ").append(c.keptText()); // "<size> MB of <limit> kept (<n> blocks)" (M11, function 50)
     // either may be empty (M10's F2): the line says so
     b.append(s.source() != null ? ", source " : ", ").append(s.sourceText());
     b.append(s.licence() != null ? ", licence " : ", ").append(s.licenceText());

@@ -3,8 +3,11 @@ import { expect, test } from '@playwright/test';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createSymbols, seededLayer, LiveClient } from '../../lib/live.mjs';
-import { stopOwnServer, withOwnServers, type OwnServer } from '../../lib/own-server';
+import { fileStoreOnly, stopOwnServer, withOwnServers, type OwnServer } from '../../lib/own-server';
 import { root } from '../../lib/server.mjs';
+
+// A test of the file store (the journal on disk): its servers stay on it under run.mjs --picture-store postgresql (T2).
+fileStoreOnly();
 
 // Objects created over the live picture survive restarts (T-012 persistence, overview 4.8), and a
 // client that connects again gets them in its snapshot. Each test starts servers of its own.

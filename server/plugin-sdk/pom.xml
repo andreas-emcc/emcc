@@ -19,8 +19,8 @@
   </parent>
 
   <artifactId>emc2-plugin-sdk-parent</artifactId>
-  <!-- The SDK version (CR-0005): equal to dev.emcc.sdk.Sdk.VERSION and the web SDK's SDK_VERSION; -SNAPSHOT while a version is open, none once it is frozen (1.9.0: owner ACH A, 2026-11-18; 1.10.0: AJF A, 2026-11-25; 1.11.0: AJU A, 2026-11-28). -->
-  <version>1.11.0</version>
+  <!-- The SDK version (CR-0005): equal to dev.emcc.sdk.Sdk.VERSION and the web SDK's SDK_VERSION; -SNAPSHOT while a version is open, none once it is frozen (1.9.0: owner ACH A, 2026-11-18; 1.10.0: AJF A, 2026-11-25; 1.11.0: AJU A, 2026-11-28; 1.12.0 frozen as it is made: ANV A, CR-0061, 2026-12-07; 1.13.0 without -SNAPSHOT from its first step, CR-0062, APP A, 2026-12-07). -->
+  <version>1.13.0</version>
   <packaging>pom</packaging>
   <name>emc2 Plugin SDK (parent)</name>
 

@@ -32,6 +32,14 @@ import org.jspecify.annotations.Nullable;
  * <p><b>The table</b> is the SDK's own {@link ModelTable}, as in ECore. {@link #put} replaces or adds
  * a model, with a GLB of its full mesh; call it from the test, before the code under test runs (a
  * compute task reads the library from its own thread).
+ *
+ * <p><b>SDK 1.13.0 (CR-0063):</b> {@link #rules} sets an admin's rules, which {@link #forSymbol}
+ * reads before the shipped table through {@link ModelTable#modelId(List, Symbol)}, as ECore does:
+ *
+ * <pre>{@code
+ * ctx.models().put(new Model3d("bmp-2", mesh, mesh))
+ *     .rules(List.of(new ModelTable.Rule("10", "1205", Set.of('6'), "bmp-2")));   // hostile armour
+ * }</pre>
  */
 public final class FakeModelLibrary implements ModelLibrary {
 
@@ -47,6 +55,7 @@ public final class FakeModelLibrary implements ModelLibrary {
   private record Entry(Model3d model, Bytes glb) {}
 
   private volatile Map<String, Entry> entries = Map.of();
+  private volatile List<ModelTable.Rule> rules = List.of();
 
   FakeModelLibrary() {
     put(boxModel(ModelTable.TANK, TANK_SIZE, 0.20f, 0.26f, 0.12f));
@@ -100,7 +109,7 @@ public final class FakeModelLibrary implements ModelLibrary {
     return Mesh.of(positions, colours);
   }
 
-  /** Replaces the model with the same id, or adds it after the others, with a GLB of its full mesh. */
+  /** Replaces the model with the same id, or adds it, with a GLB of its full mesh; {@link #ids} lists an added one after the shipped ids, by name. */
   public FakeModelLibrary put(Model3d model) {
     Objects.requireNonNull(model, "model");
     var next = new LinkedHashMap<>(entries);
@@ -109,9 +118,20 @@ public final class FakeModelLibrary implements ModelLibrary {
     return this;
   }
 
+  /**
+   * SDK 1.13.0 (CR-0063 part 3): the admin's rules, in place of any set before; read before the
+   * shipped table, as ECore reads an admin's {@code models.json}. A rule naming a model the library
+   * lacks gives {@code null} from {@link #forSymbol}, as in ECore. Call it from the test, before the
+   * code under test runs.
+   */
+  public FakeModelLibrary rules(List<ModelTable.Rule> rules) {
+    this.rules = List.copyOf(Objects.requireNonNull(rules, "rules"));
+    return this;
+  }
+
   @Override
   public @Nullable Model3d forSymbol(Symbol symbol) {
-    String id = ModelTable.modelId(symbol);
+    String id = ModelTable.modelId(rules, symbol);
     return id == null ? null : model(id);
   }
 
@@ -121,9 +141,18 @@ public final class FakeModelLibrary implements ModelLibrary {
     return e == null ? null : e.model();
   }
 
+  /** As ECore's: the shipped ids in their order, then the others sorted by name (SDK 1.13.0, CR-0063). */
   @Override
   public List<String> ids() {
-    return List.copyOf(new ArrayList<>(entries.keySet()));
+    List<String> ids = new ArrayList<>();
+    List<String> others = new ArrayList<>();
+    for (String id : entries.keySet()) {
+      (ModelTable.SHIPPED_IDS.contains(id) ? ids : others).add(id);
+    }
+    ids.sort(java.util.Comparator.comparingInt(ModelTable.SHIPPED_IDS::indexOf));
+    others.sort(null);
+    ids.addAll(others);
+    return List.copyOf(ids);
   }
 
   @Override

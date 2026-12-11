@@ -10,6 +10,7 @@ import dev.emcc.plugins.nvg.mapping.ObjectMapper;
 import dev.emcc.plugins.nvg.sync.SyncPlan;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Classifications;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.MapObject;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.worker.Handler;
@@ -18,7 +19,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -53,7 +53,7 @@ public final class ComputeWorker implements Handler<ComputeMsg> {
     }
     NvgDocument doc = read.document();
     boolean delete = p.deleteMissing() && (!doc.items().isEmpty() || p.clearOnEmpty());
-    return new ComputeMsg.Prepared(null, null, SyncPlan.plan(p.system(), doc, p.stored(), p.blocked(), p.context(), delete, UUID::randomUUID));
+    return new ComputeMsg.Prepared(null, null, SyncPlan.plan(p.system(), doc, p.stored(), p.blocked(), p.context(), delete, Ids::uuidV7)); // store ids: version 7 (brief, section 5, M11)
   }
 
   /** The layers as one document, one {@code g} each, the objects in a stable order. */

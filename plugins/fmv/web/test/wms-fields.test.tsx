@@ -13,7 +13,7 @@ const NO_CAPS: WmsSource = {
   url: URL,
   capabilities: null,
   capabilitiesReason: null,
-  tiles: { kept: 11, bytes: 2_097_152, fetched: 7 },
+  tiles: { blocks: 3, bytes: 2_097_152, fetched: 7, limitMegabytes: 250, notKeeping: null },
   reason: { text: 'unknown layer ortho_2024', since: '2026-11-24T17:46:04Z' },
 };
 const CAPS: WmsSource = {
@@ -67,7 +67,7 @@ describe('the drawn fields (criterion 53)', () => {
   it('are registered for the names the manifest marks, and only those', async () => {
     const ctx = await activated();
     const wms = manifest.settings.properties.wms.properties;
-    const marked = [wms.layer['x-emc2'].field, wms.format['x-emc2'].field];
+    const marked = [wms.layer['x-emc2'].field, wms.format['x-emc2'].field, wms.cacheMegabytes['x-emc2'].field];
     expect([...ctx.settingsFields.keys()].sort()).toEqual([...marked].sort());
   });
 
@@ -76,7 +76,7 @@ describe('the drawn fields (criterion 53)', () => {
     await field(ctx, 'wms-layer', 'ortho_2024', { url: URL, crs: 'EPSG:3006' });
     expect(fetchMock).toHaveBeenCalledWith(`${ctx.serverBase}wms/source`);
     expect(screen.getByLabelText<HTMLInputElement>('Layer').value).toBe('ortho_2024');
-    expect(screen.getByText('11 tiles kept (2.0 MB), 7 fetched since start')).toBeDefined();
+    expect(screen.getByText('2.0 MB of 250 MB kept (3 blocks), 7 fetched since start')).toBeDefined(); // criteria 74 and 76
     expect(screen.getByText('The WMS does not work: unknown layer ortho_2024 (since 2026-11-24 17:46:04 UTC)')).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Get layers' }));
@@ -111,6 +111,13 @@ describe('the drawn fields (criterion 53)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('wms-layer: the count says when tiles are not kept, and one block in the singular (criterion 76)', async () => {
+    answers.get = { ...NO_CAPS, tiles: { blocks: 1, bytes: 524_288, fetched: 7, limitMegabytes: 2048, notKeeping: 'the drive is nearly full' } };
+    const ctx = await activated();
+    await field(ctx, 'wms-layer', 'ortho', { url: URL });
+    expect(screen.getByText('0.5 MB of 2 GB kept (1 block); not keeping tiles (the drive is nearly full), 7 fetched since start')).toBeDefined();
   });
 
   it('wms-layer: says to save a new address first, since Get layers asks the saved server', async () => {
@@ -165,5 +172,65 @@ describe('the drawn fields (criterion 53)', () => {
     const ctx = await activated();
     await field(ctx, 'wms-format', undefined, { url: URL });
     expect(options('Format').map((o) => o.value)).toEqual(['image/jpeg', 'image/png']);
+  });
+});
+
+describe('the cache size (M11 function 48, criterion 74)', () => {
+  const size = () => screen.getByLabelText<HTMLInputElement>('Cache size');
+  const unit = () => screen.getByLabelText<HTMLSelectElement>('Unit');
+  const stored = (ctx: Awaited<ReturnType<typeof activated>>) => ctx.settingsFieldChanges.map((c) => c.value);
+
+  it('opens 250 in MB, the default; 1.5 with GB stores 1 536', async () => {
+    const ctx = await activated();
+    await field(ctx, 'wms-cache-size', 250, {});
+    expect([size().value, unit().value]).toEqual(['250', 'MB']);
+    fireEvent.change(unit(), { target: { value: 'GB' } });
+    fireEvent.change(size(), { target: { value: '1.5' } });
+    expect(stored(ctx)).toEqual([1536]);
+    expect(ctx.settingsFieldChanges.every((c) => c.name === 'wms-cache-size')).toBe(true);
+  });
+
+  it.each([
+    [2048, '2', 'GB'],
+    [1536, '1.5', 'GB'],
+    [1500, '1500', 'MB'],
+    [102_400, '100', 'GB'],
+    [1024, '1', 'GB'],
+  ])('a stored %i opens as %s %s', async (mb, text, u) => {
+    const ctx = await activated();
+    await field(ctx, 'wms-cache-size', mb, {});
+    expect([size().value, unit().value]).toEqual([text, u]);
+  });
+
+  it('switching 2 GB to MB shows 2048 and stores nothing new: the size stays the same', async () => {
+    const ctx = await activated();
+    await field(ctx, 'wms-cache-size', 2048, {});
+    fireEvent.change(unit(), { target: { value: 'MB' } });
+    expect([size().value, unit().value]).toEqual(['2048', 'MB']);
+    fireEvent.change(unit(), { target: { value: 'GB' } });
+    expect(size().value).toBe('2');
+    expect(stored(ctx)).toEqual([]);
+  });
+
+  it.each(['9', '', 'ten', '10.5'])('in MB "%s" shows "At least 10 MB" and stores nothing', async (entry) => {
+    const ctx = await activated();
+    await field(ctx, 'wms-cache-size', 250, {});
+    fireEvent.change(size(), { target: { value: entry } });
+    expect(screen.getByText('At least 10 MB')).toBeDefined();
+    expect(stored(ctx)).toEqual([]);
+  });
+
+  it('in GB at most two decimals, and a comma is a decimal point; with no upper limit', async () => {
+    const ctx = await activated();
+    await field(ctx, 'wms-cache-size', 2048, {});
+    fireEvent.change(size(), { target: { value: '1.555' } });
+    expect(screen.getByText('At least 10 MB')).toBeDefined();
+    fireEvent.change(size(), { target: { value: '0,25' } }); // 256 MB
+    fireEvent.change(size(), { target: { value: '500' } }); // 500 GB
+    expect(stored(ctx)).toEqual([256, 512_000]);
+  });
+
+  it("is shown whether or not the WMS fetches (the owner, in PCA-fmv's session): no visibleWhen", () => {
+    expect(manifest.settings.properties.wms.properties.cacheMegabytes['x-emc2']).toEqual({ field: 'wms-cache-size', unit: 'MB' });
   });
 });

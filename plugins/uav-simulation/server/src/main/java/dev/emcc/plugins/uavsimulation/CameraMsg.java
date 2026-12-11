@@ -1,7 +1,9 @@
 package dev.emcc.plugins.uavsimulation;
 
 import dev.emcc.sdk.Message;
+import dev.emcc.sdk.channel.ChannelItem;
 import dev.emcc.sdk.channel.ChannelList;
+import dev.emcc.sdk.channel.DeclaredItem;
 import dev.emcc.sdk.document.DocumentResult;
 import dev.emcc.sdk.http.EndpointRequest;
 import dev.emcc.sdk.store.QueryResult;
@@ -26,6 +28,15 @@ sealed interface CameraMsg extends Message {
   /** The output channels on offer, from {@code channels().watch}: the current list, then each change (brief function 9). */
   record Outputs(ChannelList list) implements CameraMsg {}
 
+  /**
+   * An item of the camera-control channel (M11, brief functions 27 to 29): {@code uav-simulation.camera-control},
+   * its id the platform's object id; ECore has checked it against the kind's schema.
+   */
+  record Control(DeclaredItem item) implements CameraMsg {}
+
+  /** One of the SDK's items on the camera-control channel, which takes none (function 27): never sent, ignored. */
+  record NotControl(ChannelItem item) implements CameraMsg {}
+
   /** The answer to the query made when changes come before any snapshot, for subscription {@code generation}. */
   record Found(long generation, QueryResult result) implements CameraMsg {}
 
@@ -33,7 +44,9 @@ sealed interface CameraMsg extends Message {
   enum Check {
     CREATE,
     CHANGE,
-    IMPORT
+    IMPORT,
+    /** M11's V2: a scenario's cameras, whose platforms and targets are looked up by id. */
+    SCENARIO
   }
 
   /**
@@ -63,6 +76,9 @@ sealed interface CameraMsg extends Message {
 
   /** {@code POST /cameras/import}: a cameras' file, whose cameras are added (M10's V5, brief function 19). */
   record Import(EndpointRequest request) implements CameraMsg {}
+
+  /** {@code POST /cameras/scenario}: a scenario's cameras' part, with its old-to-new ids (M11's V2, brief function 33). */
+  record Scenario(EndpointRequest request) implements CameraMsg {}
 
   /** {@code POST /cameras}: a new camera. */
   record Create(EndpointRequest request) implements CameraMsg {}

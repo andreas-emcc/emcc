@@ -14,6 +14,7 @@ import dev.emcc.sdk.model.ChangeRejection;
 import dev.emcc.sdk.model.EntityType;
 import dev.emcc.sdk.model.Extensions;
 import dev.emcc.sdk.model.ExternalRef;
+import dev.emcc.sdk.model.Ids;
 import dev.emcc.sdk.model.Layer;
 import dev.emcc.sdk.model.LayerContent;
 import dev.emcc.sdk.model.MapObject;
@@ -21,7 +22,6 @@ import dev.emcc.sdk.model.MapObjectContent;
 import dev.emcc.sdk.model.Operation;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.worker.WorkerRef;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -222,7 +222,6 @@ public final class ObjectWriter {
   private final WorkerRef<?> self;
   private final String system;
   private final Function<Reply, ? extends Message> wrap;
-  private final SecureRandom random = new SecureRandom();
 
   private final Map<String, TargetState> targets = new LinkedHashMap<>();
   private final Map<String, UUID> madeLayers = new LinkedHashMap<>();
@@ -858,12 +857,9 @@ public final class ObjectWriter {
     unparkAll();
   }
 
-  /** A UUID version 7: time-ordered, as the store's own ids are. */
-  private UUID newId() {
-    long millis = System.currentTimeMillis();
-    long msb = (millis << 16) | 0x7000L | (random.nextInt() & 0x0FFFL);
-    long lsb = (random.nextLong() & 0x3FFFFFFFFFFFFFFFL) | 0x8000000000000000L;
-    return new UUID(msb, lsb);
+  /** A UUID version 7: time-ordered, as the store's own ids are (SDK 1.12.0: {@link Ids}). */
+  private static UUID newId() {
+    return Ids.uuidV7();
   }
 
   /** At most once a minute per target, and once a minute for the writer as a whole. */

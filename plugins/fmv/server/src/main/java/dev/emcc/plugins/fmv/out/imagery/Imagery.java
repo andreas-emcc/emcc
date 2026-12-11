@@ -1,6 +1,5 @@
 package dev.emcc.plugins.fmv.out.imagery;
 
-import dev.emcc.plugins.fmv.out.geo.Sweref99Tm;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -137,12 +136,7 @@ public final class Imagery {
 
   /** Writes the set's CRS coordinates {@code {x, y}} of a longitude and latitude into {@code out}. */
   public void project(double lonDeg, double latDeg, double[] out) {
-    if (set.crs() == ImagerySet.Crs.EPSG_3006) {
-      Sweref99Tm.forward(lonDeg, latDeg, out);
-    } else {
-      out[0] = lonDeg;
-      out[1] = latDeg;
-    }
+    set.crs().project(lonDeg, latDeg, out);
   }
 
   /** The tile that covers CRS coordinates, or −1. */

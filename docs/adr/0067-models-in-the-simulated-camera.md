@@ -1,6 +1,6 @@
 # ADR-0067: 3D models of simulated tracks in the simulated camera, from a model library in ECore
 
-- Status: Accepted (owner, AHK A, 2026-11-24; proposed by the ACA the same day after spike S12, and reworked after the owner's answers: Q1 A, AGY; Q2 A, AGZ; Q4 A, AHB; Q5 B, AHC; Q6 A, AHD; Q3's question, AHA; then AHF, AHG, AHH and AHI)
+- Status: Accepted (owner, AHK A, 2026-11-24; proposed by the ACA the same day after spike S12, and reworked after the owner's answers: Q1 A, AGY; Q2 A, AGZ; Q4 A, AHB; Q5 B, AHC; Q6 A, AHD; Q3's question, AHA; then AHF, AHG, AHH and AHI). **Amended in place** for an admin's models folder in M11: point 10, and points 1, 2, 3 and 9 where they name it (owner APW, 2026-12-07); point 10 brought in line with **CR-0063** as approved (owner, 2026-12-07 and 2026-12-08: APZ, AQA, AQB, AQC, AQD A, AQE A, AQF C, AQH A), after the UDA found the two apart (2026-12-09)
 - Date: 2026-11-24
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0058 point 5 (what the video shows) and point 2 (ST 0102 from the camera track's label: point 6 raises it with the tracks drawn), ADR-0059 points 1 and 7 (`uav-simulation`'s poses, `fmv`'s rendering), ADR-0066 point 1 (the degraded camera), ADR-0037 point 8 (the release limit)
@@ -42,7 +42,7 @@ What the system already has:
 1. **A model library in ECore, read through the Java SDK** (Q3, AHA; SDK 1.11.0):
    - **ECore holds the models and answers for the table:**
      - the shipped 3D models; the shipped table from symbols to models is the SDK's `ModelTable`, which ECore's library uses (point 3, CR-0059);
-     - the models are in ECore's own resources, so there is no folder and no file I/O by a plugin;
+     - the shipped models are in ECore's own resources, and an admin's come from a folder that ECore alone reads (point 10), so there is no file I/O by a plugin;
      - **one convention for every file:** glTF 2.0 binary (GLB), Y up, the front towards +Z, metres, standing on y = 0 and centred on the footprint. The CDA converts the downloaded files to it once, with a script beside the library, and records the originals' hashes;
    - **the Java SDK's call:** a plugin's server part asks the library:
      - for the model of a SIDC, if any;
@@ -66,7 +66,7 @@ What the system already has:
    - **The licences:** each is checked on its author's own page where there is one, for example Quaternius's site, before it ships. That page and the file's hash go into the third-party notices. CC0 is allowed for shipped code (`CLAUDE.md` section 4).
      - **As found (2026-11-28, owner AJN A; the spike's README has each source and date):** Quaternius's site gives a licence per kit, CC0 or the new QAL (2026-08-28). The tank's Animated Tanks Pack (2019) and the truck's Zombie Apocalypse Kit (2024) show CC0, and did so in archived copies: the tank's in 2021, the truck's in 2024. Kazuma has no page of their own, so the helicopter rests on poly.pizza alone: its page, kazuma's upload, has said CC0 since 2022. **The owner keeps all three** as CC0 (2026-11-28, in the ACA's session): the tank and the truck on their kit pages, and the helicopter on kazuma's poly.pizza upload. The third-party notices name those pages, the archived copies and the files' hashes.
    - **The size:** about 1.33 MB in all.
-   - **An admin's models folder comes in M11** (AHH): its own CR, as a declared folder after ADR-0049's rules, with the reader's limits on size and triangles checked by the SRA. Until then the library holds the shipped models only.
+   - **An admin's models folder comes in M11** (AHH; APW): point 10. Until then the library holds the shipped models only.
 3. **One table, the SDK's code, used by the library** (Q2 A, AGZ, with the fighter; CR-0059), so that the camera and a later 3D map view draw the same model for the same symbol:
    - armour and tanks (land units and land equipment) to the tank;
    - wheeled vehicles and trucks to the truck;
@@ -74,7 +74,7 @@ What the system already has:
    - fixed-wing fighters to the fighter;
    - any other symbol gets no model.
 
-   **The shipped table is the SDK's own code** (`ModelTable`, CR-0059, owner AHQ A), which ECore's library uses, so the library and the test kit cannot disagree. M11's additions may sit on top of it in ECore. CR-0059 fixes its entries by symbol set and entity.
+   **The shipped table is the SDK's own code** (`ModelTable`, CR-0059, owner AHQ A), which ECore's library uses, so the library and the test kit cannot disagree. An admin's rules sit on top of it and win over it (point 10); their order is the SDK's code too (`ModelTable.Rule`, CR-0063 part 2). CR-0059 fixes its entries by symbol set and entity.
 4. **`uav-simulation` puts the tracks in the pose** (Q1 A, Q4 A):
    - **the member:** a new optional `objects` member of `fmv.camera-pose`. For each track it gives the object's id, its SIDC, its position and height (m HAE; none for a ground track), its heading (its `direction`) and its label;
    - **which tracks:**
@@ -119,12 +119,50 @@ What the system already has:
 
    1.10.0 freezes first, as planned.
 9. **Not in this version:**
-   - an admin's models folder (M11);
+   - an admin's models folder (M11: point 10);
    - the browser serving and a web SDK call (they come with the 3D view);
    - terrain hiding a model (the ground's own occlusion is not handled either, ADR-0058 point 5);
    - moving parts and lights;
    - a shadow for an air track, and a shadow that follows the terrain's relief or is hidden by it (point 5's shadow lies on a flat plane at the track);
    - real (non-simulated) tracks.
+
+10. **An admin's models folder** (M11; owner APW, 2026-12-07, as AHH said; **CR-0063**, approved by the owner: APZ, AQA, AQB, AQC, AQD A, AQE A, AQF C, AQH A):
+   - **The folder** (AQD A, APZ): one folder whose path the admin sets in `settings/emcc.properties` (the key is the CDA's), by default `settings/models/` in the installation, beside the admin's other files.
+     - **After ADR-0049 point 4's rules, by analogy** (they are written for a plugin's declared folder): the path comes only from the admin's settings, never from a request, a message or an object; ECore only reads it, and only the `*.glb` files and `models.json` directly in it, no subfolders; every path is resolved, symbolic links included, and checked to lie in the folder before it is opened;
+     - **ECore alone reads it** (point 1): no plugin sees the folder or the rules. A plugin asks `ModelLibrary.forSymbol`, as today, and gets the admin's models without a change;
+     - **no folder, or an empty one,** gives the shipped models and table only, with no error;
+     - **not in the settings export** (ADR-0065), which holds what ECore stores. The admin copies the folder, as `settings/emcc.properties`.
+   - **A model is one GLB file, `<id>.glb`:**
+     - **the id** follows `Model3d`'s rule: lower-case words joined by `-`, at most 32 characters. A file whose name is not a valid id is refused;
+     - **an admin's file with a shipped id replaces that shipped model** (AQA, CR-0063 CQ2 A), for example `tank.glb`;
+     - **point 1's convention:** Y up, the front towards +Z, metres, standing on y = 0, centred on the footprint. ECore does not scale or turn a file; the Monitor shows each model's length, width and height, so a wrong scale shows at once, and the Administrators Manual says how to export such a file;
+     - ECore makes the full and coarse versions as for the shipped files. `glb(id)` gives the admin's file as it is; `ids()` gives the shipped ids in their order, then the admin's new ids by name, and a file with a shipped id keeps that id's place.
+   - **The mapping file is `models.json` in the folder,** with a strict schema in the data model, `model/schemas/model-table.schema.json` (AQE A), so a misspelt member is an error. It has a `version` (1; a newer one is refused whole) and 0 to 1 024 rules in `symbols`. Each rule has:
+     - `symbolSet`: digits 5 and 6 of an APP-6D or APP-6E symbol, as `ModelTable` reads them;
+     - `entity`: 2, 4 or 6 digits, a prefix of digits 11 to 16 (the entity, then its type, then its subtype), as `ModelTable`'s own entries do;
+     - **`identity`, optionally** (AQB, CR-0063 CQ3 C): 1 to 7 distinct standard identities, each digit 4's `0` to `6`, so that, for example, suspect and hostile armour can have a model of its own. A rule without it matches every identity;
+     - `model`: a model id, the admin's or a shipped one;
+     - `comment`, optionally, for the admin.
+
+     APP-6B symbols get no model, as in `ModelTable`.
+   - **Which rule wins** (AQA, CR-0063 CQ2 A: the admin's rules on top of the shipped table, winning on a conflict):
+     - the admin's rules first; the shipped table (point 3) only for a symbol that no admin rule matches;
+     - among the admin's rules, the longest `entity` first; at the same length, a rule with `identity` before one without; then the first in the file;
+     - the order is the SDK's code, `ModelTable.Rule` and `ModelTable.modelId(rules, symbol)`, which ECore and the test kit's `FakeModelLibrary` both use (CR-0063 parts 2 and 3);
+     - **no `models.json`:** the table is the shipped one, so the admin's models are used only where they replace a shipped id.
+   - **The limits** (AQF C, AQH A): **each file by the reader's per-file limits**, the same as for the shipped files: 4 MiB, read with that cap; 16,384 triangles (`Mesh.MAX_TRIANGLES`); the reader's limits on the JSON, the items, the nodes and the textures; every buffer and image inside the GLB. **No count and no total for the folder:** the number of models does not slow a frame, only the models in view do, and the admin keeps the folder within the server's memory, which the Monitor's line shows. `models.json` keeps a limit of its own, 256 KiB and 1 024 rules. The SRA checks the per-file limits (AHH).
+   - **A fault leaves emcc running:**
+     - a GLB file that is refused (a limit, malformed, a bad name, outside the folder) is left out; if its id is a shipped one, the shipped model stays;
+     - a rule that names a model the library does not have is left out, and the others stay;
+     - a `models.json` that is not JSON, over its limit, against the schema or of a newer version is refused whole: the shipped table only, and the admin's models stay in the library;
+     - a missing or unreadable folder gives the shipped library only.
+
+     Each is logged and shown on the Monitor, and emcc starts.
+   - **At restart** (AQC, CR-0063 CQ4 A): ECore reads the folder once at start, before any plugin starts, as it reads the shipped models. A change applies at the next start. So the SDK's promise stays: every call is a look-up in memory of fixed values (point 1).
+   - **The Monitor's "3D models" line:** how many shipped and admin's models and rules the library holds, their files' bytes together, each model's size, each refused file or rule with its reason, the folder's path and the time it was read.
+   - **No permission** for reading, as point 1 says. Writing the folder is the admin's, on the server's file system.
+   - **Not emcc's to ship:** the admin's models are not shipped, so they go in no third-party notice.
+   - **`fmv` and `uav-simulation` see only `forSymbol`'s answers,** so neither changes. A model at the reader's limits may cost `fmv` more than the shipped ones, which point 5's cost was measured with; the Monitor's drawing time per frame shows it, and the coarse version still applies below 64 px.
 
 ## Alternatives considered
 - **The models inside `fmv`** (Q3 A as first proposed): the simplest for M10, but a later 3D map view could not use them. Plugins depend only on the SDKs, so the models would have to move.
@@ -136,6 +174,13 @@ What the system already has:
 - **A track drawn only when the frame's label dominates it** (Q5 A, the ACA's first recommendation): a fixed label for the video, but a higher track would never show. The owner chose B.
 - **A frame raised above the link's limit is not sent** (AHF's other option): the video would stop whenever such a track is in view.
 - **Combining whole labels** (country, categories): labels have no order beyond their classification, so the result would not always be defined (ADR-0020).
+
+- **A fixed folder `settings/models/`, or one under `data/`** (CR-0063 CQ1's other options): a fixed folder cannot be shared by several servers, and `data/` holds what emcc writes itself. The owner chose a path set in `settings/emcc.properties`, by default `settings/models/` (AQD A).
+- **The admin's file replacing the shipped table, or the shipped table winning over it:** the first loses the shipped mapping whenever a file exists, and the second never lets an admin change it. The owner chose a file that adds and wins.
+- **A key without the identity** (CR-0063 CQ3 A), or the full SIDC with wildcards (CQ3 B): the first gives the same model for friend and hostile, the second makes long rules and a key unlike the shipped table's. The owner chose the shipped key with an optional identity (AQB).
+- **A change applied at once, by a reload action or a watched folder:** the library's fixed values would change while plugins run, with more work for the CDA and the PDA. The owner chose a restart.
+- **A count and a total for the folder** (64 models and 64 MiB, CR-0063 CQ6 A): a bound on the heap, but the number of models does not slow a frame. The owner chose only the reader's per-file limits (AQF C).
+- **Shipped ids reserved,** so that a shipped id means the same model on every server: the owner chose that an admin's file with a shipped id replaces it (AQA).
 
 ## Consequences
 - **PDA:**
@@ -164,3 +209,14 @@ What the system already has:
 - **MCA:** the four models in the third-party notices, with the licence pages and hashes.
 - **SRA:** the label rule and the release limit, and the library's reader.
 - **UDA:** the manual's camera section.
+- **M11, the admin's models folder (point 10; CR-0063):**
+  - **PDA:** CR-0063's SDK and data model parts in 1.13.0 (AQG A): `ModelTable.Rule` and `modelId(rules, symbol)`, `ModelLibrary`'s texts and `ids()`'s order, `FakeModelLibrary.rules`, and the schema `model-table.schema.json`. No plugin's call changes;
+  - **CDA:** the folder in ECore's library: the setting, the ids and shipped-id replacement, the per-file limits, `models.json` against the schema, the faults, the Monitor's line. Tests:
+    - an admin's model loads and is given for its symbol over the shipped table;
+    - a file with a shipped id replaces that model, and a refused one leaves the shipped model in place;
+    - a rule with an identity wins over one without at the same length, and a longer entity over a shorter;
+    - a file over a limit, a bad name, a path outside the folder and a `models.json` against the schema are refused, and emcc still starts;
+    - with no folder, every answer is `ModelTable`'s;
+  - **SRA:** the reader's limits on hostile files, the folder's paths and the mapping file's parser;
+  - **UDA:** the Administrators Manual: the folder and its setting, the convention, replacing a shipped model, the mapping file with an example, the identity, the limits, the restart and the Monitor's line;
+  - **ITA:** an admin's model mapped to a symbol shows in `fmv`'s video in place of the shipped one after a restart; a hostile entry gives a hostile track its own model; a file over a limit is named on the Monitor, and emcc still starts.

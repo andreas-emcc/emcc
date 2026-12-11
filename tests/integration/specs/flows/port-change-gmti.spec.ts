@@ -321,7 +321,7 @@ async function save(side: Locator): Promise<void> {
   await expect(side.getByRole('button', { name: 'Save link', exact: true }), 'saved').toBeDisabled();
 }
 
-test('scenario 1 through the Settings page while the sensor runs: the in link\'s "Listen on" port and the out link\'s port changed and saved; the trap of M10 gone (CR-0060): the in link shows one "Port", in "Listen on", and the table its listen port; a stored unused Port is named in the status, warned of once and cleared as the warning says', async ({ browser }, testInfo) => {
+test('scenario 1 through the Settings page while the sensor runs: the in link\'s "Listen on" port and the out link\'s port changed and saved; the trap of M10 gone (CR-0060): the in link shows one "Port", in "Listen on", and the table its listen port; a Port written for the in link is not kept (from M11, C5; in M10 it was named in the status and warned of)', async ({ browser }, testInfo) => {
   await withM0(testInfo, browser, async ({ server, open }) => {
     const [p1, p2] = await twoPorts();
     const r = await rig(server, testInfo, { out: p1, in: p1 });
@@ -349,35 +349,20 @@ test('scenario 1 through the Settings page while the sensor runs: the in link\'s
       await expect(side.getByRole('textbox', { name: 'Host', exact: true }), 'and no Host').toHaveCount(0);
       expect(await tableRow(page, IN), 'the table: the port the in link listens on').toMatchObject({ Host: '–', Port: String(p2) });
 
-      // A link stored with the unused port (from before M10, or written to the API): kept until M11 (ALR A), the status
-      // names it, the state stays OK, the log warns once, and the in link still listens on its own port.
+      // A Port written to the API for the in link, which hides it: from M11 not kept (C5, owner ALR A; in M10 it was
+      // kept, named in the status, warned of once and cleared through the form). Stored without it, no note, no
+      // warning, and the in link still listens on its own port.
       const p3 = await freePort([...AVOID, p1, p2]);
       const url = '/api/settings/plugins/gmti';
       const { values } = await json(server, 'GET', url);
       await json(server, 'PUT', url, { ...values, links: values.links.map((l: any) => (l.name === IN ? { ...l, port: p3 } : l)) });
-      const note = `${IN} [in udp on 127.0.0.1:${p2}, Port ${p3} is not used]`;
-      await expect.poll(async () => (await pluginState(server, 'gmti')).detail, { message: 'the status names the unused port' }).toContain(note);
-      await check(r, 'API the in link stored with an unused Port P3', { held: p2, released: [p1, p3], passes: true });
-      expect(await tableRow(page, IN), 'the table still shows the listen port').toMatchObject({ Host: '–', Port: String(p2) });
-      const warning = new RegExp(`WARN .*${IN}: its Port ${p3} is not used`);
-      const warnings = () => readFileSync(server.logFile, 'utf8').split(/\r?\n/).filter((l) => warning.test(l));
-      expect(warnings(), 'the log warns once').toHaveLength(1);
-      testInfo.annotations.push({ type: 'the warning', description: warnings()[0] });
-
-      // Cleared as the warning says: Direction out, clear Port, Direction in, save. The note goes, the link stays on P2.
-      side = await chooseLink(page, IN);
-      await side.getByRole('combobox', { name: 'Direction', exact: true }).selectOption('out');
-      const peerPort = side.getByRole('textbox', { name: 'Port', exact: true }).first();
-      await expect(peerPort, 'out shows the stored Port').toHaveValue(String(p3));
-      await peerPort.fill('');
-      await side.getByRole('combobox', { name: 'Direction', exact: true }).selectOption('in');
-      await save(side);
       const stored = (await json(server, 'GET', url)).values.links.find((l: any) => l.name === IN);
-      testInfo.annotations.push({ type: 'UI the unused Port cleared', description: JSON.stringify(stored) });
-      expect(stored.port, 'no Port stored').toBeUndefined();
-      await expect.poll(async () => (await pluginState(server, 'gmti')).detail, { message: 'the note is gone' }).not.toContain('is not used');
-      await check(r, 'UI the unused Port cleared', { held: p2, released: [p1, p3], passes: true });
-      expect(warnings(), 'still one warning').toHaveLength(1);
+      testInfo.annotations.push({ type: 'API the in link with a Port P3', description: JSON.stringify(stored) });
+      expect(stored.port, 'the hidden Port not kept (C5)').toBeUndefined();
+      await check(r, 'API the in link with a Port P3, not kept', { held: p2, released: [p1, p3], passes: true });
+      expect((await pluginState(server, 'gmti')).detail, 'no note').not.toContain('is not used');
+      expect(await tableRow(page, IN), 'the table still shows the listen port').toMatchObject({ Host: '–', Port: String(p2) });
+      expect(readFileSync(server.logFile, 'utf8'), 'no warning').not.toMatch(new RegExp(`${IN}: its Port [0-9]+ is not used`));
     } finally {
       await r.live.close();
     }

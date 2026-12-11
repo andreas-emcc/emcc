@@ -51,8 +51,11 @@ export function addNotes(packages, keptDir = KEPT_TEXTS, notes = EXTRA_NOTES) {
 
 /** File names of licence texts in an npm package folder. */
 const NPM_TEXT = /^(licen[sc]e|copying|notice)([-._].*)?$/i;
-/** Entries of licence texts in a jar: directly in META-INF/, e.g. LICENSE.txt, NOTICE, FastDoubleParser-LICENSE. */
-const JAR_TEXT = /^META-INF\/[^/]*(licen[sc]e|notice|copying)[^/]*$/i;
+/**
+ * Entries of licence texts in a jar: directly in META-INF/, e.g. LICENSE.txt, NOTICE, FastDoubleParser-LICENSE, and
+ * those of the libraries it carries inside it, under META-INF/licenses/ (e.g. postgresql's OnGres SCRAM, M11 B1).
+ */
+export const JAR_TEXT = /^META-INF\/(licenses\/(.+\/)?)?[^/]*(licen[sc]e|notice|copying)[^/]*$/i;
 
 /** Line ends unified, trailing spaces and blank lines at the ends removed. */
 export function clean(text) {

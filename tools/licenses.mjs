@@ -165,6 +165,8 @@ export function checkMaven() {
  */
 export const DATA_SETS = [
   { plugin: 'basemap-naturalearth', name: 'Natural Earth vector 5.1.2', license: 'Public domain', approval: 'CR-0009', text: 'data-natural-earth.txt' },
+  // Not in plugins/<id>/data: mavlink's codec is written by hand from these definitions, so their notice ships with it.
+  { plugin: 'mavlink', name: "MAVLink message definitions (common.xml, standard.xml, minimal.xml), the source of mavlink's codec", license: 'MIT', approval: 'ADR-0069 point 6', text: 'data-mavlink-definitions.txt' },
   // ECore's own data (no plugin): always shipped, in the server jar.
   { plugin: null, name: 'ECore 3D models (tank, truck, helicopter, fighter)', license: 'CC0-1.0', approval: 'CR-0059, AJN A, AJP A, AJQ A', text: 'data-ecore-3d-models.txt' },
 ];

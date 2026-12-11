@@ -30,7 +30,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -345,7 +344,7 @@ public final class SettingsTransfer {
 
   /** The TLS credentials and layers the applied units name and this installation lacks (ADR-0065 point 3). */
   private List<String> namedButMissing(List<PluginSettings.Imported> imported) {
-    List<Named> named = new ArrayList<>();
+    List<SettingsWalk.Named> named = new ArrayList<>();
     for (PluginSettings.Imported i : imported) {
       PluginSettings.View view = plugins.settings().view(i.pluginId());
       JsonNode schema = view == null ? null : view.schema();
@@ -355,14 +354,14 @@ public final class SettingsTransfer {
       JsonNode values = json.toNode(i.values());
       for (String unit : i.applied()) {
         JsonNode property = schema.path("properties").path(unit);
-        walk(i.pluginId(), schema, property, values.get(unit), "/" + unit, named);
+        SettingsWalk.walk(i.pluginId(), schema, property, values.get(unit), "/" + unit, "", named);
       }
     }
     List<String> warnings = new ArrayList<>();
     Set<String> credentials = plugins.tlsCredentials().keySet();
-    List<Named> layers = new ArrayList<>();
-    for (Named n : named) {
-      if (n.credential() && !credentials.contains(n.value())) {
+    List<SettingsWalk.Named> layers = new ArrayList<>();
+    for (SettingsWalk.Named n : named) {
+      if (n.credential() && !n.implicit() && !credentials.contains(n.value())) { // an empty field: the link's name, never warned
         warnings.add("plugin " + n.pluginId() + ", " + n.at() + ": the TLS credential \"" + n.value()
             + "\" is not in settings/credentials/ here");
       } else if (!n.credential()) {
@@ -375,63 +374,8 @@ public final class SettingsTransfer {
     return warnings;
   }
 
-  /** A credential's name, or a picked layer's id (with the name it was picked under), at a place in a plugin's settings. */
-  private record Named(String pluginId, String at, boolean credential, String value, String name) {}
-
-  /** Walks a value with its schema: objects' properties, arrays' items, local {@code $ref}s. */
-  private static void walk(String pluginId, JsonNode root, JsonNode schema, @Nullable JsonNode value, String at, List<Named> out) {
-    if (value == null || value.isNull()) {
-      return;
-    }
-    JsonNode s = resolve(root, schema, 0);
-    String kind = s.path("x-emc2").path("kind").asString("");
-    if (kind.equals("tls-credential")) {
-      if (value.isString() && !value.stringValue().isEmpty()) {
-        out.add(new Named(pluginId, at, true, value.stringValue(), ""));
-      }
-      return;
-    }
-    if (kind.equals("layer")) {
-      layerPick(pluginId, at, value, out);
-      return;
-    }
-    if (kind.equals("layers") && value.isArray()) {
-      for (int i = 0; i < value.size(); i++) {
-        layerPick(pluginId, at + "/" + i, value.get(i), out);
-      }
-      return;
-    }
-    if (value.isObject()) {
-      for (String name : value.propertyNames()) {
-        JsonNode p = s.path("properties").path(name);
-        if (!p.isMissingNode()) {
-          walk(pluginId, root, p, value.get(name), at + "/" + name, out);
-        }
-      }
-    } else if (value.isArray() && s.has("items")) {
-      for (int i = 0; i < value.size(); i++) {
-        walk(pluginId, root, s.get("items"), value.get(i), at + "/" + i, out);
-      }
-    }
-  }
-
-  private static void layerPick(String pluginId, String at, JsonNode value, List<Named> out) {
-    if (value.isObject() && value.path("id").isString()) {
-      out.add(new Named(pluginId, at, false, value.path("id").stringValue(), value.path("name").asString("")));
-    }
-  }
-
-  /** A local {@code $ref} ({@code #/$defs/...}) followed, at most a few times. */
-  private static JsonNode resolve(JsonNode root, JsonNode schema, int depth) {
-    JsonNode ref = schema.get("$ref");
-    if (ref == null || !ref.isString() || !ref.stringValue().startsWith("#/") || depth > 8) {
-      return schema;
-    }
-    return resolve(root, root.at(ref.stringValue().substring(1)), depth + 1);
-  }
-
   /** The picked layers whose id this installation lacks, each saying whether a layer of its name exists here. */
-  private List<String> missingLayers(List<Named> picks) {
+  private List<String> missingLayers(List<SettingsWalk.Named> picks) {
     FutureReply<AreaSnapshot> reply = new FutureReply<>();
     objectStore.send(new StoreMsg.GetArea(null, false, null, reply));
     AreaSnapshot snapshot = reply.await(LAYERS_TIMEOUT);
@@ -445,7 +389,7 @@ public final class SettingsTransfer {
       names.add(l.content().name());
     }
     List<String> out = new ArrayList<>();
-    for (Named p : picks) {
+    for (SettingsWalk.Named p : picks) {
       if (!ids.contains(p.value())) {
         out.add("plugin " + p.pluginId() + ", " + p.at() + ": the layer " + p.value() + (p.name().isEmpty() ? "" : " (\"" + p.name() + "\")")
             + " is not here" + (names.contains(p.name()) ? "; a layer of that name is: choose it in the form" : ""));

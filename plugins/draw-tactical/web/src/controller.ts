@@ -3,9 +3,9 @@
 // components only render its state and call it. No method of the controller rejects: unexpected
 // errors are logged and shown as a notification. It follows `draw-shapes`' controller wherever the
 // brief says "as `draw-shapes`"; what is new is the catalogue of graphics, the SIDC and the amplifiers.
-import { changeRequests, GENERAL_DATA_TYPE, NotOnMapError, ObjectQueryError, OutcomeUnknownError, workspaceOf } from '@emc2/plugin-sdk';
+import { changeRequests, friendlyGraphicColourOf, GENERAL_DATA_TYPE, NotOnMapError, ObjectQueryError, OutcomeUnknownError, workspaceOf } from '@emc2/plugin-sdk';
 import type {
-  ChangeEvent, ChangeOutcome, ChangeRejection, ChangeRequestContent, GraphicCatalogEntry, Geometry, Layer, MapObject, MapObjectContent, MapView, MilSymbol,
+  ChangeEvent, ChangeOutcome, ChangeRejection, ChangeRequestContent, FriendlyGraphicColour, GraphicCatalogEntry, Geometry, Layer, MapObject, MapObjectContent, MapView, MilSymbol,
   ModifierName, Overlay, PanelHandle, PluginContext, Position, SymbolService, Unsubscribe, Uuid, WorkspaceInfo,
 } from '@emc2/plugin-sdk';
 import { checkAmplifiers, draftsOf, LIST_AMPLIFIERS, mergeModifiers } from './amplifiers.ts';
@@ -16,7 +16,7 @@ import {
 } from './content.ts';
 import { GraphicDrag } from './drag.ts';
 import { isInView, moveGeometry } from './geo.ts';
-import { entryByKey, entryOfSymbol, isGraphicStandard, keyOf, maxPointsOf, pointCountFits, pointCountText } from './graphics.ts';
+import { drawKindOf, entryByKey, entryOfSymbol, isGraphicStandard, keyOf, maxPointsOf, pointCountFits, pointCountText } from './graphics.ts';
 import type { GraphicStandard } from './graphics.ts';
 import { readSettings } from './settings.ts';
 import type { GraphicSettings } from './settings.ts';
@@ -109,6 +109,8 @@ export interface GraphicsState {
   /** The name (`properties.name`) new graphics get. */
   readonly name: string;
   readonly settings: GraphicSettings;
+  /** The colour of friendly graphics the user chose in the display settings (`ctx.display`, SDK 1.9.0); the tiles' pictures are drawn in it. */
+  readonly friendlyColour: FriendlyGraphicColour;
   readonly editor: EditorState | null;
 }
 
@@ -155,7 +157,7 @@ export class GraphicsController {
   private readonly catalogues = new Map<GraphicStandard, readonly GraphicCatalogEntry[]>();
   private readonly catalogueLoads = new Set<GraphicStandard>();
   private readonly catalogueErrors = new Map<GraphicStandard, string>();
-  /** The pictures of the tiles, asked for once per standard, identity-less (T-204). */
+  /** The pictures of the tiles, asked for once per standard and friendly colour, identity-less (T-204). */
   private readonly thumbs = new Map<string, Promise<ThumbModel | null>>();
   private readonly identities: readonly { readonly code: string; readonly name: string }[];
   private readonly echelons: readonly { readonly code: string; readonly name: string }[];
@@ -214,6 +216,10 @@ export class GraphicsController {
         this.identity = this.settings.standardIdentity;
         if (before.standard !== this.settings.standard) this.onStandardChange();
         this.refresh();
+      }),
+      // The user's friendly colour (black or blue, Settings > Display) is part of what a tile's picture is: the tiles draw again in the new one.
+      ctx.display.onChange(() => {
+        if (this.friendlyColour() !== this.current.friendlyColour) this.refresh();
       }),
       map.selection.onChange(() => {
         this.onSelection();
@@ -298,17 +304,23 @@ export class GraphicsController {
     this.refresh();
   }
 
+  /** The colour of friendly graphics the user chose (`ctx.display`); absent means black (SDK 1.9.0). */
+  private friendlyColour(): FriendlyGraphicColour {
+    return friendlyGraphicColourOf(this.ctx.display.value);
+  }
+
   /**
    * The picture of a graphic's tile: the graphic drawn through sample points in a small view by the symbology
-   * service, friend and present. Null for a graphic that needs amplifiers or does not draw. Asked for once.
+   * service, friend and present, in the friendly colour the caller passes (the state's `friendlyColour`, from
+   * `ctx.display`). Null for a graphic that needs amplifiers or does not draw. Asked for once per colour.
    */
-  thumb(entry: GraphicCatalogEntry): Promise<ThumbModel | null> {
+  thumb(entry: GraphicCatalogEntry, colour: FriendlyGraphicColour): Promise<ThumbModel | null> {
     const standard = this.standard;
-    const key = `${standard}/${entry.symbolSet}/${entry.entity}`;
+    const key = `${standard}/${entry.symbolSet}/${entry.entity}/${colour}`;
     const known = this.thumbs.get(key);
     if (known !== undefined) return known;
     // A graphic the service does not draw stays null for good; an error (the renderer not ready) is asked again next time.
-    const loading = this.drawThumb(standard, entry).catch(() => {
+    const loading = this.drawThumb(standard, entry, colour).catch(() => {
       this.thumbs.delete(key);
       return null;
     });
@@ -316,11 +328,11 @@ export class GraphicsController {
     return loading;
   }
 
-  private async drawThumb(standard: GraphicStandard, entry: GraphicCatalogEntry): Promise<ThumbModel | null> {
+  private async drawThumb(standard: GraphicStandard, entry: GraphicCatalogEntry, colour: FriendlyGraphicColour): Promise<ThumbModel | null> {
     const points = samplePoints(entry);
     if (points === null) return null;
     const sidc = composeSidc(this.symbols, entry, { standard, standardIdentity: IDENTITY_CODES.Friend, status: PRESENT, echelon: NO_ECHELON });
-    return thumbModelOf(await this.symbols.renderGraphic({ standard, sidc, points, resolution: THUMB_RESOLUTION, extent: THUMB_EXTENT }));
+    return thumbModelOf(await this.symbols.renderGraphic({ standard, sidc, points, resolution: THUMB_RESOLUTION, extent: THUMB_EXTENT, friendlyColour: colour }));
   }
 
   /** Reads a catalogue again after it failed (the panel's Retry). */
@@ -503,7 +515,8 @@ export class GraphicsController {
 
   /**
    * The user sets the points of the graphic on the map, in the catalogue's order (brief, function 2). Null when the user cancels.
-   * A `line` and an `arrow` are drawn as a line and an `area` as a polygon, the map view previewing the graphic itself; a `points` graphic
+   * A `line` and an `arrow` are drawn as a line, and so is an `area` of at most two points; an `area` of three points or more is drawn as a polygon
+   * (`drawKindOf`), the map view previewing the graphic itself; a `points` graphic
    * is picked point by point, with the plugin's own overlay of the points set so far.
    */
   private async collectPoints(entry: GraphicCatalogEntry, symbol: MilSymbol, signal: AbortSignal): Promise<Position[] | null> {
@@ -523,9 +536,10 @@ export class GraphicsController {
       this.overlay.clear();
       return set;
     }
-    const drawn = await this.map.draw(entry.kind === 'area' ? 'polygon' : 'line', { graphic: symbol, signal });
+    const drawKind = drawKindOf(entry);
+    const drawn = await this.map.draw(drawKind, { graphic: symbol, signal });
     if (drawn === null) return null;
-    const expected = entry.kind === 'area' ? 'Polygon' : 'LineString';
+    const expected = drawKind === 'polygon' ? 'Polygon' : 'LineString';
     if (drawn.type !== expected) {
       this.ctx.notify({ severity: 'error', message: `The map view returned ${drawn.type === 'Ellipse' ? 'an' : 'a'} ${drawn.type} for ${entry.name}. Nothing was created.` });
       return [];  // told; nothing to create
@@ -1080,6 +1094,7 @@ export class GraphicsController {
       amplifiers,
       name: this.name,
       settings: this.settings,
+      friendlyColour: this.friendlyColour(),
       editor,
     };
   }

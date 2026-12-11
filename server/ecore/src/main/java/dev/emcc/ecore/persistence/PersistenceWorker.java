@@ -3,6 +3,7 @@ package dev.emcc.ecore.persistence;
 import dev.emcc.ecore.runtime.Answer;
 import dev.emcc.ecore.runtime.HandlerContext;
 import dev.emcc.ecore.runtime.MessageHandler;
+import dev.emcc.ecore.runtime.SendOutcome;
 import dev.emcc.ecore.runtime.WorkerHandle;
 import dev.emcc.ecore.store.PictureSnapshot;
 import dev.emcc.ecore.store.StoreMsg;
@@ -47,6 +48,12 @@ import org.slf4j.LoggerFactory;
  * written, so a restart meanwhile could lose them (logged as an error, as when the store cannot
  * make the snapshot).
  *
+ * <p><b>A store that goes away</b> (ADR-0068 point 9, M11 C4): after each flush the worker asks the
+ * store's {@link PictureHealth}, puts it on the {@link PictureHealthBoard} for the Monitor, and when
+ * the store becomes {@link PictureHealth#UNAVAILABLE} or available again tells the object store
+ * ({@link StoreMsg.Availability}), which refuses saved changes meanwhile. A message the object
+ * store's mailbox does not take is sent again at the next flush.
+ *
  * <p>File I/O happens in this worker's handler. It is ECore's own worker with a long budget, and
  * nothing waits for it; listeners for blocking I/O come with SDK v1 (rule C6).
  */
@@ -86,6 +93,9 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
   private int nextPause = FIRST_RETRY_TICKS;
   /** Snapshots that could not be written since the last one that was. */
   private int failedWrites;
+  private final PictureHealthBoard board;
+  /** What the object store was last told and took: whether saved changes are refused. */
+  private boolean toldUnavailable;
 
   /**
    * @param lastSequenceNo the sequence number of the loaded picture
@@ -94,6 +104,13 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
    */
   public PersistenceWorker(
       PictureStore store, WorkerHandle<StoreMsg> objectStore, long lastSequenceNo, int journalLength, int compactEvery) {
+    this(store, objectStore, lastSequenceNo, journalLength, compactEvery, new PictureHealthBoard(store.health()));
+  }
+
+  /** @param board where the store's health goes after each flush, for the Monitor (C4) */
+  public PersistenceWorker(PictureStore store, WorkerHandle<StoreMsg> objectStore, long lastSequenceNo, int journalLength,
+      int compactEvery, PictureHealthBoard board) {
+    this.board = board;
     this.store = store;
     this.objectStore = objectStore;
     this.lastSequenceNo = lastSequenceNo;
@@ -109,6 +126,7 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
       case PersistMsg.Changed changed -> changed(changed.event(), changed.notSaved(), context);
       case PersistMsg.Flush tick -> {
         store.flush();
+        health();
         if (retryIn > 0 && --retryIn == 0) {
           requestSnapshot(context); // the pause after a snapshot that could not be written is over
         }
@@ -118,8 +136,25 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
       }
       case PersistMsg.Snapshotted snapshotted -> snapshotted(snapshotted.answer(), context);
       case PersistMsg.Drain drain -> {
-        store.flush();
+        store.flushNow();
+        health();
         drain.replyTo().reply(accountedSequenceNo);
+      }
+    }
+  }
+
+  /** Publishes the store's health, and tells the object store when saved changes are to be refused or taken again. */
+  private void health() {
+    PictureHealth health = store.health();
+    board.set(health);
+    boolean unavailable = health.refusing();
+    if (unavailable != toldUnavailable && objectStore.send(new StoreMsg.Availability(!unavailable)) == SendOutcome.ACCEPTED) {
+      toldUnavailable = unavailable;
+      if (unavailable) {
+        LOG.error("The picture's store is unavailable: {} changes wait{}; saved changes are refused (STORE_UNAVAILABLE) until "
+            + "it is written again", health.backlog(), health.lastError() == null ? "" : ", the last write failed: " + health.lastError());
+      } else {
+        LOG.info("The picture's store is written again: saved changes are taken again");
       }
     }
   }
@@ -163,7 +198,7 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
     store.append(event);
     storedSequenceNo = seq;
     accountedSequenceNo = seq;
-    if (++sinceSnapshot >= compactEvery) {
+    if (++sinceSnapshot >= compactEvery && store.compacts()) {
       requestSnapshot(context);
     }
   }

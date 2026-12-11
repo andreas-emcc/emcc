@@ -58,9 +58,13 @@ Over HTTPS the server tells the browser to use HTTPS for this host name for a wh
 
 **Be careful with a certificate that the browser does not trust, such as a self-signed one.** A browser that has been told to use only HTTPS for a host name, and does not trust its certificate, can refuse to open the host name at all until that time has passed. Keep the time short while you test.
 
+## Importing the certificate in Settings
+
+Instead of steps 1 and 2 above, you can **import** the certificate in Settings › Certificates: choose the key store or the PEM files and give the password, and emcc puts the files in `settings/credentials/` and writes `https.properties` for you. On a server that serves plain HTTP the first certificate can be imported from a browser on the server itself; it applies at the next start (step 4), and plain HTTP stops then. See [Certificates in Settings](05-03-settings-certificates.md).
+
 ## A renewed certificate
 
-Replace the files in `settings/credentials/` with the new ones, with the same names. emcc **takes the new certificate without a restart**: it watches the files, and the next connection that a browser makes gets the new one, after some seconds. Keep the store's password, or restart the server after you changed it in `https.properties`.
+In Settings › Certificates, **Replace…** the certificate: it applies at once to every new connection, and the old files are kept once as `.previous`. By hand: replace the files in `settings/credentials/` with the new ones, with the same names. emcc **takes the new certificate without a restart**: it watches the files, and the next connection that a browser makes gets the new one, after some seconds. Keep the store's password, or restart the server after you changed it in `https.properties`.
 
 ## The certificate in the Monitor
 

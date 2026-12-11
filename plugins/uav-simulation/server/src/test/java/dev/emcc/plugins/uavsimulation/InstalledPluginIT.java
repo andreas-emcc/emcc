@@ -53,7 +53,7 @@ class InstalledPluginIT {
       Class<?> entry = Class.forName(Manifest.entryClass(), true, loader);
       assertThat(entry.getClassLoader()).as("loaded from the installed jar").isSameAs(loader);
       Plugin plugin = (Plugin) entry.getConstructor().newInstance();
-      var context = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).build();
+      var context = Manifest.withKinds(FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).build());
       plugin.init(context);
       plugin.start();
       // V1 phase 1: no endpoint yet (the cameras' endpoints come with the next phase); it starts OK.

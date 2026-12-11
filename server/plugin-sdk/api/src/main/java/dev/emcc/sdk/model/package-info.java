@@ -1,5 +1,5 @@
 /**
- * Java types of the common data model 1.11.0 ({@code model/}, ADR-0007). Written by hand and checked
+ * Java types of the common data model 1.13.0 ({@code model/}, ADR-0007). Written by hand and checked
  * by the codec contract test in the test kit against {@code model/examples/}.
  *
  * <p>The types carry no JSON annotations; ECore maps them to and from JSON. They check what is

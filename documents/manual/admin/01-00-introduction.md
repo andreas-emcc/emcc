@@ -8,12 +8,13 @@ emcc is a web-based command and control system. A server, which you run, keeps o
 
 | Part | What it is about |
 |---|---|
-| [Installation](02-00-installation.md) | The folders of a release, how to start the server and what each `.bat` file does, the Windows service, Java and ffmpeg, the threads of the plugins, and plugins from others |
+| [Installation](02-00-installation.md) | The folders of a release, how to start the server and what each `.bat` file does, the Windows service, Java and ffmpeg, the threads of the plugins, plugins from others, and keeping the picture in PostgreSQL instead of files |
 | [Settings files](03-00-settings-files.md) | Every file that an administrator edits by hand: where it is and what it holds |
 | [Login and rights](04-00-login-rights.md) | How users log in through Keycloak (OpenID Connect), how groups give rights, step by step in Keycloak, every right of every part of emcc, and what another OpenID Connect system must give emcc |
 | [Certificates](05-00-certificates.md) | TLS for the HTTPS server, and the client certificates for connecting to a TAK Server |
 | [The Monitor](../src/06-00-monitor.md) | The Monitor workspace in detail, with examples of the errors that can show there, and the OpenTelemetry export |
 | [Supported standards](07-00-standards.md) | Every standard that emcc reads or writes: its name and version, and what is and is not implemented |
+| [Deviations](08-00-deviations.md) | The places where emcc knowingly does something other than a standard says, one entry for each |
 
 ## What this book assumes
 
@@ -34,7 +35,7 @@ A first installation goes in this order. Each step can be tested before the next
 5. **Connect to the systems you exchange objects with.** For a TAK Server over TLS, set up a TLS credential. See [TLS credentials and TAK Server](05-02-tls-credentials.md).
 6. **Install the service**, so that emcc starts with the computer. See [The Windows service](02-03-service.md).
 7. **Add the plugins** you need, and map their rights to groups. See [Plugins from others](02-06-plugins.md).
-8. **Open the Monitor** and look at what it says about the certificates and the plugins, and **read the log** for warnings about the credentials files. See [Reading the Monitor](06-01-reading.md).
+8. **Open the Monitor** and look at what it says about the certificates (Settings › Certificates shows each one whole: [Certificates in Settings](05-03-settings-certificates.md)) and the plugins, and **read the log** for warnings about the credentials files. See [Reading the Monitor](06-01-reading.md).
 
 ## Before you let users in
 
@@ -49,7 +50,7 @@ A first installation goes in this order. Each step can be tested before the next
 
 When you report a problem, or before you replace a release with a newer one, you need to know which release runs. There are two ways to read it.
 
-- **The help menu.** Click the `?` button at the right end of the top bar. The line at the bottom of the menu names the release, for example `emcc M10 · 2026-12-05 · 06379c8ce`: the name, the build day and the build number. See [The user interface](../src/02-00-ui-overview.md). Every user has it.
+- **The help menu.** Click the `?` button at the right end of the top bar. The line at the bottom of the menu names the release, for example `emcc M11 · 2026-12-11 · d02cd1a47`: the name, the build day and the build number. See [The user interface](../src/02-00-ui-overview.md). Every user has it.
 - **The address `/api/health`.** Open `/api/health` on the server's address in a browser, or ask for it with any tool that fetches a web page. It needs no login, so it works also when the login is down or you do not have an account. The answer is one line of JSON. For a release it looks like this, here laid out over several lines:
 
 ```
@@ -57,11 +58,11 @@ When you report a problem, or before you replace a release with a newer one, you
   "status": "UP",
   "ecore": "RUNNING",
   "version": {
-    "name": "M10",
-    "date": "2026-12-05",
-    "commit": "06379c8ce",
+    "name": "M11",
+    "date": "2026-12-11",
+    "commit": "d02cd1a47",
     "dirty": false,
-    "sdk": "1.11.0"
+    "sdk": "1.13.0"
   },
   "manual": true,
   "adminManual": true,

@@ -210,3 +210,26 @@
   max-width: 22rem;
   color: var(--emc2-color-text);
 }
+
+/* The Import dialog's progress (M11, function 54): a modal dialog in the panels' colours; the UXA owns its final look. */
+.simulator-import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  min-width: 20rem;
+  padding: var(--emc2-space-padding);
+  border: var(--emc2-edge-width) solid var(--emc2-color-border);
+  border-radius: var(--emc2-radius);
+  background: var(--emc2-color-panel);
+  color: var(--emc2-color-text);
+  box-shadow: var(--emc2-shadow-card);
+}
+
+.simulator-import::backdrop {
+  background: var(--emc2-color-backdrop);
+}
+
+.simulator-progress {
+  width: 100%;
+  accent-color: var(--emc2-color-accent);
+}

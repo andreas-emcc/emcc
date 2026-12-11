@@ -2,7 +2,7 @@
 
 A simulated camera on a simulated track, as a UAV's sensor (ADR-0059; brief `docs/plugins/briefs/uav-simulation.md`). Owner: PCA-uav-simulation.
 
-**State: V1 phase 3, built against SDK 1.11.0** (`^1.11.0`, from M10's 3D models). Cameras can be made, stored, pointed, started and stopped. Each running camera computes one pose per frame and sends it to the output it chose: an `fmv` output link, as an item of the channel kind `fmv.camera-pose` that `fmv` declares (brief section 4; CR-0048 point 4). `GET /cameras` also shows each camera's latest pose (owner Q4 A). From M9.2 a camera can sway, and can ask `fmv` to burn its data into the video (below). M10's V1 adds "New camera" in the panel, "Select on map" and the Save fix for a deleted target (brief section 10, functions 15 to 17); V4 draws each running camera's field of view on the Simulation map (function 18); V5 exports and imports the cameras as a file of their own (function 19); V6 follows the platforms and targets by id with SDK 1.10.0's `ObjectQuery.ids` (function 20). With SDK 1.11.0 a camera can send the simulated tracks in its view, which `fmv` draws as 3D models (brief section 11, functions 21 to 24; CR-0059 part 3).
+**State: V1 phase 3, built against SDK 1.13.0** (`^1.13.0` from M11's V4; `^1.11.0` from M10's 3D models). Cameras can be made, stored, pointed, started and stopped. Each running camera computes one pose per frame and sends it to the output it chose: an `fmv` output link, as an item of the channel kind `fmv.camera-pose` that `fmv` declares (brief section 4; CR-0048 point 4). `GET /cameras` also shows each camera's latest pose (owner Q4 A). From M9.2 a camera can sway, and can ask `fmv` to burn its data into the video (below). M10's V1 adds "New camera" in the panel, "Select on map" and the Save fix for a deleted target (brief section 10, functions 15 to 17); V4 draws each running camera's field of view on the Simulation map (function 18); V5 exports and imports the cameras as a file of their own (function 19); V6 follows the platforms and targets by id with SDK 1.10.0's `ObjectQuery.ids` (function 20). With SDK 1.11.0 a camera can send the simulated tracks in its view, which `fmv` draws as 3D models (brief section 11, functions 21 to 24; CR-0059 part 3). M11's V1 adds the camera-control channel and the fifth pointing mode, Controlled, which another plugin (`mavlink`) points (brief section 12, functions 26 to 30; ADR-0069 point 9). It needed no SDK change and was built against SDK 1.12.0. V2 puts the cameras in the simulator's scenario through the web service `uav-simulation.scenario` (functions 31 to 33). V3 lets a camera move to another platform from its form (function 34); **V4 declares `^1.13.0`** for `Button`'s `label`, which names the form's two "Use selection" buttons.
 
 ## What it does
 
@@ -16,7 +16,7 @@ A simulated camera on a simulated track, as a UAV's sensor (ADR-0059; brief `doc
 - **The pose geometry** (`pose/`):
   - the platform is extrapolated along its direction at its speed for at most 1.5 s after an update, then held (U4);
   - the line of sight runs through WGS84 ECEF to the camera's local north, east and down;
-  - the four pointing modes: Track a point, Track an object, Fixed angles and Sweep (a triangle wave clockwise from the start, crossing north when the end is below the start);
+  - the pointing modes: Track a point, Track an object, Fixed angles, Sweep (a triangle wave clockwise from the start, crossing north when the end is below the start) and, from M11, Controlled (below);
   - the vertical field of view comes from the frame.
 - **The micro sway** (M9.2's V3; brief function 14, ADR-0066 point 3; owner AEY A), per camera, **off by default** (the checkbox Micro sway, `sway`, which keeps the values while it is off; owner AFQ, refining AFM, instead of the brief's amplitude and jolt strength 0 as the off state): small irregular offsets to the camera's azimuth (yaw), depression (pitch) and roll, added to every pose before it is sent.
   - **The waves:** on each axis three sine waves with frequencies drawn from the lowest to the highest frequency and random phases; their amplitudes add up to the Sway amplitude, so the waves never go further than it.
@@ -31,6 +31,18 @@ A simulated camera on a simulated track, as a UAV's sensor (ADR-0059; brief `doc
     - **The near list is made once a second per camera, not on each track's update** (the brief's words): a track that sends no updates (one standing still) and the camera's own movement would otherwise never bring a track into the list. The cost is the same: about one test per track and camera a second.
   - **Each item** (function 23): `id`, `symbol` (`standard`, `sidc`), `position` (`[lon, lat]` for a ground track, `[lon, lat, height]` for an air track), `heading` (the track's `direction`, 0 without one) and `label` (`{policy, classification}`). The item's label stays the platform's; `fmv` applies the link's release limit to each track. 32 tracks are about 7 KB.
   - **The model softness** (brief function 25, criterion 45; owner AKT A, AKU A; M10's RC3): "Model softness", `modelSoftness`, per camera: Off, Light, Medium or Strong (0 to 3), how many pixels at 1280 × 720 `fmv` blurs the models' layer by before it blends it in. **Light by default**, and for a camera stored or exported before it. The select shows right after the 3D models' checkbox and only while it is on; the value is kept while the models are off. It goes in the pose **beside `objects` and only with it**, so a pose without models has no `modelSoftness` either; a change reaches the next pose without a restart.
+- **Controlled** (M11's V1; brief functions 26 to 30, U13 to U16; ADR-0069 point 9): the fifth pointing mode, `controlled`. The camera follows the newest item of the camera-control channel (below) **for its platform**: the item's `id` is the platform's object id.
+  - **Angles** (`pointing`): the azimuth and the depression as sent; with `relativeTo` `north`, the azimuth relative to the heading is the sent one less the platform's heading at the frame's time, modulo 360°.
+  - **A point to look at** (`lookAt`): aimed as Track a point, each frame from the platform's extrapolated position.
+  - **The field of view:** the item's `fieldOfView.horizontal` replaces the camera's setting while it is Controlled (U13); the setting itself is kept. The vertical follows from the frame.
+  - **Before the first item** the camera points as Fixed angles' azimuth and depression say (U14); **when items stop** it holds the last one, angles or a point, with no time-out. The micro sway is added as in the other modes.
+  - **A stopped Controlled camera keeps its newest item** and starts where the controller pointed it (U16). A camera that leaves Controlled, or is given another platform, drops it; back in Controlled it starts again from Fixed angles'.
+  - **Items for a platform without a Controlled camera** (no camera, or a camera in another mode) are counted as dropped (function 29): a handed-over vehicle without such a camera adds about one a second. An item the worker cannot read is counted there too; it cannot happen while ECore checks the schema first.
+  - **Any platform** may be Controlled (U15); one that is not a `mavlink` vehicle holds Fixed angles' pointing until an item for it comes.
+  - The commands are not stored: after a restart a Controlled camera starts from Fixed angles' again.
+- **The camera-control channel** (M11's V1; functions 26 and 27): the plugin **declares the channel kind `camera-control`** (its id `uav-simulation.camera-control`, the payload's schema in the manifest's `channelKinds`) and **offers one channel that takes it**, `uav-simulation/camera-control` ("Camera control", output type `uav-simulation`), while it runs, whether or not a camera is Controlled.
+  - It **belongs to no output link and sends nothing out of emcc**, so it has no highest classification (ADR-0037 point 8 does not apply), and its state stays `READY`. It never appears among the cameras' outputs.
+  - **ECore checks each item** against the schema and the size limit (64 KiB) at `send`, so the worker gets only valid ones.
 - **The field of view on the map** (M10's V4; brief function 18, ADR-0066 point 4, owner Q8 A): for each running camera, its footprint and its line of sight, as this web part's own map overlay (SDK 1.4.0's `area` and `line`), in Simulation only. It is never an object: never stored, sent or seen in View.
   - **The geometry** (`pose/Footprint`): from the camera's latest pose, sway included. The four corner rays and the centre ray are aimed as `fmv` aims them: the platform's heading, pitch and roll, then the camera's azimuth, elevation (−depression) and roll. Each ray meets **flat ground at 0 m HAE** on the WGS84 ellipsoid, in closed form through ECEF: that is `fmv`'s ground without height data, so over high ground the footprint differs from the picture (accepted, ADR-0066 point 4).
   - **Cut at 20 km:** a ray at or above the horizon, or one meeting the ground more than 20 km from the camera's ground point, ends 20 km out along its direction on the ground and is marked cut. A camera at or below 0 m HAE sees no ground, so all its rays are cut.
@@ -41,9 +53,16 @@ A simulated camera on a simulated track, as a UAV's sensor (ADR-0059; brief `doc
   - **The file**, `uav-simulation-cameras.json`: `kind` `"uav-simulation.cameras"`, `formatVersion` 1, `pluginVersion`, `exported` (the time), and `cameras`, each with `platform`, `target` and `output` as `{id, name}` (or null) and `settings`: every setting of section 5, the sway's and the overlay's included, without the target and the output. A camera has no credential, so nothing in it is secret. A camera with "Platform missing" is written with its last known name and no id.
   - **Import** reads the file in the browser (at most 1 MiB, JSON) and posts it. The server checks it **whole** before it adds anything: another kind, a newer format version, no cameras, a value outside section 5's limits (named with its camera, e.g. "Camera 2 (on Eagle 2): height: 10 to 20 000 m") or more than 50 cameras with those here (U1) refuse the whole file.
   - **Each camera is added**, stopped, with a new id; none is replaced. Its platform is found by id in Simulation, else by name when exactly one `core.symbol` there has it; else it is kept with **"Platform missing"**, stopped, and cannot start. A track that already has a camera (U2), also one taken earlier in the same file, takes none, and the camera is kept with "Platform missing". Its target the same way, else kept by its id (Target gone, U7). Its output by id: kept, also while it is not on offer (Output missing, C4, with the file's name), unless another camera has chosen it (U10), then none.
-  - **"Platform missing"** is a state like "Platform gone": in the list, the status and the form. The camera's form then has a Platform field with **"Use selection"**: one Simulation track selected, it becomes the platform when Save is chosen, by function 2's rules (U2 included).
+  - **"Platform missing"** is a state like "Platform gone": in the list, the status and the form. The camera's form's Platform field (below) is then empty, with what it was as its placeholder.
+- **A camera's new platform** (M11's V3; brief function 34): **every camera's form has a Platform field, like the target's, with "Use selection"**, at any time. One `core.symbol` of Simulation selected (not the platform already) becomes the platform when Save is chosen, through `POST /cameras/{id}` with `platform`, by function 2's rules: a symbol in Simulation (404 otherwise), one camera per track (U2, 409 naming the other camera), **not the camera's own target** (400 at `platform`, unless the same save gives a new target; the target is kept across modes, so in another mode the message says to choose another target in Track an object first). The camera keeps its other settings; **a running camera goes on with the next pose from the new platform**. A Controlled camera drops its command (U16). A camera whose platform is gone says to use this, not to make a new camera. **The two buttons have names of their own** for a screen reader (V4, SDK 1.13.0's `Button` `label`; WCAG 2.5.3): "Use selection as the platform" and "Use selection as the target"; the visible text stays "Use selection".
   - **The report:** one line per camera, e.g. "Owl 3: added (Platform missing: no track in Simulation has its id, or alone its name)", in the panel until Close.
   - **The plugin's version** in the file is `context.pluginVersion()`, the manifest's `version` (SDK 1.11.0, CR-0059 part 6).
+- **The cameras in a scenario** (M11's V2; brief functions 31 to 33, owner ANU A, U17; amends ADR-0059 point 4): the web part provides the service `uav-simulation.scenario` (below), which the simulator uses (`uses`) to carry the cameras in its scenario, and works without.
+  - **Export:** the part is the cameras' file as it is (function 19), from `GET /cameras/export`, so a user without `edit` exports a scenario without cameras, and the simulator says so.
+  - **Import** (`POST /cameras/scenario`, after the scenario's objects, with their old-to-new ids): the part is checked as function 19's file, but may hold no camera; a newer format version refuses it whole. **`as-new` first removes every camera** (stopping the running ones); `merge` adds to them, within U1's 50 (409 above, nothing added).
+  - **The platform:** the id `remap` gives it, else (no entry, or its object not there) **its own id when that object is still in Simulation** (a `mavlink` vehicle survives "As new" on the same server, ADR-0069 point 11), else the camera is **dropped and named**. A platform that has a camera already takes none (U2): dropped and named. Unlike the cameras' file, no search by name and no "Platform missing".
+  - **The target** the same way, else kept by that id (Target gone, U7); **the output** by the link's id, else Output missing, and none when another camera has it (U10). Every camera added comes **stopped**; the report has one line per camera.
+  - All the ids are looked up in one query by id in Simulation; a refusal or a query without an answer changes nothing. A `remap` entry that is not an object id to an object id is left out (the scenario's remap holds every object). U1's 50 counts every camera of the part, also those that will be dropped, as the cameras' file does.
 - **Running:** one ECore timer per running camera at `1 / rate`, in whole milliseconds (rounded). Each tick computes one pose at the tick's time and sends it (below). The timer is fixed-delay, so a late tick is never caught up.
   - A new frame rate restarts the timer. Other changes apply from the next pose. The sweep's phase keeps counting from the start (B2).
   - **Stops by itself** when its platform is deleted or leaves Simulation ("Platform gone").
@@ -60,13 +79,15 @@ A simulated camera on a simulated track, as a UAV's sensor (ADR-0059; brief `doc
     - **A ready link's detail too** (M10; `fmv`'s brief, function 33): e.g. "WMS: unknown layer ortho_2024" while the camera still renders, grey where it has no imagery. The form shows it as information ("The output says: …"), Not sending and Degraded as warnings; the row's output text gives the same line on hover. A ready link without a detail shows nothing.
 - **The panel** (web part), in Simulation only:
   - the list of cameras by their platform's name, with state, mode, output (marked "(not sending)" or "(degraded)" by what its link says back), and Start or Stop for `run`;
-  - the open camera's form, showing only the chosen mode's fields, the checkbox "Burn the camera's data into the video", the Micro sway checkbox with its fields while it is on, and the Output: None, the outputs on offer, each marked by its link's state (one another camera chose is shown as used by it), and the camera's own missing one; a warning with the link's detail while the chosen output is not sending or degraded, and its detail as information while it is ready and says something; read only without `edit`;
+  - the row's mode says `Controlled (no commands yet)` until a Controlled camera's first item, then `Controlled` (M11, function 30);
+  - the open camera's form, showing only the chosen mode's fields (Controlled has none of its own: Fixed angles' azimuth and depression are shown greyed, as its start), the checkbox "Burn the camera's data into the video", the Micro sway checkbox with its fields while it is on, and the Output: None, the outputs on offer, each marked by its link's state (one another camera chose is shown as used by it), and the camera's own missing one; a warning with the link's detail while the chosen output is not sending or degraded, and its detail as information while it is ready and says something; read only without `edit`;
   - why the latest pose was not sent, if it was not;
   - Save; Remove, which asks first and names the camera;
   - the server's message shown at the field it names when the form shows that field, else at the top of the form, or at the panel's top for another camera or New camera; a refusal is never silent (M10's V1, function 17);
   - **"Select on map"** beside Track a point's latitude (M10's V1, function 16): one click on the map through `map.pickPoint()` fills the longitude and latitude (6 decimals), unsaved until Save; Escape or a right-click leaves them. Not shown without a map view or without `edit`;
   - "Show fields of view" (M10's V4, above);
-  - Export and Import at the list's head for `edit`, the import's report, and the Platform field with "Use selection" for a camera with "Platform missing" (M10's V5, above);
+  - Export and Import at the list's head for `edit`, and the import's report (M10's V5, above);
+  - the Platform field with "Use selection" in every camera's form (M11's V3, above);
   - it reads `GET /cameras` every 2 s while it is mounted (B5).
 - **"New camera":** an object action on one `core.symbol` in Simulation, for `edit`. "Use selection" sets Track an object's target from the map's selection.
   - **In the panel too** (M10's V1, function 15; as the simulator's "New sensor"): a button at the list's head for `edit`. It is on when the map's selection is one `core.symbol` in a Simulation layer, found with `ctx.objects.get` by id and a live subscription without objects (`objects: false`, Simulation only) for the layers; otherwise it is off and says "Select one track in Simulation first". On a track that has a camera it opens that one (U2). A refusal is shown at the panel's top.
@@ -77,12 +98,13 @@ Under `/api/plugins/uav-simulation/`. Every one names its permission, which ECor
 
 | Endpoint | Permission | What |
 |---|---|---|
-| `GET /cameras` | `view` | The cameras: id, platform, its name and its last reported position (`platformPosition`, `[lon, lat]`, null while it is gone; the form fills Track a point's empty point with it when the mode is chosen), Track an object's target's name, state (`running`, `stopped`, `platformGone`, `platformMissing`, `targetGone`, `outputMissing`; `platform` is null with `platformMissing`), settings, the output, its name, whether it is missing, and what its link says back (`outputState`: `ready`, `degraded`, `notSending`, or null without an output or while it is missing; `outputDetail`), poses made and sent, why the latest was not sent, the latest pose (without its `objects`, so the list stays small) and its classification, and `poseTracks`, how many tracks the latest pose carried (null while the 3D models are off). And `outputs`: the outputs on offer, each with the camera that chose it and its link's `state` and `detail` |
+| `GET /cameras` | `view` | The cameras: `commanded` (M11: a Controlled camera has had an item; false in the other modes), id, platform, its name and its last reported position (`platformPosition`, `[lon, lat]`, null while it is gone; the form fills Track a point's empty point with it when the mode is chosen), Track an object's target's name, state (`running`, `stopped`, `platformGone`, `platformMissing`, `targetGone`, `outputMissing`; `platform` is null with `platformMissing`), settings, the output, its name, whether it is missing, and what its link says back (`outputState`: `ready`, `degraded`, `notSending`, or null without an output or while it is missing; `outputDetail`), poses made and sent, why the latest was not sent, the latest pose (without its `objects`, so the list stays small) and its classification, and `poseTracks`, how many tracks the latest pose carried (null while the 3D models are off). And `outputs`: the outputs on offer, each with the camera that chose it and its link's `state` and `detail` |
 | `GET /footprints` | `view` | M10's V4: for each running camera with a pose, `camera` (its id), `position` (`[lon, lat]`), `corners` (the picture's top left, top right, bottom right and bottom left, each `[lon, lat]` on flat ground at 0 m HAE), `cut` (four booleans), `centre` (`[lon, lat]`) and `centreCut`. From the worker's last pose of each camera; computed on request |
 | `GET /cameras/export` | `edit` | M10's V5: the cameras' file (above) |
 | `POST /cameras/import` | `edit` | M10's V5: a cameras' file, at most 1 MiB. 400 for a file refused whole (its `error` says why, naming the camera), 409 above 50 cameras with those here; else `report`: per camera `camera` (the new id), `name`, `missing` (`platform`, `target`, `output`) and `text` |
+| `POST /cameras/scenario` | `edit` | M11's V2: `{part, remap, mode}`, at most 1 MiB: `part` a cameras' file (it may hold none), `remap` an object of the scenario's old object ids to its new ones, `mode` `as-new` or `merge` (above). 400 for a body or part refused whole, 409 above 50 (nothing added), 503 when the store did not answer; else `lines`: per camera `camera` (the new id; for a dropped one its place in the part, `#3`), `name`, `outcome` (`added`, `dropped`), `missing` (`platform`, `target`, `output`; absent when none) and `text` |
 | `POST /cameras` | `edit` | `{platform, …settings}`: a new camera. 404 for a platform that is not a symbol in Simulation, 409 (naming the existing `camera`) for a track that has one, 409 above 50. 404 at `output` for an output not on offer, 409 at `output` (naming the `camera`) for one another camera chose |
-| `POST /cameras/{id}` | `edit` | Any settings, and `platform` (B7) |
+| `POST /cameras/{id}` | `edit` | Any settings, and `platform` (B7; M11's V3: 404 outside Simulation, 409 for a track that has a camera, 400 for the camera's own target) |
 | `POST /cameras/{id}/remove` | `edit` | Removes the camera |
 | `POST /cameras/{id}/start`, `/stop` | `run` | Starts or stops it. Start needs the platform, and Track an object needs its target (B4) |
 
@@ -92,10 +114,10 @@ A refusal answers `{error, field}`; the panel shows it at the field.
 
 | Setting | JSON name |
 |---|---|
-| Pointing mode | `mode`: `trackPoint`, `trackObject`, `fixed` or `sweep` |
+| Pointing mode | `mode`: `trackPoint`, `trackObject`, `fixed`, `sweep` or `controlled` (M11) |
 | Point and its height | `point` `[lon, lat]` (default: the platform's position when Track a point is chosen, filled in by the form, and by the server when a save gives none), `pointHeight` |
 | Target | `target`, an object's id |
-| Azimuth, depression | `azimuth`, `depression` |
+| Azimuth, depression | `azimuth`, `depression`; Controlled points so until its first item |
 | Sweep | `sectorStart`, `sectorEnd`, `sweepRate` |
 | Field of view, frame, height, Mission | `horizontalFov`, `frameSize` (`1280x720` etc.), `frameRate`, `height`, `mission` |
 | Output | `output`: `plugin/link`, e.g. `fmv/out-<link id>`, or `null` for none |
@@ -108,15 +130,57 @@ A refusal answers `{error, field}`; the panel shows it at the field.
 
 - **Admin settings:** none in M9.
 - **Permissions:** `plugin.uav-simulation.view`, `.edit` and `.run`. The panel and every endpoint also need the workspace's `plugin.simulator.view`, checked on the server.
-- **No internet, no connections and no compute threads.** It reads the model library (`context.models()`, no permission) to know which tracks have a model. It writes no objects. It declares no channel kind: `fmv.camera-pose` is `fmv`'s, and the manifest names nothing of `fmv`'s.
+- **No internet, no connections and no compute threads.** It reads the model library (`context.models()`, no permission) to know which tracks have a model. It writes no objects. `fmv.camera-pose` is `fmv`'s, and the manifest names nothing of `fmv`'s.
+- **Its channel kind** (M11, function 26): `camera-control`, below.
+
+## The interface: `uav-simulation.scenario`
+
+A web service of this plugin's own (M11's V2, brief function 31), cardinality `one`, in the manifest's `provides`, for every user: the server answers each call by its permission. A user (the simulator, in `uses`) declares the same interface and makes its own key, `serviceKey<UavSimulationScenario>('uav-simulation.scenario', 'one')`; plugins share no code.
+
+```ts
+interface UavSimulationScenario {
+  /** The cameras' part: today's cameras file (function 19), format version 1. */
+  exportCameras(): Promise<unknown>;
+  /** After the scenario's objects: the part back, with the scenario's old-to-new ids. */
+  importCameras(part: unknown, remap: Readonly<Record<string, string>>, mode: 'as-new' | 'merge'): Promise<CamerasImportReport>;
+}
+interface CamerasImportReport { readonly lines: readonly { camera: string; name: string; outcome: 'added' | 'dropped'; missing?: readonly ('platform' | 'target' | 'output')[] }[] }
+```
+
+- `exportCameras` calls `GET /cameras/export`, `importCameras` `POST /cameras/scenario` (both `plugin.uav-simulation.edit`).
+- **Both reject with an `Error` whose message says why**: "The cameras were not exported: they need the permission plugin.uav-simulation.edit", or the server's reason for a part refused whole (e.g. a newer format version). The simulator names it in its import's list and goes on.
+- **Each line** also has `text`, beyond the interface: the line as words, e.g. "Owl 3: dropped (no track in Simulation has its platform's id)". A dropped camera has no id; its `camera` is its place in the part, e.g. `#3`.
+
+## The interface: `uav-simulation.camera-control`
+
+This plugin owns the shape; another plugin's server part (`mavlink`) sends it to the channel `uav-simulation/camera-control`, which it finds in `channels().watch` by `takesDeclared("uav-simulation.camera-control")`. Each item is a `DeclaredItem`: `kind` `uav-simulation.camera-control`, `id` **the platform's object id** (ECore keeps the newest per id), `label` the platform's security label, and this payload (brief section 12.2). Angles in degrees, heights in metres HAE, times UTC. **Required: `time`, `fieldOfView`, and exactly one of `pointing` (all three members) and `lookAt`.** No other member, at any level.
+
+| Field | Type, unit and limits |
+|---|---|
+| `time` | string, ISO 8601 UTC with milliseconds (`2026-12-07T10:15:30.040Z`): when the sender made the item |
+| `pointing.azimuth` | at least 0 and below 360, clockwise |
+| `pointing.depression` | −90 to 90, **positive down** (MAVLink's pitch is positive up: send −pitch) |
+| `pointing.relativeTo` | `vehicle` (relative to the platform's heading) or `north` |
+| `lookAt` | `[longitude, latitude, height]`: −180 to 180, −90 to 90, −1 000 to 10 000 m HAE |
+| `fieldOfView.horizontal` | 0.1 to 120 |
+
+```json
+{ "time": "2026-12-07T10:15:30.040Z", "pointing": { "azimuth": 90, "depression": 30, "relativeTo": "vehicle" }, "fieldOfView": { "horizontal": 12.5 } }
+{ "time": "2026-12-07T10:15:31.040Z", "lookAt": [17.31, 62.41, 0], "fieldOfView": { "horizontal": 12.5 } }
+```
+
+A neutral gimbal is angles 0° and 0° relative to the vehicle. A later member is a compatible change, made in this manifest first.
 
 ## Messages and services
 
 - **Server worker `cameras`** (`CameraMsg`):
+  - the camera-control channel's items (M11);
   - the store's updates (of its own subscription by id, and of the tracks' record's while a camera with the 3D models runs), the answers to its queries, the list of output channels, the frame ticks, a status tick once a minute, document answers and the endpoints' requests;
   - mailbox 10 000, `dropNewest`.
 - **Sends:** `fmv.camera-pose` items to the output each running camera chose (above).
+- **Offers:** the channel `uav-simulation/camera-control`, whose items reach the worker as `CameraMsg.Control` (M11; above).
 - **Web:**
+  - the service `uav-simulation.scenario` (M11's V2; above);
   - the panel `cameras`, default pane right;
   - the object action `new-camera`;
   - it uses the map view (`emc2.map-view`) for the selection only.
@@ -128,14 +192,14 @@ The monitor shows:
 - the running cameras whose output link says it is not sending or degraded (text only; the status stays OK);
 - in the last minute: the poses made and sent; those dropped, closed, not sent (C5) and refused (C6), when there are any; and the extrapolations held;
 - how many tracks it follows (function 20), and the new snapshots received after a subscription's first;
-- while a camera with the 3D models runs, or in a minute when one ran: the tracks in the record, the tracks sent per pose (mean over the last minute) and the tracks over the cap in the last minute.
+- while a camera with the 3D models runs, or in a minute when one ran: the tracks in the record, the tracks sent per pose (mean over the last minute) and the tracks over the cap in the last minute;
+- while a camera is Controlled, or in a minute when items came: `camera-control N received, M dropped` in the last minute (M11, function 30). The brief puts these in the worker's details; the SDK gives a worker no details of its own (only connection and compute tasks have them), so they are in the status.
 
 The status turns DEGRADED when a document cannot be read (until a restart) or written (until a later write succeeds), while a running camera's output is missing, and while a running camera's poses are refused by ECore.
 
 ## Known limits
 
 - **No video yet:** `fmv`'s output link renders and encodes with part U and the CDA's C10. Criterion 18, end to end, waits for that and for `fmv`'s output link on integration.
-- **The test kit's payload check** covers part of JSON Schema (no `prefixItems`, `anyOf` or `format`); the tests check the height bound, the frame sizes, the camera's id and the time themselves, and ECore checks the whole schema. The tests' copy of `fmv`'s schema is compared with `fmv`'s manifest (criterion 21), and it has `overlay` and `objects`.
+- **The test kit's payload check** covers part of JSON Schema (no `prefixItems`, `anyOf`, `oneOf`, `pattern` or `format`); the tests check the height bound, the frame sizes, the camera's id and the time themselves, and ECore checks the whole schema. The camera-control kind's whole schema is tested in the web part with a 2020-12 validator (`test/controlKind.test.ts`, criterion 46). The tests' copy of `fmv`'s schema is compared with `fmv`'s manifest (criterion 21), and it has `overlay` and `objects`.
 - **A layer moved out of Simulation is not seen:** the store sends a subscriber no event for a layer that stops matching, so a platform in such a layer stays "present" until it changes. Objects themselves cannot leave their workspace.
-- **A platform that is gone** cannot be swapped for another in the panel: the server takes `platform` in a change (B7), but the form offers its Platform field only for a missing one (function 19). Use "New camera" on the new track.
 - The point's and the target's heights are values, not looked up in terrain (U5).

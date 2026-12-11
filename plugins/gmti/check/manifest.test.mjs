@@ -274,7 +274,11 @@ test('criteria 38 to 40: both fades are the model\'s form, their defaults, with 
     [{ ...OWNERS_EXAMPLE, stepPercent: 3 }, false], [{ ...OWNERS_EXAMPLE, fromSeconds: -1 }, false], [{ ...OWNERS_EXAMPLE, invisibleAtSeconds: 0 }, false],
     [{ ...OWNERS_EXAMPLE, invisibleAtSeconds: 86_401 }, false], [{ ...OWNERS_EXAMPLE, fromSeconds: 2.5 }, false], [{ ...OWNERS_EXAMPLE, opacity: 1 }, false],
     [{ on: true, fromSeconds: 10, stepPercent: 5 }, false],
+    // Off, the three may be left out: from M11 ECore drops what the form hides before it checks (C5, owner ALR A; the ITA's T1).
+    [{ on: false }, true], [{ on: false, stepPercent: 5 }, true], [{ on: false, fromSeconds: -1 }, false], [{ on: true }, false], [{}, false],
+    [{ fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }, false],
   ];
+  const whole = (value) => ['fromSeconds', 'stepPercent', 'invisibleAtSeconds'].every((field) => Object.hasOwn(value, field));
   for (const key of ['detectionFade', 'dwellAreaFade']) {
     const setting = manifest.settings.properties[key];
     assert.deepEqual(setting.default, DEFAULT_FADES[key], `${key}: the detections from 10 s, 5 % steps, 0 at 100 s (TA A); the dwell areas from 5 s, 0 at 15 s`);
@@ -289,9 +293,57 @@ test('criteria 38 to 40: both fades are the model\'s form, their defaults, with 
     assert.equal(setting.properties.on['x-emc2'], undefined);
     for (const [value, valid] of values) {
       assert.equal(validate({ links: [], [key]: value }), valid, `${key} ${JSON.stringify(value)}: ${JSON.stringify(validate.errors)}`);
-      assert.equal(modelForm(value), valid, `the model's $defs/steppedFade agrees on ${JSON.stringify(value)}`);
+      // The model's form asks for all four. A fade stored off without them is "not of that form", which gives no steps, as off does.
+      assert.equal(modelForm(value), valid && whole(value), `the model's $defs/steppedFade on ${JSON.stringify(value)}`);
     }
   }
+});
+
+// The ITA's T1 (M11, 2026-12-08). From, Step and Invisible at show only while the fade is on, and from M11 ECore drops the
+// value of a field its form hides before it checks the settings (C5, owner ALR A). The schema required the three always,
+// so a fade could not be turned off: the save was refused, "required property 'fromSeconds' not found".
+test('criterion 40, M11: a fade that is off is saved without the three fields its form hides; one that is on needs them', async () => {
+  const { settingsConditionHolds } = await import(pathToFileURL(join(webSdk, 'src', 'settings-form.ts')).href);
+  const { steppedFadeOf } = await import(pathToFileURL(join(webSdk, 'src', 'fade.ts')).href);
+  const { createFakeContext } = await import(pathToFileURL(join(webSdk, 'src', 'testing', 'index.ts')).href);
+  const ajv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addKeyword({ keyword: 'x-emc2', schemaType: 'object' });
+  const validate = ajv.compile(manifest.settings);
+  const HIDDEN_WHEN_OFF = ['fromSeconds', 'stepPercent', 'invisibleAtSeconds'];
+  // What ECore checks and stores: the value without the fields whose visibleWhen does not hold.
+  const asECoreChecksIt = (key, value) => {
+    const fields = manifest.settings.properties[key].properties;
+    return Object.fromEntries(Object.entries(value).filter(([field]) => {
+      const condition = fields[field]['x-emc2']?.visibleWhen;
+      return condition === undefined || settingsConditionHolds(condition, value, fields, field) !== false;
+    }));
+  };
+  for (const key of ['detectionFade', 'dwellAreaFade']) {
+    const other = key === 'detectionFade' ? 'dwellAreaFade' : 'detectionFade';
+    const settings = (value) => ({ links: [], [other]: DEFAULT_FADES[other], [key]: value });
+    const off = asECoreChecksIt(key, { ...DEFAULT_FADES[key], on: false });
+    assert.deepEqual(off, { on: false }, `${key}: off, ECore drops exactly ${HIDDEN_WHEN_OFF.join(', ')}`);
+    assert.ok(validate(settings(off)), `${key}: a save that turns it off is accepted: ${JSON.stringify(validate.errors)}`);
+    assert.deepEqual(asECoreChecksIt(key, DEFAULT_FADES[key]), DEFAULT_FADES[key], `${key}: on, nothing is dropped`);
+    assert.ok(validate(settings(DEFAULT_FADES[key])), `${key}: on with the three`);
+    assert.equal(validate(settings({ on: true })), false, `${key}: on without the three is refused`);
+    assert.deepEqual(validate.errors.map((e) => e.params.missingProperty).filter(Boolean).sort(), [...HIDDEN_WHEN_OFF].sort(),
+      `${key}: the refusal names each of the three`);
+    for (const field of HIDDEN_WHEN_OFF) {
+      const { [field]: _, ...rest } = DEFAULT_FADES[key];
+      assert.equal(validate(settings(rest)), false, `${key}: on without ${field} is refused`);
+    }
+    assert.equal(validate(settings({})), false, `${key}: "Fade in steps" itself is always needed`);
+    assert.equal(steppedFadeOf(off), undefined, `${key}: stored off, no fade in steps`);
+  }
+  // The map view gets no fade for a type whose setting is stored off, and the other type keeps its own.
+  const ctx = createFakeContext({ dataTypes: shellDataTypes(), pluginSettings: { gmti: { links: [], detectionFade: { on: false }, dwellAreaFade: DWELL_AREA_FADE } } });
+  assert.equal(fadeOf(ctx, 'gmti.detection'), undefined, 'off: drawn fully, with the data type\'s expiry fade');
+  assert.deepEqual({ ...fadeOf(ctx, 'gmti.dwell-area') }, { fromSeconds: 5, stepPercent: 5, invisibleAtSeconds: 15 });
+  ctx.setPluginSettings('gmti', { links: [], detectionFade: OWNERS_EXAMPLE, dwellAreaFade: { on: false } });
+  assert.deepEqual({ ...fadeOf(ctx, 'gmti.detection') }, { fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }, 'on again, with its values');
+  assert.equal(fadeOf(ctx, 'gmti.dwell-area'), undefined);
 });
 
 // The data types as the shell gets them from /api/config (PluginHost.dataTypesJson): declared by gmti, the sets by full id.

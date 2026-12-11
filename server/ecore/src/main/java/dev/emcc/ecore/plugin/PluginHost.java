@@ -5,6 +5,7 @@ import dev.emcc.ecore.json.ModelJson;
 import dev.emcc.ecore.json.Problem;
 import dev.emcc.ecore.persistence.ConfigStore;
 import dev.emcc.ecore.persistence.Configuration;
+import dev.emcc.ecore.persistence.PluginCacheStore;
 import dev.emcc.ecore.persistence.PluginDocumentStore;
 import dev.emcc.ecore.plugin.model3d.ShippedModels;
 import dev.emcc.ecore.runtime.HandlerContext;
@@ -134,14 +135,17 @@ public final class PluginHost {
    * @param streams the stream channel's limits (SDK 1.8.0, CR-0044 E1; {@code emc2.streams.*})
    * @param conversions the conversion service's settings (SDK 1.8.0, CR-0044 E2, T-211; {@code emc2.conversions.*})
    * @param computeCap the most compute tasks of all plugins together (SDK 1.9.0, ADR-0064; {@code emc2.compute.max-threads})
+   * @param models the 3D models (SDK 1.11.0, CR-0059 part 1)
+   * @param cache the plugins' caches (SDK 1.13.0, CR-0062 part 1)
    */
   public record Services(@Nullable WorkerHandle<StoreMsg> objectStore, PluginDocumentStore documents, DataTypes dataTypes,
       Configuration configuration, ListenerConfig listeners, Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin,
       DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions, int computeCap,
-      ModelLibrary models) {
+      ModelLibrary models, PluginCacheStore cache) {
 
     public Services {
       Objects.requireNonNull(models, "models");
+      Objects.requireNonNull(cache, "cache");
       if (computeCap < 1) {
         throw new IllegalArgumentException("computeCap must be at least 1: " + computeCap);
       }
@@ -153,6 +157,15 @@ public final class PluginHost {
       if (maxChannelsPerPlugin < 1) {
         throw new IllegalArgumentException("maxChannelsPerPlugin must be at least 1: " + maxChannelsPerPlugin);
       }
+    }
+
+    /** With the plugins' caches in memory (tests). */
+    public Services(@Nullable WorkerHandle<StoreMsg> objectStore, PluginDocumentStore documents, DataTypes dataTypes,
+        Configuration configuration, ListenerConfig listeners, Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin,
+        DeclaredFields declaredFields, Workspaces workspaces, StreamLimits streams, ConversionLimits conversions, int computeCap,
+        ModelLibrary models) {
+      this(objectStore, documents, dataTypes, configuration, listeners, classificationOrders, maxChannelsPerPlugin, declaredFields,
+          workspaces, streams, conversions, computeCap, models, new PluginCacheStore(null));
     }
 
     /** With the default compute cap: the cores minus one. */
@@ -236,6 +249,8 @@ public final class PluginHost {
   private final @Nullable WorkerHandle<StoreMsg> objectStore;
   private final @Nullable StoreFeed feed;
   private final WorkerHandle<PluginDocuments.Call> documents;
+  private final PluginCacheStore cacheStore;
+  private final WorkerHandle<PluginCaches.Call> cache;
   private final ListenerConfig listenerConfig;
   private final Classifications classifications;
   private final int maxChannelsPerPlugin;
@@ -344,6 +359,8 @@ public final class PluginHost {
     this.objectStore = services.objectStore();
     this.feed = objectStore == null ? null : new StoreFeed(runtime, objectStore);
     this.documents = PluginDocuments.startWorker(runtime, services.documents());
+    this.cacheStore = services.cache();
+    this.cache = PluginCaches.startWorker(runtime, cacheStore);
     this.listenerConfig = services.listeners();
     this.classifications = new Classifications(services.classificationOrders()); // throws if an order is not one
     this.maxChannelsPerPlugin = services.maxChannelsPerPlugin();
@@ -631,6 +648,19 @@ public final class PluginHost {
    */
   public java.util.SortedMap<String, TlsCredentials> tlsCredentials() {
     return java.util.Collections.unmodifiableSortedMap(new java.util.TreeMap<>(listenerConfig.credentials()));
+  }
+
+  /**
+   * CR-0064 point 9: a TLS credential's new files, imported in Settings, read and used at once by new handshakes; a new
+   * name is added. Files that cannot be used change nothing.
+   */
+  public TlsCredentials.Read installTlsCredential(String name, TlsCredentials.Store trust, TlsCredentials.@org.jspecify.annotations.Nullable Identity identity) {
+    return listenerConfig.credentials().install(name, trust, identity);
+  }
+
+  /** SDK 1.13.0 (CR-0062 part 1): each plugin's cache as last changed, for the Monitor; a plugin appears after its first call. */
+  public Map<String, PluginCacheStore.Usage> caches() {
+    return cacheStore.published();
   }
 
   /** SDK 1.9.0 (ADR-0064 point 4): the server's cap on compute tasks. */
@@ -1397,7 +1427,8 @@ public final class PluginHost {
         m, runtime, loader, statuses, endpoints, new PluginHttp(m.id(), client(), runtime, listenerConfig.httpTokens()), defaultLabel,
         limits, settings, dataTypes, store(m.id()), new PluginDocuments(m.id(), runtime.owner(m.id()), runtime, documents), listeners,
         new PluginConnections(m.id(), runtime, entry.tasks, listenerConfig), entry.channels, classifications, declaredFields,
-        workspaces, fieldSets, relationKinds, folders, entry.streams, entry.conversions, computes);
+        workspaces, fieldSets, relationKinds, folders, entry.streams, entry.conversions, computes,
+        new PluginCaches(m.id(), runtime.owner(m.id()), runtime, cache));
     entry.context = context;
     entry.lifecycle = runtime.owner(lifecycleOwner(m.id())).spawn(
         WorkerOptions.<Call>of("lifecycle", LifecycleHandler::new).mailbox(4, Overflow.DROP_NEWEST).budget(budget)

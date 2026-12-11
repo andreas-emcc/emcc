@@ -908,4 +908,110 @@ class PluginHostV1Test {
         r -> assertThat(r.problems()).singleElement().satisfies(p -> assertThat(p.path()).isEqualTo("/links/1/id")));
     assertThat(host.settings().current("alpha")).as("nothing changed").isEqualTo(before);
   }
+
+  // ---- A hidden field's value dropped (owner ALR A, M11 C5) -----------------------------------
+
+  /** gmti's port trap in small: {@code port} shown for udp out only, {@code listen} for udp in; {@code port} a number. */
+  private static final String UDP_LINKS = """
+      "links": {"type": "array", "default": [], "x-emc2": {"item": {"name": "name", "id": "id"}},
+        "items": {"type": "object", "required": ["id", "name"], "additionalProperties": false,
+          "properties": {"id": {"type": "string", "readOnly": true}, "name": {"type": "string"},
+            "direction": {"type": "string", "enum": ["in", "out"], "default": "in"},
+            "port": {"type": "integer", "x-emc2": {"visibleWhen": {"property": "direction", "in": ["out"]}}},
+            "listen": {"type": "integer", "x-emc2": {"visibleWhen": {"property": "direction", "in": ["in"]}}}}}}""";
+
+  @Test
+  void aStoredHiddenValueIsDroppedAtLoadBeforeTheCheckAndStored() {
+    new ConfigStore(data, JSON).save(ConfigStore.Config.EMPTY.withPluginSettings("alpha", links("""
+        {"links": [{"id": "a", "name": "in", "direction": "in", "listen": 4000, "port": "not a number"},
+                   {"id": "b", "name": "out", "direction": "out", "port": 4001, "listen": 4002}]}""")));
+    install("alpha", manifest("alpha", "", UDP_LINKS));
+
+    start();
+
+    JsonObject expected = links("""
+        {"links": [{"id": "a", "name": "in", "direction": "in", "listen": 4000},
+                   {"id": "b", "name": "out", "direction": "out", "port": 4001}]}""");
+    assertThat(host.settings().current("alpha")).as("valid once the hidden port is gone, not the defaults").isEqualTo(expected);
+    assertThat(new ConfigStore(data, JSON).load().pluginSettings().get("alpha")).as("stored").isEqualTo(expected);
+  }
+
+  @Test
+  void aChangeAndAnImportDropTheHiddenValuesTheyBring() {
+    install("alpha", manifest("alpha", "", UDP_LINKS));
+    start();
+
+    PluginSettings.Change change = host.settings().change("alpha",
+        links("{\"links\": [{\"id\": \"a\", \"name\": \"A\", \"listen\": 4000, \"port\": 4001}]}"), ADMIN);
+
+    JsonObject expected = links("{\"links\": [{\"id\": \"a\", \"name\": \"A\", \"listen\": 4000}]}");
+    assertThat(change).as("direction's default is in").isInstanceOfSatisfying(PluginSettings.Change.Applied.class,
+        applied -> assertThat(applied.values()).isEqualTo(expected));
+    assertThat(new ConfigStore(data, JSON).load().pluginSettings().get("alpha")).as("stored").isEqualTo(expected);
+
+    PluginSettings.Imported imported = host.settings().decideImport("alpha",
+        links("{\"links\": [{\"id\": \"b\", \"name\": \"B\", \"direction\": \"out\", \"port\": 4003, \"listen\": 4004}]}"));
+    assertThat(imported).isNotNull();
+    assertThat(imported.applied()).containsExactly("links");
+    assertThat(imported.values()).isEqualTo(
+        links("{\"links\": [{\"id\": \"b\", \"name\": \"B\", \"direction\": \"out\", \"port\": 4003}]}"));
+  }
+
+  // ---- The schema's defaults for absent settings (CR-0065 part 1) ------------------------------
+
+  /** gmti's fade in small: on by default, its step shown only while on. */
+  private static final String FADE = """
+      "fade": {"type": "object", "default": {"on": true, "stepPercent": 20}, "additionalProperties": false,
+        "properties": {"on": {"type": "boolean"},
+          "stepPercent": {"type": "integer", "default": 20, "x-emc2": {"visibleWhen": {"property": "on", "in": [true]}}}}},
+      "title": {"type": "string", "default": "GMTI"}""";
+
+  @Test
+  void thePluginAndTheBrowsersGetTheDefaultsForAbsentSettingsWhileTheStoredValuesStay() {
+    install("alpha", manifest("alpha", "", FADE));
+    start();
+
+    JsonObject stored = links("{\"fade\": {\"on\": true}}");
+    PluginSettings.Change change = host.settings().change("alpha", stored, ADMIN);
+
+    JsonObject filled = links("{\"fade\": {\"on\": true, \"stepPercent\": 20}, \"title\": \"GMTI\"}");
+    assertThat(change).as("a save's answer: the stored values").isInstanceOfSatisfying(PluginSettings.Change.Applied.class,
+        applied -> assertThat(applied.values()).isEqualTo(stored));
+    assertThat(host.settings().current("alpha")).as("settings() and subscribeSettings").isEqualTo(filled);
+    assertThat(host.settings().all()).as("GET /api/plugins").containsEntry("alpha", filled);
+    assertThat(host.liveNotices()).as("the browsers' settings notice")
+        .anySatisfy(n -> assertThat(n).contains("\"stepPercent\":20").contains("\"title\":\"GMTI\""));
+    PluginSettings.View view = host.settings().view("alpha");
+    assertThat(view).isNotNull();
+    assertThat(view.values()).as("the settings view").isEqualTo(stored);
+    assertThat(new ConfigStore(data, JSON).load().pluginSettings().get("alpha")).as("stored").isEqualTo(stored);
+
+    host.settings().change("alpha", links("{\"fade\": {\"on\": false}}"), ADMIN);
+    assertThat(host.settings().current("alpha")).as("no step for an off fade: its form hides it")
+        .isEqualTo(links("{\"fade\": {\"on\": false}, \"title\": \"GMTI\"}"));
+
+    PluginSettings.Imported imported = host.settings().decideImport("alpha", links("{\"title\": \"Radar\"}"));
+    assertThat(imported).isNotNull();
+    assertThat(imported.values()).as("the import starts from the stored values")
+        .isEqualTo(links("{\"fade\": {\"on\": false}, \"title\": \"Radar\"}"));
+    host.settings().importStored(List.of(imported));
+    assertThat(host.settings().current("alpha")).isEqualTo(links("{\"fade\": {\"on\": false}, \"title\": \"Radar\"}"));
+  }
+
+  @Test
+  void aDefaultThatDoesNotFitWithTheConfiguredValuesIsLeftUnfilled() {
+    install("alpha", """
+        {"id": "alpha", "name": "Test plugin alpha", "version": "0.1.0", "sdkVersion": "^1.0.0", "kind": "general",
+         "server": {"entryClass": "%s"},
+         "settings": {"type": "object", "maxProperties": 1,
+           "properties": {"a": {"type": "integer", "default": 1}, "b": {"type": "integer"}}}}
+        """.formatted(PluginFolders.ENTRY_CLASS));
+    start();
+
+    JsonObject stored = links("{\"b\": 2}");
+    assertThat(host.settings().change("alpha", stored, ADMIN)).isInstanceOf(PluginSettings.Change.Applied.class);
+
+    assertThat(host.settings().current("alpha")).as("{a: 1, b: 2} has two properties: logged, and given unfilled")
+        .isEqualTo(stored);
+  }
 }

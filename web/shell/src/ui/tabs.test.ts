@@ -59,15 +59,15 @@ describe('view tabs', () => {
 describe('the Settings list', () => {
   it('has General, Display, Data types, Layers, Labeling, Export and import, then one entry per running plugin with settings, by name', () => {
     expect(settingsEntries(plugins).map((e) => [e.id, e.label])).toEqual([
-      ['general', 'General'], ['display', 'Display'], ['data-types', 'Data types'], ['layers', 'Layers'], ['labeling', 'Labeling'], ['transfer', 'Export and import'], ['plugin/coordinates', 'Coordinates'], ['plugin/symbology', 'Symbology'],
+      ['general', 'General'], ['display', 'Display'], ['data-types', 'Data types'], ['layers', 'Layers'], ['labeling', 'Labeling'], ['transfer', 'Export and import'], ['certificates', 'Certificates'], ['plugin/coordinates', 'Coordinates'], ['plugin/symbology', 'Symbology'],
     ]);
-    expect(settingsEntries([]).map((e) => e.id)).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer']);
+    expect(settingsEntries([]).map((e) => e.id)).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer', 'certificates']);
   });
 
   it('has an entry for a running plugin without settings that declares fields (SDK 1.2.0)', () => {
     const ids = (withFields: ReadonlySet<string>) => settingsEntries([...plugins, row('tracks', 'Tracks', false)], withFields).map((e) => e.id);
 
-    expect(ids(new Set(['tracks', 'cot']))).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer', 'plugin/coordinates', 'plugin/symbology', 'plugin/tracks']);
+    expect(ids(new Set(['tracks', 'cot']))).toEqual(['general', 'display', 'data-types', 'layers', 'labeling', 'transfer', 'certificates', 'plugin/coordinates', 'plugin/symbology', 'plugin/tracks']);
     expect(ids(new Set())).not.toContain('plugin/tracks');
   });
 
@@ -86,7 +86,7 @@ describe('the Settings list', () => {
   });
 
   it('knows which entries have unsaved edits', () => {
-    const [, display, dataTypes, layers, labeling, transfer, coordinates] = settingsEntries(plugins);
+    const [, display, dataTypes, layers, labeling, transfer, , coordinates] = settingsEntries(plugins);
     if (display === undefined || dataTypes === undefined || layers === undefined || labeling === undefined || transfer === undefined || coordinates === undefined) {
       throw new Error('entries missing');
     }

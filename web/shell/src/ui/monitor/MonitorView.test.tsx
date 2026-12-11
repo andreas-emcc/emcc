@@ -4,7 +4,7 @@ import { pluginEntry, settingsServices } from '../../testing/fakes.ts';
 import { ShellStore } from '../store.ts';
 import type { MonitorConversion, MonitorSnapshot, MonitorStream } from './api.ts';
 import { MonitorView } from './MonitorView.tsx';
-import { POLL_MS } from './rates.ts';
+import { duration, POLL_MS } from './rates.ts';
 import { channel, computeTask, plugin, snapshot, task, worker } from '../../testing/monitor.ts';
 
 const listener = { plugin: 'cot', name: 'tak-north', host: 'tak.example', port: 8089, connected: false, bytesRead: 2048, bytesWritten: 10, reconnects: 3 };
@@ -108,10 +108,76 @@ describe('the Monitor tab', () => {
       `ConnectException · last sent ${sentAt} · to http://127.0.0.1:4318/v1/metrics every 30 s · 4 sent, 1 failed, 2 skipped`]);
   });
 
+  it('shows the picture store as a tile in Core: files, PostgreSQL, degraded or unavailable (M11 C4)', async () => {
+    const tileText = () => [...within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: 'Picture store' }).children]
+      .map((c) => c.textContent);
+    show(first);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Picture store', 'Files', 'snapshot and journal in the data folder']);
+    cleanup();
+
+    const ok = { store: 'postgresql', state: 'OK', backlog: 3, lastWrittenMillis: first.atMillis, lastWriteMillis: 12,
+      awaySinceMillis: null, lastError: null, maxBacklog: 100000, maxAwaySeconds: 300 };
+    const at = new Date(first.atMillis).toLocaleTimeString();
+    show({ ...first, core: { ...first.core, picture: ok } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Picture store', 'PostgreSQL', `3 waiting · last written ${at} in 12 ms`]);
+    cleanup();
+
+    const away = { ...ok, state: 'DEGRADED', backlog: 900, awaySinceMillis: first.atMillis, lastError: 'PSQLException: Connection to 127.0.0.1:5432 refused. Check that the hostname and port are correct.' };
+    show({ ...first, core: { ...first.core, picture: away } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Picture store', 'Degraded', 'changes wait in memory',
+      `away since ${at} · 900 waiting · PSQLException: Connection to 127.0.0.1:5432 refused · last written ${at} in 12 ms · refused past 100000 waiting or ${duration(300)} away`]);
+    cleanup();
+
+    show({ ...first, core: { ...first.core, picture: { ...away, state: 'UNAVAILABLE' } } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText().slice(0, 3)).toEqual(['Picture store', 'Unavailable', 'saved changes refused']);
+  });
+
+  it('shows the 3D models as a tile in Core and a table with their sizes and what was refused (CR-0063)', async () => {
+    show(first);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByRole('region', { name: '3D models' }), 'a server before CR-0063').toBeNull();
+    cleanup();
+
+    const models = {
+      folder: 'settings/models', state: 'READ', readAtMillis: first.atMillis, shipped: 3, admins: 2, rules: 4, bytes: 3 * 1024 * 1024,
+      models: [
+        { id: 'tank', source: 'admin', length: 9.53, width: 3.6, height: 2.4, bytes: 2 * 1024 * 1024 },
+        { id: 'corvette', source: 'admin', length: 60, width: 4, height: 5, bytes: 1024 * 1024 },
+      ],
+      refused: [{ what: 'huge.glb', reason: 'it is larger than 4194304 bytes' }],
+    };
+    show({ ...first, core: { ...first.core, models } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const at = new Date(first.atMillis).toLocaleTimeString();
+    expect([...within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: '3D models' }).children].map((c) => c.textContent))
+      .toEqual(['3D models', '5 models', '1 refused', `3 shipped · 2 of the admin's · 4 rules · 3.0 MiB`]);
+    expect(within(screen.getByRole('region', { name: '3D models' })).getByText(/^The admin's folder/).textContent)
+      .toBe(`The admin's folder settings/models: read at ${at}. A change takes effect at the next start.`);
+    const rows = within(screen.getByRole('table', { name: '3D models' })).getAllByRole('row').slice(1)
+      .map((r) => [...r.children].map((c) => c.textContent));
+    expect(rows).toEqual([
+      ['tank', "the admin's folder", '9.5 × 3.6 × 2.4', '2.0 MiB'],
+      ['corvette', "the admin's folder", '60.0 × 4.0 × 5.0', '1.0 MiB'],
+      ['huge.glb', 'Refused: it is larger than 4194304 bytes Check'],
+    ]);
+  });
+
   it('shows no TLS section without credentials', async () => {
     show(first);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.queryByRole('region', { name: 'TLS credentials' })).toBeNull();
+  });
+
+  it('says one object and one layer in the singular (the UXA\'s U1, M11)', async () => {
+    show({ ...first, core: { ...first.core, objects: 1, layers: 1 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    const tile = within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: 'Live picture' });
+    expect([...tile.children].map((c) => c.textContent)).toEqual(['Live picture', '1 object', '1 layer · change 5678']);
   });
 
   it('shows the core, and a row per plugin with its server and web status, refusals and listeners', async () => {
@@ -333,6 +399,24 @@ describe('the Monitor tab', () => {
     expect(cells(/^camera-north/)).toEqual(['running', '7 s', '0', '75 %', '1.5 s', 'rendered 250 · size: 1280x720', '0 queued']);
     expect(cells(/^camera-south/)[0]).toBe('did not end after its stop');
     expect(table.getByRole('row', { name: /^camera-south/ }).className).toBe('attention-bad');
+  });
+
+  it("shows a plugin's cache, its entries, bytes and limit, and a put refused at the drive's reserve (SDK 1.13.0)", async () => {
+    show(snapshot(10_000, [
+      plugin('fmv', { name: 'Full motion video', cache: { entries: 120, bytes: 48 * 1024 * 1024, limit: 250 * 1024 * 1024, driveReserve: true } }),
+      plugin('cot', { name: 'Cursor on Target', cache: { entries: 1, bytes: 2048, limit: 256 * 1024 * 1024, driveReserve: false } }),
+      plugin('gmti', { name: 'GMTI' }),
+    ], []));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    for (const name of ['Full motion video', 'Cursor on Target', 'GMTI']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+    await tick();
+    const fmvLine = screen.getByText(/^Cache: 120 entries, 48\.0 MiB of 250 MiB \(CR-0062\)/);
+    expect(fmvLine.querySelector('.monitor-fault')?.textContent).toBe(" · its last put was refused: the data folder's drive has less than 1 GiB free");
+    expect(screen.getByText('Cache: 1 entry, 2.0 KiB of 256 MiB (CR-0062)').querySelector('.monitor-fault'), 'no reserve note').toBeNull();
+    expect(screen.getAllByText(/^Cache:/), "none for a plugin that has not used its cache").toHaveLength(2);
   });
 
   it("shows a plugin's streams to its web part, its viewers, bytes and losses, and marks one that lost data (SDK 1.8.0)", async () => {

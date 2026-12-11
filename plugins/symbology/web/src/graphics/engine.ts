@@ -72,8 +72,8 @@ export function createEngine(renderer: (call: RendererCall) => string = callRend
       if ('ok' in call) return { rendering: call, transfer: [] };
       try {
         const parsed = parse(renderer(call));
-        // APP-6 E's colours where mil-sym-ts's differ (section 8.1.4, owner YE B).
-        return { ...parsed, rendering: withApp6Colours(parsed.rendering, request.sidc) };
+        // APP-6 E's colours where mil-sym-ts's differ (section 8.1.4, owner YE B), friendly ones blue on request.
+        return { ...parsed, rendering: withApp6Colours(parsed.rendering, request.sidc, request.friendlyColour) };
       } catch (e) {
         return { rendering: { ok: false, reason: `the renderer failed: ${e instanceof Error ? e.message : String(e)}` }, transfer: [] };
       }

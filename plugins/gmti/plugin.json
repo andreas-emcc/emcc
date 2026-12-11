@@ -220,9 +220,11 @@
         "x-emc2": { "hint": "How the detections fade in steps on every map, counted from their time" },
         "additionalProperties": false,
         "default": { "on": true, "fromSeconds": 10, "stepPercent": 5, "invisibleAtSeconds": 100 },
-        "required": ["on", "fromSeconds", "stepPercent", "invisibleAtSeconds"],
+        "required": ["on"],
+        "if": { "properties": { "on": { "const": true } }, "required": ["on"] },
+        "then": { "required": ["fromSeconds", "stepPercent", "invisibleAtSeconds"] },
         "properties": {
-          "on": { "title": "Fade in steps", "description": "On: the detections fade in steps as set below.", "type": "boolean", "default": true },
+          "on": { "title": "Fade in steps", "description": "On: fades in steps as set below. Off forgets From, Step and Invisible at.", "type": "boolean", "default": true },
           "fromSeconds": { "title": "From (s)", "description": "Seconds after a detection's time at which it starts to fade.", "type": "integer", "minimum": 0, "maximum": 86400, "default": 10, "x-emc2": { "unit": "s", "visibleWhen": { "property": "on", "in": [true] } } },
           "stepPercent": { "title": "Step (%)", "description": "How much less each step draws, in percent of full.", "type": "integer", "enum": [1, 2, 4, 5, 10, 20, 25, 50], "default": 5, "x-emc2": { "unit": "%", "visibleWhen": { "property": "on", "in": [true] } } },
           "invisibleAtSeconds": { "title": "Invisible at (s)", "description": "Seconds after a detection's time from which it is not drawn; above From.", "type": "integer", "minimum": 1, "maximum": 86400, "default": 100, "x-emc2": { "unit": "s", "visibleWhen": { "property": "on", "in": [true] } } }
@@ -235,9 +237,11 @@
         "x-emc2": { "hint": "How the dwell areas fade in steps on every map, from their dwell's time" },
         "additionalProperties": false,
         "default": { "on": true, "fromSeconds": 5, "stepPercent": 5, "invisibleAtSeconds": 15 },
-        "required": ["on", "fromSeconds", "stepPercent", "invisibleAtSeconds"],
+        "required": ["on"],
+        "if": { "properties": { "on": { "const": true } }, "required": ["on"] },
+        "then": { "required": ["fromSeconds", "stepPercent", "invisibleAtSeconds"] },
         "properties": {
-          "on": { "title": "Fade in steps", "description": "On: the dwell areas fade in steps as set below.", "type": "boolean", "default": true },
+          "on": { "title": "Fade in steps", "description": "On: fades in steps as set below. Off forgets From, Step and Invisible at.", "type": "boolean", "default": true },
           "fromSeconds": { "title": "From (s)", "description": "Seconds after a dwell's time at which its area starts to fade.", "type": "integer", "minimum": 0, "maximum": 86400, "default": 5, "x-emc2": { "unit": "s", "visibleWhen": { "property": "on", "in": [true] } } },
           "stepPercent": { "title": "Step (%)", "description": "How much less each step draws, in percent of full.", "type": "integer", "enum": [1, 2, 4, 5, 10, 20, 25, 50], "default": 5, "x-emc2": { "unit": "%", "visibleWhen": { "property": "on", "in": [true] } } },
           "invisibleAtSeconds": { "title": "Invisible at (s)", "description": "Seconds after a dwell's time from which its area is not drawn; above From.", "type": "integer", "minimum": 1, "maximum": 86400, "default": 15, "x-emc2": { "unit": "s", "visibleWhen": { "property": "on", "in": [true] } } }

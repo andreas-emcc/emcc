@@ -72,12 +72,12 @@ class PluginComputesTest {
     return w.spawn(WorkerSpec.of("w-" + ++spawned, Message.class, () -> (message, ctx) -> got.add(message)));
   }
 
-  /** Echoes each item back to {@code to}, counting them. */
+  /** Echoes each item back to {@code to}, counting them: the count first, so it is in once the echo arrives. */
   private static Supplier<ComputeTask<Text>> echo(WorkerRef<Message> to) {
     return () -> (ComputeContext<Text> task) -> {
       for (Text t; (t = task.take()) != null; ) {
-        task.send(to, new Text("rendered " + t.text()));
         task.count("rendered", 1);
+        task.send(to, new Text("rendered " + t.text()));
       }
     };
   }
@@ -193,6 +193,10 @@ class PluginComputesTest {
     stuck.stop();
 
     assertThat(nextEvent()).isInstanceOfSatisfying(ComputeEvent.Hung.class, h -> assertThat(h.task()).isEqualTo("stuck"));
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (notEnding.isEmpty() && System.nanoTime() < deadline) { // ECore posts Hung, then tells its watch
+      Thread.onSpinWait();
+    }
     assertThat(notEnding).containsExactly("fmv/stuck");
     assertThat(fmv.status().tasks()).singleElement().satisfies(t -> assertThat(t.hung()).isTrue());
     assertThat(hub.held()).as("its thread still holds a core").isEqualTo(1);

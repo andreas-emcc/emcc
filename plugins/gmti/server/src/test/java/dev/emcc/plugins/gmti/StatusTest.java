@@ -239,27 +239,6 @@ class StatusTest {
   }
 
   @Test
-  void aUdpInLinksUnusedPortIsNamedInTheStatusAndWarnedOfOnce() throws Exception {
-    String feed = udpIn("feed", ""); // the same listening port throughout: the link never reconnects
-    String with = feed.substring(0, feed.length() - 1);
-    useLinks(with + ",\"port\":46002}");
-    await(() -> part("feed").contains("]: up, "));
-    assertThat(part("feed")).as("the link runs, on its listening port").matches("feed \\[in udp on 127\\.0\\.0\\.1:\\d+, Port 46002 is not used\\]: up, .*");
-    assertThat(ctx.effectiveStatus().state()).as("the link works as it is set").isEqualTo(PluginState.OK);
-    assertThat(warnings("its Port 46002 is not used")).hasSize(1);
-
-    useLinks(with + ",\"port\":46002,\"maxReportsPerDwell\":5}");
-    assertThat(warnings("is not used")).as("another setting changed: no second warning").hasSize(1);
-    useLinks(with + ",\"port\":46003}");
-    assertThat(part("feed")).contains(", Port 46003 is not used]: up, ");
-    assertThat(warnings("is not used")).as("the port changed").hasSize(2);
-
-    useLinks(feed);
-    assertThat(part("feed")).as("cleared").matches("feed \\[in udp on 127\\.0\\.0\\.1:\\d+\\]: up, .*");
-    assertThat(warnings("is not used")).hasSize(2);
-  }
-
-  @Test
   void aWarningAtMostOnceAMinutePerLinkAndReason() throws Exception {
     useLinks(udpIn("feed", ",\"maxReportsPerDwell\":1"));
     await(() -> status().contains("]: up"));

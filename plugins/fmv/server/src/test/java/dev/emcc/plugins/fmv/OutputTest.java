@@ -605,6 +605,7 @@ class OutputTest {
     assertThat(ctx.folders().calls()).isNotEmpty().allSatisfy(c -> assertThat(c.folder()).isIn("terrain", "imagery"));
     assertThat(ctx.folders().calls()).anySatisfy(c -> assertThat(c.path()).isEqualTo("e017"));
     assertThat(ctx.computeTask("render-" + LINK).counter("no imagery")).isEqualTo(1); // an empty imagery folder: grey, counted
+    assertThat(ctx.computeTask("render-" + LINK).counter("part without imagery")).isZero(); // none of the ground had imagery (M11 F1)
   }
 
   /** {@link #pose} with more members at its end, e.g. {@code ,"overlay":true}. */

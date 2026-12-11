@@ -19,8 +19,8 @@ test('the Settings list: one entry per running plugin with runtime settings, by 
   const withSettings = plugins.filter((p) => p.active && p.hasSettings);
   expect(withSettings.length, 'some plugins have runtime settings').toBeGreaterThan(0);
   const inCategory = (id: string) => withSettings.filter((p) => (p.category ?? 'general') === id).sort(byName).map((p) => p.name);
-  // The shell's own entries lead General (Display: SDK 1.4.0 part 5; Labeling: T-170; Export and import: M10's C2, ADR-0065); flows/m7-settings checks the headings.
-  const SHELL = ['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import'];
+  // The shell's own entries lead General (Display: SDK 1.4.0 part 5; Labeling: T-170; Export and import: M10's C2, ADR-0065; Certificates: M11, owner AQI); flows/m7-settings checks the headings.
+  const SHELL = ['General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates'];
   const expected = CATEGORIES.flatMap((id) => (id === 'general' ? [...SHELL, ...inCategory(id)] : inCategory(id)));
 
   await page.goto('/#settings');

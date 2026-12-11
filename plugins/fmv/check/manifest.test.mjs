@@ -31,12 +31,12 @@ const validator = () => {
   return { ajv, validate };
 };
 
-test('the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.11.0 (the models in the compute task, CR-0059; before: the GeoTIFF calls and the drawn fields, 1.10.0)', () => {
+test('the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.13.0 (the plugin cache, CR-0062; before: the models in the compute task, 1.11.0, and the GeoTIFF calls and the drawn fields, 1.10.0)', () => {
   const { validate } = validator();
   assert.ok(validate(manifest), JSON.stringify(validate.errors, null, 1));
-  assert.equal(manifest.sdkVersion, '^1.11.0');
+  assert.equal(manifest.sdkVersion, '^1.13.0');
   const [major, minor] = sdkVersion.split('.').map(Number);
-  assert.ok(major === 1 && minor >= 11, `^1.11.0 accepts the SDK ${sdkVersion}`);
+  assert.ok(major === 1 && minor >= 13, `^1.13.0 accepts the SDK ${sdkVersion}`);
   assert.equal(manifest.category, 'data-links');
   assert.deepEqual(manifest.permissions, ['plugin.fmv.view']);
 });
@@ -205,8 +205,9 @@ test('criterion 19 and 10.2 point 8: internet with no default host (the WMS, own
 test('10.5 point 17: the plugin-wide wms settings, off by default, with the brief\'s fields and ranges', () => {
   const wms = manifest.settings.properties.wms;
   assert.deepEqual(Object.keys(wms.properties),
-    ['enabled', 'url', 'layer', 'crs', 'format', 'tilePixels', 'metresPerPixel', 'source', 'licence', 'token']);
-  assert.deepEqual(wms.default, { enabled: false, crs: 'EPSG:3006', format: 'image/jpeg', tilePixels: 256, metresPerPixel: 1 });
+    ['enabled', 'url', 'layer', 'crs', 'format', 'tilePixels', 'metresPerPixel', 'requestsAtOnce', 'source', 'licence', 'token', 'cacheMegabytes']);
+  assert.deepEqual(wms.default,
+    { enabled: false, crs: 'EPSG:3006', format: 'image/jpeg', tilePixels: 256, metresPerPixel: 1, requestsAtOnce: 8, cacheMegabytes: 250 });
   const { ajv } = validator();
   ajv.addKeyword('x-emc2');
   const validate = ajv.compile({ ...wms, $schema: undefined });
@@ -219,13 +220,44 @@ test('10.5 point 17: the plugin-wide wms settings, off by default, with the brie
   assert.ok(wrong({ url: 'https://user:secret@example.org/wms' }), 'no user name or password in the url');
   assert.ok(wrong({ url: 'https://example.org/a|b' }) && wrong({ url: 'https://example.org/a"b' }), 'no character a URI refuses');
   assert.ok(validate({ ...ok, url: 'http://localhost:8080/geoserver/wms' }));
-  assert.ok(wrong({ crs: 'EPSG:3857' }) && wrong({ format: 'image/gif' }) && wrong({ tilePixels: 300 }));
+  assert.ok(validate({ ...ok, crs: 'EPSG:3857' }), 'M11 function 47: Web Mercator');
+  assert.ok(wrong({ crs: 'EPSG:900913' }) && wrong({ crs: 'EPSG:102100' }), 'W3: only the code EPSG:3857');
+  assert.ok(wrong({ format: 'image/gif' }) && wrong({ tilePixels: 300 }));
   assert.ok(wrong({ metresPerPixel: 0.2 }) && wrong({ metresPerPixel: 11 }), '0.25 to 10');
   assert.ok(wrong({ token: 'Bearer abc def' }), 'a credential\'s name, never a token');
   assert.ok(wrong({ zoom: 2 }), 'no other member');
   // M10's F2 (function 31): a source and a licence may be empty
   assert.ok(validate({ ...ok, source: '', licence: '' }), JSON.stringify(validate.errors));
   assert.ok(wrong({ source: 'x'.repeat(257) }) && wrong({ licence: 'x'.repeat(257) }), 'at most 256 characters');
+});
+
+test('M11 functions 46 to 49, criteria 67, 73 and 74: the CRSs, requests at a time 1 to 12 (8), the cache at least 10 MB (250) with no upper limit, drawn by fmv', () => {
+  const wms = manifest.settings.properties.wms;
+  const { ajv } = validator();
+  ajv.addKeyword('x-emc2');
+  const validate = ajv.compile({ ...wms, $schema: undefined });
+  const ok = { enabled: true, url: 'https://example.org/wms', layer: 'ortofoto' };
+  const valid = (patch) => validate({ ...ok, ...patch });
+  assert.ok(valid({ requestsAtOnce: 1 }) && valid({ requestsAtOnce: 8 }) && valid({ requestsAtOnce: 12 }), JSON.stringify(validate.errors));
+  assert.ok(!valid({ requestsAtOnce: 0 }) && !valid({ requestsAtOnce: 13 }) && !valid({ requestsAtOnce: 4.5 }), 'criterion 67: 0 and 13 refused');
+  assert.ok(valid({ cacheMegabytes: 10 }) && valid({ cacheMegabytes: 102400 }), 'criterion 73: 100 GB accepted');
+  assert.ok(!valid({ cacheMegabytes: 9 }) && !valid({ cacheMegabytes: 250.5 }), 'criterion 73: 9 refused, whole MB');
+  const size = wms.properties.cacheMegabytes;
+  assert.equal(size.type, 'integer');
+  assert.equal(size.minimum, 10);
+  assert.equal(size.default, 250);
+  assert.equal(size.maximum, undefined, 'no upper limit (APK B)');
+  assert.deepEqual(size['x-emc2'], { field: 'wms-cache-size', unit: 'MB' });
+  assert.equal(size.title, 'Cache size');
+  assert.match(size.description, /plugin cache/, 'function 50: the tiles in the plugin cache');
+  assert.doesNotMatch(size.description, /950|documents/, 'no bound but the setting (function 50)');
+  const atOnce = wms.properties.requestsAtOnce;
+  assert.equal(atOnce.title, 'Requests at a time');
+  assert.deepEqual([atOnce.minimum, atOnce.maximum, atOnce.default], [1, 12, 8]);
+  assert.match(wms.description, /as many at a time as set below/);
+  assert.match(wms.description, /EPSG:3006, EPSG:4326 or EPSG:3857/, 'function 49: the CRSs');
+  assert.deepEqual(wms.properties.crs.enum, ['EPSG:3006', 'EPSG:4326', 'EPSG:3857']);
+  assert.match(atOnce.description, /a public server may ask for fewer/);
 });
 
 test('M10 function 30: an output link\'s empty address is this machine, and the hint says so', () => {

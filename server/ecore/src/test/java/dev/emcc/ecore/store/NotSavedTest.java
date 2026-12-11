@@ -243,4 +243,36 @@ class NotSavedTest {
     ChangeOutcome moved = notSaved(update(trackId, before.version(), track(layerId, 15.2, 60.3, 1000, 90, 100), DRAW));
     assertThat(((ChangeOutcome.Applied) moved).event().sequenceNo()).as("the next move takes the next number").isEqualTo(sequenceNo + 1);
   }
+
+  /**
+   * ADR-0068 point 9 (M11 C4): while the picture's store is unavailable, every change that would be
+   * saved is refused with STORE_UNAVAILABLE and changes nothing; a move that is not saved is applied;
+   * once available again, saved changes are taken.
+   */
+  @Test
+  void whileTheStoreIsUnavailableSavedChangesAreRefusedAndUnsavedMovesApplied() {
+    MapObject before = made();
+    store.handle(new StoreMsg.Availability(false), null);
+
+    MapObjectContent renamed = with(before.content(), before.content().symbol(), new ObjectProperties("Track 2", null),
+        layerId, before.content().extensions());
+    ChangeOutcome refused = store.apply(update(trackId, before.version(), renamed, DRAW), Requester.NO_USER);
+    assertThat(refused).isInstanceOfSatisfying(ChangeOutcome.Rejected.class, r -> {
+      assertThat(r.rejection().code()).isEqualTo(ChangeRejection.Code.STORE_UNAVAILABLE);
+      assertThat(r.rejection().details()).isEmpty();
+    });
+    assertThat(state.object(trackId).version()).isEqualTo(before.version());
+    assertThat(store.apply(create(UUID.randomUUID(), track(layerId, 15.3, 60.4, 0, 0, 0), DRAW), Requester.NO_USER))
+        .isInstanceOfSatisfying(ChangeOutcome.Rejected.class,
+            r -> assertThat(r.rejection().code()).isEqualTo(ChangeRejection.Code.STORE_UNAVAILABLE));
+
+    assertThat(notSaved(update(trackId, before.version(), track(layerId, 15.2, 60.3, 1200, 95, 110), DRAW)))
+        .isInstanceOf(ChangeOutcome.Applied.class);
+
+    store.handle(new StoreMsg.Availability(true), null);
+    MapObject moved = state.object(trackId);
+    assertThat(store.apply(update(trackId, moved.version(), with(moved.content(), moved.content().symbol(),
+        new ObjectProperties("Track 2", null), layerId, moved.content().extensions()), DRAW), Requester.NO_USER))
+        .isInstanceOf(ChangeOutcome.Applied.class);
+  }
 }

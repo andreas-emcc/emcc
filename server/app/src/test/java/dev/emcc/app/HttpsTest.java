@@ -143,6 +143,22 @@ class HttpsTest {
         .contains("\"state\":\"soon\"}");
   }
 
+  @Test
+  void theCertificatesPanelShowsTheServersChainInFull() throws Exception { // owner AQI (M11)
+    HttpResponse<String> answer = client("TLSv1.3").send(HttpRequest.newBuilder(uri(CertificatesController.PATH)).build(),
+        HttpResponse.BodyHandlers.ofString());
+    assertThat(answer.statusCode()).isEqualTo(200);
+    assertThat(answer.headers().firstValue("Cache-Control")).hasValueSatisfying(v -> assertThat(v).contains("no-store"));
+    assertThat(answer.body())
+        .contains("\"https\":{\"chain\":[{\"subject\":\"CN=localhost,O=emcc-test\",\"issuer\":\"CN=localhost,O=emcc-test\",")
+        .contains("\"state\":\"soon\"")
+        .contains("\"hostNames\":[\"DNS:localhost\",\"IP:127.0.0.1\"]")
+        .contains("\"keyType\":\"RSA\",\"keySize\":2048")
+        .contains("\"error\":null}")
+        .contains("\"credentials\":[]")
+        .doesNotContain("test-only-https").doesNotContain("server.p12");
+  }
+
   private URI uri(String path) {
     return URI.create("https://127.0.0.1:" + environment.getRequiredProperty("local.server.port") + path);
   }

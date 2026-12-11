@@ -35,6 +35,8 @@ test('the service starts delayed, as the virtual account, and restarts with a ba
   assert.ok(s.includes(`"%EMCC%\\logs" /grant "${ACCOUNT}:(OI)(CI)M"`));
   assert.ok(s.includes(`"%EMCC%" /grant "${ACCOUNT}:(OI)(CI)RX"`));
   assert.ok(s.includes('settings\\credentials" /inheritance:r'));
+  // The certificate import writes the credentials (CR-0064, ADR-0063 point 5): the account may change them.
+  assert.ok(s.includes(`"${ACCOUNT}:(OI)(CI)M" /q >nul || (echo Could not limit settings\\credentials.`));
 });
 
 test('no secret and no command-line login in the service\'s definition (ADR-0060, ADR-0063 point 3)', () => {

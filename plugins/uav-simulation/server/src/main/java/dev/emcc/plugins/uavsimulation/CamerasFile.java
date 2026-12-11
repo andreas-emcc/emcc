@@ -89,6 +89,16 @@ record CamerasFile(List<Entry> cameras) {
    *     {@link CameraWorker#MAX_CAMERAS}, or a camera's value is outside its limits
    */
   static CamerasFile read(@Nullable JsonValue body) throws Refused {
+    return read(body, false);
+  }
+
+  /**
+   * Reads and checks a whole file; {@code empty} lets it hold no camera, as a scenario's part of a
+   * Simulation without cameras does (M11's V2, brief function 33).
+   *
+   * @throws Refused as {@link #read(JsonValue)}
+   */
+  static CamerasFile read(@Nullable JsonValue body, boolean empty) throws Refused {
     if (!(body instanceof JsonObject file) || !(file.get("kind") instanceof JsonString kind) || !kind.value().equals(KIND)) {
       throw new Refused("not a cameras file of uav-simulation");
     }
@@ -101,7 +111,7 @@ record CamerasFile(List<Entry> cameras) {
     if (!(file.get("cameras") instanceof JsonArray list)) {
       throw new Refused("the file has no list of cameras");
     }
-    if (list.size() == 0) {
+    if (list.size() == 0 && !empty) {
       throw new Refused("the file holds no cameras");
     }
     if (list.size() > CameraWorker.MAX_CAMERAS) {

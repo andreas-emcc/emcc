@@ -14,6 +14,7 @@ import type { CameraInfo, OutputInfo, Settings } from '../src/cameras.ts';
 import { FOOTPRINTS_EVERY_MS } from '../src/fieldOfView.ts';
 import type { FootprintInfo } from '../src/fieldOfView.ts';
 import { NO_CAMERAS_HINT, PLATFORM_MISSING_HINT, SELECT_TRACK_HINT } from '../src/CamerasPanel.tsx';
+import { SCENARIO } from '../src/scenario.ts';
 import type { Layer, MapObject } from '@emc2/plugin-sdk';
 
 afterEach(() => {
@@ -39,7 +40,7 @@ function camera(id: string, patch: Partial<CameraInfo> = {}): CameraInfo {
   return {
     id, platform: PLATFORM, platformName: 'Hawk 1', platformPosition: [17.3, 62.4], targetName: null, state: 'stopped', running: false, settings: SETTINGS, poses: 0,
     targetGone: false, output: null, outputName: null, outputMissing: false, sent: 0, notSent: null,
-    outputState: null, outputDetail: null, ...patch,
+    outputState: null, outputDetail: null, commanded: false, ...patch,
   };
 }
 
@@ -77,7 +78,7 @@ function fakeServer(
 }
 
 async function activated(permissions: readonly string[] = [VIEW, EDIT, RUN]) {
-  const ctx = createFakeContext({ pluginId: manifest.id, user: createFakeUser({ permissions }) });
+  const ctx = createFakeContext({ pluginId: manifest.id, provides: manifest.provides, user: createFakeUser({ permissions }) });
   const map = createFakeMapView({ pluginId: manifest.id });
   ctx.provideAs(MAP_VIEW, map);
   await plugin.activate(ctx);
@@ -104,9 +105,11 @@ describe('the manifest and the package (criterion 1)', () => {
     expect(pkg.name).toBe(`@emc2/plugin-${manifest.id}`);
     expect(manifest.permissions).toEqual([VIEW, EDIT, RUN]);
     expect(manifest.web.css).toEqual([`${manifest.id}.css`]);
-    for (const key of ['connections', 'internet', 'compute', 'dataTypes', 'channels', 'channelKinds', 'settings']) {
+    for (const key of ['connections', 'internet', 'compute', 'dataTypes', 'channels', 'settings']) {
       expect(Object.keys(manifest)).not.toContain(key);
     }
+    // M11, function 26: one channel kind of its own, which its own channel takes; still no link.
+    expect(manifest.channelKinds.map((k) => k.name)).toEqual(['camera-control']);
   });
 
   it('keeps its CSS to the shell tokens and its own classes', () => {
@@ -189,7 +192,10 @@ describe('the panel and the action (criteria 14 and 15)', () => {
     expect(within(form).queryByLabelText('Longitude (°)')).not.toBeNull();
     expect(within(form).queryByLabelText('Depression (°)')).toBeNull();
     fireEvent.change(within(form).getByLabelText('Pointing mode'), { target: { value: 'trackObject' } });
-    expect(within(form).getByRole('button', { name: 'Use selection' })).toBeDefined();
+    // M11 V3, V4 (function 34): two buttons with the visible text Use selection, each with a name of its own.
+    expect(within(form).getByRole('button', { name: 'Use selection as the platform' }).textContent).toBe('Use selection');
+    expect(within(form).getByRole('button', { name: 'Use selection as the target' }).textContent).toBe('Use selection');
+    expect(within(form).queryAllByRole('button', { name: 'Use selection' })).toHaveLength(0);
   });
 
   it("fills Track a point's point with the platform's position when the mode is chosen (section 5)", async () => {
@@ -373,6 +379,37 @@ describe('the panel and the action (criteria 14 and 15)', () => {
     const select = within(await openForm()).getByLabelText<HTMLSelectElement>('Model softness');
     expect(select.value).toBe('2');
     expect(select.disabled).toBe(true);
+  });
+
+  it('criterion 54 (M11): "Controlled" is in the mode list, with no fields of its own; Fixed angles’ azimuth and depression are shown greyed', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    const calls = fakeServer(base, [camera('c1', { settings: { ...SETTINGS, azimuth: 15, depression: 25 } })]);
+    await shown();
+    const form = await openForm();
+    const mode = within(form).getByLabelText<HTMLSelectElement>('Pointing mode');
+    expect([...mode.options].map((o) => o.text)).toEqual(['Track a point', 'Track an object', 'Fixed angles', 'Sweep', 'Controlled']);
+    fireEvent.change(mode, { target: { value: 'controlled' } });
+    const azimuth = within(form).getByLabelText<HTMLInputElement>('Azimuth (°)');
+    const depression = within(form).getByLabelText<HTMLInputElement>('Depression (°)');
+    expect([azimuth.value, depression.value]).toEqual(['15', '25']);
+    expect(azimuth.disabled && depression.disabled).toBe(true);
+    expect(within(form).queryByLabelText('Sector start (°)')).toBeNull();
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => { expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ mode: 'controlled' }); });
+    const body = calls.find((c) => c.method === 'POST')?.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty('azimuth');
+    expect(body).not.toHaveProperty('depression');
+  });
+
+  it('function 30 (M11): the row says Controlled (no commands yet) until a command comes, then Controlled', async () => {
+    const controlled = { ...SETTINGS, mode: 'controlled' as const };
+    fakeServer(createFakeContext({ pluginId: manifest.id }).serverBase, [
+      camera('c1', { settings: controlled }),
+      camera('c2', { platformName: 'Hawk 2', settings: controlled, commanded: true }),
+    ]);
+    await shown();
+    expect(await screen.findByText(/^Controlled \(no commands yet\) · /)).toBeDefined();
+    expect(screen.getByText(/^Controlled · /)).toBeDefined();
   });
 
   it('asks before Remove, naming the camera', async () => {
@@ -913,7 +950,7 @@ describe("M10's V5: the cameras' file (function 19, criteria 32 and 33)", () => 
     const form = await openForm('Owl 3');
     const field = within(form).getByRole<HTMLInputElement>('textbox', { name: 'Platform' });
     expect(field.placeholder).toBe('Missing: was Owl 3');
-    const use = within(form).getAllByRole<HTMLButtonElement>('button', { name: 'Use selection' })[0] as HTMLButtonElement;
+    const use = within(form).getByRole<HTMLButtonElement>('button', { name: 'Use selection as the platform' });
     expect(use.disabled).toBe(true);
     ctx.live.snapshot({ layers: [layer(SIM_LAYER, SIMULATION)] });
     ctx.setServerObjects([symbol(NEW_TRACK, SIM_LAYER, 'Owl 4')]);
@@ -926,7 +963,7 @@ describe("M10's V5: the cameras' file (function 19, criteria 32 and 33)", () => 
     expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: 'cameras/c1', body: { platform: NEW_TRACK } });
   });
 
-  it("criterion 33: a refused platform shows the server's message at the Platform field; a camera with its platform has no Platform field", async () => {
+  it("criterion 33: a refused platform shows the server's message at the Platform field", async () => {
     const base = createFakeContext({ pluginId: manifest.id }).serverBase;
     const missing = camera('c1', { platform: null, platformName: 'Owl 3', platformPosition: null, state: 'platformMissing' });
     fakeServer(base, [missing, camera('c2')], { 'cameras/c1': { status: 409, body: { error: 'the track already has a camera', field: 'platform' } } });
@@ -935,13 +972,116 @@ describe("M10's V5: the cameras' file (function 19, criteria 32 and 33)", () => 
     ctx.live.snapshot({ layers: [layer(SIM_LAYER, SIMULATION)] });
     ctx.setServerObjects([symbol(PLATFORM, SIM_LAYER, 'Hawk 1')]);
     act(() => { map.selection.set([PLATFORM]); });
-    const use = within(form).getAllByRole<HTMLButtonElement>('button', { name: 'Use selection' })[0] as HTMLButtonElement;
+    const use = within(form).getByRole<HTMLButtonElement>('button', { name: 'Use selection as the platform' });
     await waitFor(() => { expect(use.disabled).toBe(false); });
     fireEvent.click(use);
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
     expect(await within(form).findByText('the track already has a camera')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
-    const other = await openForm('Hawk 1');
-    expect(within(other).queryByRole('textbox', { name: 'Platform' })).toBeNull();
+  });
+
+  it('criterion 54 (M11 V3, function 34): every camera has the Platform field with Use selection; another track is saved as its platform', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    const calls = fakeServer(base, [camera('c1', { settings: { ...SETTINGS, azimuth: 15 } })]);
+    const { ctx, map } = await shown();
+    const form = await openForm('Hawk 1');
+    const field = within(form).getByRole<HTMLInputElement>('textbox', { name: 'Platform' });
+    expect(field.value).toBe('Hawk 1');
+    const use = within(form).getByRole<HTMLButtonElement>('button', { name: 'Use selection as the platform' });
+    expect(use.disabled).toBe(true);
+    ctx.live.snapshot({ layers: [layer(SIM_LAYER, SIMULATION)] });
+    ctx.setServerObjects([symbol(PLATFORM, SIM_LAYER, 'Hawk 1'), symbol(NEW_TRACK, SIM_LAYER, 'Eagle 2')]);
+    act(() => { map.selection.set([PLATFORM]); });
+    await waitFor(() => { expect(use.title).toBe('The selected track is the platform already'); });
+    expect(use.disabled).toBe(true);
+    act(() => { map.selection.set([NEW_TRACK]); });
+    await waitFor(() => { expect(use.disabled).toBe(false); });
+    fireEvent.click(use);
+    expect(field.value).toBe('Eagle 2');
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => { expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1); });
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: 'cameras/c1', body: { platform: NEW_TRACK, azimuth: 15 } });
+  });
+
+  it('function 34: a platform chosen by mistake is taken back by selecting the platform again', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    const calls = fakeServer(base, [camera('c1')]);
+    const { ctx, map } = await shown();
+    const form = await openForm('Hawk 1');
+    const field = within(form).getByRole<HTMLInputElement>('textbox', { name: 'Platform' });
+    const use = within(form).getByRole<HTMLButtonElement>('button', { name: 'Use selection as the platform' });
+    ctx.live.snapshot({ layers: [layer(SIM_LAYER, SIMULATION)] });
+    ctx.setServerObjects([symbol(PLATFORM, SIM_LAYER, 'Hawk 1'), symbol(NEW_TRACK, SIM_LAYER, 'Eagle 2')]);
+    act(() => { map.selection.set([NEW_TRACK]); });
+    await waitFor(() => { expect(use.disabled).toBe(false); });
+    fireEvent.click(use);
+    expect(field.value).toBe('Eagle 2');
+    act(() => { map.selection.set([PLATFORM]); });
+    await waitFor(() => { expect(use.title).toBe('Keep the camera on its platform'); });
+    expect(use.disabled).toBe(false);
+    fireEvent.click(use);
+    expect(field.value).toBe('Hawk 1');
+    expect(use.disabled).toBe(true);
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => { expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1); });
+    expect(calls.find((c) => c.method === 'POST')?.body).not.toHaveProperty('platform');
+  });
+
+  it('function 34: a camera whose platform is gone points to Use selection, not to a new camera', async () => {
+    fakeServer(createFakeContext({ pluginId: manifest.id }).serverBase, [camera('c1', { state: 'platformGone', platformPosition: null })]);
+    await shown();
+    const start = within(screen.getByRole('listitem', { name: 'Hawk 1' })).getByRole<HTMLButtonElement>('button', { name: 'Start' });
+    expect(start.disabled).toBe(true);
+    expect(start.title).toContain('Use selection');
+    const form = await openForm('Hawk 1');
+    expect(within(form).getByRole('button', { name: 'Use selection as the platform' })).toBeDefined();
+  });
+});
+
+describe('the scenario service uav-simulation.scenario (M11 V2, criterion 52)', () => {
+  const PART = { kind: 'uav-simulation.cameras', formatVersion: 1, pluginVersion: '0.1.0', exported: '2026-12-07T10:00:00Z', cameras: [] };
+
+  it('is listed in provides and provided, also to a user without view', async () => {
+    expect(manifest.provides).toEqual(['uav-simulation.scenario']);
+    const { ctx } = await activated([]);
+    expect(ctx.addedPanels).toHaveLength(0);
+    await expect(ctx.services.get(SCENARIO)).resolves.toBeDefined();
+  });
+
+  it('exportCameras gives the cameras file from GET /cameras/export', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    const calls = fakeServer(base, [], { 'GET cameras/export': { status: 200, body: PART } });
+    const { ctx } = await activated();
+    await expect((await ctx.services.get(SCENARIO)).exportCameras()).resolves.toEqual(PART);
+    expect(calls.some((c) => c.method === 'GET' && c.path === 'cameras/export')).toBe(true);
+  });
+
+  it('importCameras posts {part, remap, mode} to POST /cameras/scenario and gives its lines', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    const lines = [
+      { camera: PLATFORM, name: 'Hawk 1', outcome: 'added' },
+      { camera: '#2', name: 'Owl 3', outcome: 'dropped', missing: ['platform'] },
+    ];
+    const calls = fakeServer(base, [], { 'cameras/scenario': { status: 200, body: { lines } } });
+    const { ctx } = await activated();
+    const report = await (await ctx.services.get(SCENARIO)).importCameras(PART, { [OTHER]: PLATFORM }, 'as-new');
+    expect(report.lines).toEqual(lines);
+    expect(calls.find((c) => c.path === 'cameras/scenario')?.body).toEqual({ part: PART, remap: { [OTHER]: PLATFORM }, mode: 'as-new' });
+  });
+
+  it('without edit both reject with an Error that says why', async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    fakeServer(base, [], { 'GET cameras/export': { status: 403, body: { error: 'forbidden' } }, 'cameras/scenario': { status: 403, body: { error: 'forbidden' } } });
+    const { ctx } = await activated([VIEW, RUN]);
+    const scenario = await ctx.services.get(SCENARIO);
+    await expect(scenario.exportCameras()).rejects.toThrow(/not exported.*plugin\.uav-simulation\.edit/);
+    await expect(scenario.importCameras(PART, {}, 'merge')).rejects.toThrow(/not imported.*plugin\.uav-simulation\.edit/);
+  });
+
+  it("a part refused whole rejects with the server's reason", async () => {
+    const base = createFakeContext({ pluginId: manifest.id }).serverBase;
+    fakeServer(base, [], { 'cameras/scenario': { status: 400, body: { error: "the file's format version, 2, is newer than this plugin's, 1; nothing was imported" } } });
+    const { ctx } = await activated();
+    await expect((await ctx.services.get(SCENARIO)).importCameras(PART, {}, 'merge')).rejects.toThrow(/newer than this plugin's/);
   });
 });

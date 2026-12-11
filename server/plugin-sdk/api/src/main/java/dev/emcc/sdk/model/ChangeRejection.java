@@ -45,7 +45,12 @@ public record ChangeRejection(
     }
   }
 
-  /** The rejection codes of data model 1.0.0, and 1.3.0's {@link #LAYER_LOCKED}; see {@code model/schemas/change-rejection.schema.json}. */
+  /**
+   * The rejection codes of data model 1.0.0, 1.3.0's {@link #LAYER_LOCKED} and 1.12.0's {@link
+   * #STORE_UNAVAILABLE}; see {@code model/schemas/change-rejection.schema.json}. New codes come last.
+   * <b>Switch over the codes with a {@code default}</b>: a plugin built on an older SDK then takes a
+   * newer code there, where a {@code switch} with no {@code default} would throw.
+   */
   public enum Code {
     VALIDATION_FAILED,
     ENTITY_NOT_FOUND,
@@ -62,7 +67,14 @@ public record ChangeRejection(
      * server part never gets it, since its changes pass the lock; only a test that applies a user's
      * change ({@code FakeStore.applyAs(by, user, change)}) can.
      */
-    LAYER_LOCKED
+    LAYER_LOCKED,
+    /**
+     * SDK 1.12.0, data model 1.12.0 (ADR-0068, CR-0061 part 4): the object store cannot save changes
+     * now, because its database has been away past the limit. The request was not applied; send it
+     * again later, no sooner than a few seconds. It is not a fault in the plugin, and it has no
+     * details.
+     */
+    STORE_UNAVAILABLE
   }
 
   /**

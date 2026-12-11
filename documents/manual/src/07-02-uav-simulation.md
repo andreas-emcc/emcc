@@ -10,6 +10,7 @@ The guide is for two people. An **administrator** sets up what the picture is dr
 - A **camera** on the track, pointed at a place on the ground, that makes one picture for every frame.
 - An **output link** that sends the pictures as STANAG 4609 video over UDP, and an **input link** that receives them in the same emcc.
 - The video in a **window** in View, with the camera and its field of view on the map.
+- Optionally, the other units of Simulation drawn in the picture as **3D models**, the four that come with emcc and models of your own (step 12).
 
 ![The video of the camera in a window](images/guide-uav-video-relief.png "The picture of a camera: aerial photographs laid over height data, seen from the camera's place and angle, as emcc draws them.")
 
@@ -202,7 +203,7 @@ Compare it with the picture of step 8: the same camera and the same pose, but th
 
 ## 10. The other pointing modes
 
-The camera has four modes. You change the mode in the camera's form, then **Save**. A running camera uses the change from its next frame. [A simulated camera](04-06-camera.md) describes every field.
+The camera has five modes; the fifth, **Controlled**, is for a ground control station and is not used in this guide. You change the mode in the camera's form, then **Save**. A running camera uses the change from its next frame. [A simulated camera](04-06-camera.md) describes every field.
 
 | Mode | What it does | The fields |
 |---|---|---|
@@ -232,7 +233,56 @@ Only the **server** of emcc talks to the WMS, never the browser, and only to the
 
 **The kept tiles work offline.** Once an area has been flown, its tiles are kept. With the WMS server stopped, flying the same area again draws it from the kept tiles: the row counts them as *wms from cache*, and no failure is counted. At most 900 tiles are kept; the least recently used go first.
 
-## 12. Stop
+## 12. The other units as 3D models (optional)
+
+The camera can draw the other tracks of the Simulation workspace in its picture as small **3D models** that stand on the ground, with a soft shadow. Without them the picture holds only the ground. Four models come with emcc, and an administrator can add more.
+
+**Which units are drawn.** A unit gets a model from its **symbol**. The identity and the status do not matter: a friendly and a hostile tank both get the tank.
+
+| The model | The units that get it |
+|---|---|
+| **Tank** | Armoured units and armoured vehicles, tanks |
+| **Truck** | Utility vehicles |
+| **Helicopter** | Rotary wing aircraft |
+| **Fighter** | Fighters and fighter bombers |
+
+A unit with any other symbol, for example a UAV, a ship, or a land unit that is not armour, gets no model and is **not drawn**. The camera draws the units that are within 20 km of it and in its picture, at most 32, the nearest first. It never draws its own track.
+
+**Show the models**
+
+1. Place an armour unit where the camera looks. In the **Symbols** panel click the symbol **Armour**, then **Place on map**, click once on the map near the point that the camera looks at, and press Escape. It does not have to move: a unit that has no direction is turned to the north.
+2. In the **Cameras** panel open the camera, scroll to the end of its form, and switch on **Show the simulated tracks as 3D models**. **Model softness** appears under it, and **Light** is right to begin with. Click **Save**. A running camera uses the change from its next frame.
+3. Look at the video. The tank stands at its place, lit from the camera's side, with a soft shadow. If it is not there, see the table at the end.
+
+![The video of a camera with a tank and a truck as 3D models](images/fmv-sim-models.png "The video window with the 3D models on: a tank and a truck, lit from the camera's side, with soft edges and a soft shadow. The ground is the example imagery's.")
+
+**Add a model of your own** (the administrator). A unit that has no model, or one that should look different, gets a file of yours in the folder `settings/models` of the emcc folder. [The 3D models chapter](../admin/02-08-models.md) of the Administrators Manual has all the rules; these are the steps.
+
+4. Get a model as a **glTF binary** file, `.glb`, from a 3D tool that you may use. It must have **Y up**, its **front towards +Z**, its **unit the metre**, stand on y = 0 and be centred on its footprint. A file is at most 4 MiB and 16 384 triangles. The size in metres matters: a truck of 7 m must be 7 units long.
+5. Name it `<id>.glb`: the **id** is lower-case letters and digits, with words joined by a hyphen, at most 32 characters, for example `cv90.glb`. Put the file in `settings/models`. A file with the id of a shipped model, `tank`, `truck`, `helicopter` or `fighter`, **replaces** that model for every unit that gets it.
+6. To give a symbol your model, write the file `settings/models/models.json` next to it:
+
+```
+{
+  "version": 1,
+  "symbols": [
+    { "symbolSet": "10", "entity": "1205", "identity": ["5", "6"], "model": "cv90", "comment": "suspect and hostile armour" }
+  ]
+}
+```
+
+`symbolSet` is digits 5 and 6 of the symbol's 20-digit code (`10` is a land unit, `15` land equipment, `01` air), `entity` is the start of digits 11 to 16, and `identity` is optional: the identities that the rule matches (`5` suspect, `6` hostile). The rule above gives hostile and suspect armour your model, and friendly armour keeps the tank. Only APP-6D and APP-6E symbols are read.
+
+7. **Restart the server.** The folder is read once, at the start.
+8. Open the **Monitor**. The card **3D models** counts your models, and the section **3D models** under the Core cards has a row for each model, with its **length × width × height** in metres. Check that the numbers are the real size: a model that says `8.0 × 3.0 × 3.0` is 8 m long (along Z), 3 m wide and 3 m high. A file or a rule that was refused has a row of its own, tagged **Check**, with the reason.
+
+![The 3D models section of the Monitor](images/guide-uav-monitor-models.png "The section 3D models: the models, where each came from, their size, and the refusals, each with its reason.")
+
+9. Place a hostile armour unit where the camera looks, and look at the video: it is drawn as your model, and the model faces the way the track moves.
+
+**What happened when this was tried.** On the release candidate a box-shaped model of 8 × 3 × 3 m, `scout.glb`, a rule for hostile and suspect armour, and a second file, `truck.glb`, were put in the folder: after the restart the Monitor said 5 models, the scout `8.0 × 3.0 × 3.0` from the admin's folder, and the truck (7 × 3.5 × 4 m) as the admin's, replacing the shipped one. In a second try, on the final release, the video of a camera that looked at a placed hostile tank drew the scout, a test model with a red front half and a blue back half, in the tank's place, and the shipped truck beside it; with two equal rules for hostile tanks, the first in the file won. The tank does not move, so which way a model faces along a moving track was not seen.
+
+## 13. Stop
 
 Click **Stop** in the Cameras panel to stop the camera, and **Pause Route 1** to stop the track. To make the camera go away, open it in the Cameras panel and click **Remove**. The links stay.
 
@@ -277,6 +327,9 @@ The states that you may meet in this guide look like this.
 | The FMV panel has no stream | The input link does not listen on the port that the output link sends to, or the camera does not send. Check both ports, and the Monitor's FMV row |
 | The input link says *Address already in use* in the Monitor | Another program uses the port. Choose another port for both links |
 | A camera above the output link's **Highest classification** is not drawn | The track's security label is higher than the limit in the link's group Classification, **Highest classification**. The Monitor says *Above release limit*. Raise the limit |
+| The models are not in the picture | The camera's box *Show the simulated tracks as 3D models* is off, or the unit's symbol has no model (a UAV, a ship, a land unit that is not armour), or the unit is more than 20 km away or not in the picture, or it is not among the nearest 32 (step 12) |
+| A model of your own is not used | Look at the Monitor's section **3D models**: the file or the rule may be refused, and the row says why. The folder is read at the start only: restart the server. The rule needs an APP-6D or APP-6E symbol |
+| A model lies on its side, faces backwards or is the wrong size | The file does not follow the convention: Y up, front towards +Z, the metre. Compare its length × width × height in the Monitor with its real size, and export it again |
 | The Monitor counts *imagery over cap* | The tiles near the camera hold more than about 256 million pixels, and the tiles beyond are grey. Use tiles of lower resolution, or a set that covers a smaller area |
 
 More in [A simulated camera](04-06-camera.md), [FMV output links, imagery and terrain](05-24-fmv-output.md) and [FMV: full motion video](03-19-fmv.md).

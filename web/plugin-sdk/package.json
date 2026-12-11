@@ -1,6 +1,6 @@
 {
   "name": "@emc2/plugin-sdk",
-  "version": "1.11.0",
+  "version": "1.13.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "The emc2 web plugin SDK: the only API a plugin's web part uses (ADR-0008). Owned by the PDA. Design: docs/plugins/sdk-v1.md.",

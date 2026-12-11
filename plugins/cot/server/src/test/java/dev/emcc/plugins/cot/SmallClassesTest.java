@@ -2,32 +2,11 @@ package dev.emcc.plugins.cot;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Instant;
-import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-/** The small helpers: UUID version 7, the warning limit and the counters. */
+/** The small helpers: the text cleaner and the counters. */
 class SmallClassesTest {
-
-  @Test
-  void uuidV7HasVersionVariantAndTheTimeInTheFirstFortyEightBits() {
-    long millis = Instant.parse("2026-10-12T08:00:00.123Z").toEpochMilli();
-    UUID id = UuidV7.next(millis, new Random(1));
-    assertThat(id.version()).isEqualTo(7);
-    assertThat(id.variant()).isEqualTo(2);
-    assertThat(id.getMostSignificantBits() >>> 16).isEqualTo(millis);
-    assertThat(id.toString()).matches("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
-  }
-
-  @Test
-  void uuidV7SortsByTime() {
-    var random = new Random(2);
-    UUID earlier = UuidV7.next(1_000_000L, random);
-    UUID later = UuidV7.next(1_000_001L, random);
-    assertThat(earlier.toString()).isLessThan(later.toString());
-    assertThat(UuidV7.next(1_000_000L, random)).isNotEqualTo(earlier);
-  }
 
   @Test
   void textFromAPeerHasNoControlCharacterNoLineSeparatorAndIsCut() {

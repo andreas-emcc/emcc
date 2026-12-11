@@ -59,7 +59,7 @@ class FieldSetTest {
     var declared = (JsonObject) ((JsonArray) Manifest.read().get("dataTypes")).get(0);
     assertThat(declared.getString("id")).isEqualTo("cot.cot");
     assertThat(((JsonArray) declared.get("fieldSets")).values()).extracting(v -> ((JsonString) v).value()).containsExactly("unit");
-    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.9.0");
+    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.12.0");
 
     var rig = new Rig("tak-north");
     var type = rig.ctx.dataTypes().stream().filter(t -> t.id().equals("cot.cot")).findFirst().orElseThrow();

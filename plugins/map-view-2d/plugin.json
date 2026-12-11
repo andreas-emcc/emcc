@@ -2,7 +2,7 @@
   "id": "map-view-2d",
   "name": "2D map view",
   "version": "0.1.0",
-  "sdkVersion": "^1.8.0",
+  "sdkVersion": "^1.9.0",
   "kind": "map-view",
   "category": "map-and-symbols",
   "icon": "MapPin",

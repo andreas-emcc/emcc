@@ -19,7 +19,7 @@ Change.createLayer(newId, layerContent) / updateLayer(current, layerContent) / d
 context.store().submit(change, Duration.ofSeconds(10), ctx.self(), outcome -> new Updated(uid, outcome));
 ```
 
-- **Ids** are new UUID v7 for a create. The Java SDK has no public generator: make one in the plugin (a 48-bit millisecond time, the version 7, the variant bits and random bits; RFC 9562). The web SDK has `uuidv7()`.
+- **Ids** are new UUID v7 for a create: `Ids.uuidV7()` (Java, `dev.emcc.sdk.model`, SDK 1.12.0; before it, make one in the plugin) and `uuidv7()` (web). Ids that never reach the store (runs, jobs, requests) may be any UUID.
 - **An update replaces the core content as a whole** (`type`, `dataType`, `dataSource`, `time`, `layerId`, `geometry`, `symbol`, `style`, `properties`, `label`, `relations`): a field left out is removed. Build it from the latest state you have. A layer's `workspace` and `locked`, and an object's `fieldSets`, are kept when absent.
 - `withExternalRef(ref)`: the object's identity in an external system, only on a create. The store keeps it for the object's life and refuses a second object with the same `system` and `id` (`EXTERNAL_REF_EXISTS`).
 - `bySystem(name)`: the external system the change comes from (`source.system`), 1 to 256 characters.
@@ -38,7 +38,7 @@ switch (outcome) {
 ```
 
 - `Applied(event)`: the [`ChangeEvent`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/model/ChangeEvent.java), with the new state (`null` for a delete), version and sequence number.
-- `Rejected(rejection)`: a [`ChangeRejection`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/model/ChangeRejection.java) with a `code`, a message in English and `details` (JSON Pointers into the request). Codes: `VALIDATION_FAILED`, `ENTITY_NOT_FOUND`, `ENTITY_EXISTS`, `EXTERNAL_REF_EXISTS`, `LAYER_NOT_FOUND`, `LAYER_NOT_EMPTY` (only empty layers can be deleted), `PERMISSION_DENIED`, `INTERNAL_ERROR`, `LAYER_LOCKED`.
+- `Rejected(rejection)`: a [`ChangeRejection`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/model/ChangeRejection.java) with a `code`, a message in English and `details` (JSON Pointers into the request). Codes: `VALIDATION_FAILED`, `ENTITY_NOT_FOUND`, `ENTITY_EXISTS`, `EXTERNAL_REF_EXISTS`, `LAYER_NOT_FOUND`, `LAYER_NOT_EMPTY` (only empty layers can be deleted), `PERMISSION_DENIED`, `INTERNAL_ERROR`, `LAYER_LOCKED`, and from SDK 1.12.0 `STORE_UNAVAILABLE` (ADR-0068: the store cannot save changes now, as its database has been away past the limit; not applied; send it again later, no sooner than a few seconds; no details). **Map the codes with a `default`** (web: a fallback for any other code): a newer SDK may add one, and a Java `switch` with no `default` built on an older SDK throws on it (R21).
 - `Unknown(reason)`: no answer within the timeout (1 ms to 10 minutes). A create may be sent again with the same id; if the first arrived, the answer is `ENTITY_EXISTS`. With the reason `too many outstanding asks` it was not sent at all.
 
 A server part's changes carry no user: the store checks no user permission for them, and they pass a layer's lock. Last write wins; `baseVersion` is recorded but not checked.
@@ -126,6 +126,29 @@ switch (result) {
 - **Limits:** 1 MiB per document as UTF-8 JSON, 1 000 documents per plugin. ECore answers each call within 10 s, at the latest with `Failed`.
 - **Write-behind:** `Written` means applied in memory; it is stored shortly after, and a crash can lose the last moments.
 
+### The plugin cache (SDK 1.13.0)
+
+[`PluginCache`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/cache/PluginCache.java) (`context.cache()`; CR-0062 part 1) keeps data the plugin can fetch or compute again, e.g. map tiles: binary entries (`Bytes`) by key, in the plugin's namespace only, **with no size limit but the plugin's own**. Called like `Documents`: every answer arrives later as a [`CacheResult`](../../../server/plugin-sdk/api/src/main/java/dev/emcc/sdk/cache/CacheResult.java).
+
+```java
+context.cache().limit(megabytes * 1_048_576L, self, CacheAnswer::new);   // once at the start, and on a settings change
+context.cache().get(key, self, CacheAnswer::new);
+context.cache().put(key, Bytes.of(png), self, CacheAnswer::new);
+switch (answer.result()) {
+  case CacheResult.Found f -> draw(f.data());
+  case CacheResult.Missing m -> fetch(m.key());
+  case CacheResult.Written w -> {}
+  case CacheResult.Failed f -> log.warn("cache {}: {} ({})", f.key(), f.reason(), f.message());
+  case CacheResult.Usage u -> status.cache(u.entries(), u.bytes(), u.limit());
+}
+```
+
+- **The size:** `limit(bytes)` sets it (0 empties the cache), and ECore keeps it across restarts; `DEFAULT_LIMIT` (256 MiB) until the plugin first sets one. There is no count limit. After every put, and at once after a lower limit, ECore removes the **least recently used** entries until the cache is within it; a get that finds an entry counts as a use. `limit` and `usage()` answer `Usage(entries, bytes, limit, driveReserve)`.
+- **Entries:** at most 4 MiB each (`MAX_ENTRY_BYTES`; `put` throws above it, as for a bad key); keys as document keys (`PluginCache.checkKey`). A put larger than the limit answers `Failed` with `TOO_LARGE`.
+- **The drive's reserve** (owner APQ A): while the data folder's drive has less than 1 GiB free (`DRIVE_RESERVE_BYTES`), every put answers `Failed` with `DRIVE_RESERVE`, and nothing is removed for it. Say so in the plugin's status; the administrator chooses a smaller limit or frees the drive.
+- **A cache, not a store:** ECore may lose entries (a damaged entry reads as `Missing`; an admin may empty the cache while emcc is stopped; the copies between the picture's stores leave it out). **Keep anything that must survive in documents,** and work without the cache's entries.
+- **ECore gives it** (the CDA's part of CR-0062, C8), and so does the test kit (`FakeCache`).
+
 ## Web part (TypeScript)
 
 A web part has no store object. It uses ([`context.ts`](../../../web/plugin-sdk/src/context.ts), [`objects.ts`](../../../web/plugin-sdk/src/objects.ts)):
@@ -174,6 +197,8 @@ ctx.documents().seed("layers", JsonObject.of(Map.of()));
 ctx.runUntilIdle();
 assertThat(ctx.store().objects()).hasSize(1);
 ```
+
+**The plugin cache** (SDK 1.13.0): [`FakeCache`](../../../server/plugin-sdk/testkit/src/main/java/dev/emcc/sdk/testkit/FakeCache.java) (`ctx.cache()`) keeps entries in memory with ECore's limit, order of use and refusals: `seed(key, bytes)`, `driveReserve(true)` (every put fails as at a nearly full drive), `lose(key)`, `failNext(message)`, and `keys()` (least recently used first), `peek(key)`, `bytes()`, `currentLimit()`, none of which counts as a use.
 
 Also `seed(layer)`, `seed(object)`, `requests()`, `applyAs(actor, user, change)` (a user's change, with permissions, workspaces and the lock), `restart()`, `snapshotNow()` and `unsaved()` for updates that are not saved, `timeOutNextQuery()`, `dropNextRequest()`, `areaMatcher(...)`; `FakeDocuments.failNext(reason)` and `stored()`.
 

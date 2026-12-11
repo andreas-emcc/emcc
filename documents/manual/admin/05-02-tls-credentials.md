@@ -56,7 +56,7 @@ The trust store is always needed. The key store is needed where the other system
    ```
 
    The private key is in PKCS #8 form, plain or encrypted, or an unencrypted RSA or EC key, as TAK Server's tools give them.
-4. Restart the server. A credential is read when the server starts, so a changed one also needs a restart. The log then has a line `TLS credential tak-north read from emc2.tls.tak-north.*`.
+4. Restart the server. A credential that you write by hand is read when the server starts, so a changed one also needs a restart. (**Import…** in [Settings › Certificates](05-03-settings-certificates.md) makes steps 2 to 4 for you, with no restart: choose the files, give the passwords and the name, and Check, then Import.) The log then has a line `TLS credential tak-north read from emc2.tls.tak-north.*`.
 5. Add or open the link in [Settings, Cursor on Target](../src/05-10-cot.md), set its Transport to `tls`, and choose your credential in the field **TLS credential**, in the group **Connection**. The field is greyed for the other transports.
 
 Paths may start with `%emcc%/`. The files and the passwords are as protected as the rest of the folder: see [The credentials folder](03-02-credentials.md).
@@ -87,7 +87,7 @@ TLS for connections that **listen** comes later. In this release a plugin's TLS 
 |---|---|
 | The link does not connect, and the log says the handshake failed | The trust store does not hold the certificate authority of the other system, or the other system does not accept emcc's client certificate. Check the credential, and the user the certificate was issued for |
 | The log says the certificate is for another host | The link's Host is not a name in the other system's certificate. Use the name the certificate has |
-| The link's status says the certificate has expired | Get a new certificate, replace the file and restart the server |
+| The link's status says the certificate has expired | Get a new certificate and **Replace…** the credential in [Settings › Certificates](05-03-settings-certificates.md). A link that is connected keeps the old one until it connects again. By hand: replace the file and restart the server |
 | The link has no credential, and the log names a missing credential | The link uses its own name as the credential's name, and no such credential exists. Choose one in the link's form |
 | The Monitor marks a certificate | It expires within 30 days. Get a new one in time |
 | The server logs a warning about the file's permissions | See [The credentials folder](03-02-credentials.md) |

@@ -15,9 +15,14 @@ import org.jspecify.annotations.Nullable;
  * Mesh mesh = model == null ? null : model.coarse();
  * }</pre>
  *
- * <p>In 1.11.0 the library holds the shipped models only, {@link ModelTable#SHIPPED_IDS}; an admin's
- * models folder comes in M11 with its own change request. The test kit's {@code FakeModelLibrary}
- * gives the four as boxes of their sizes.
+ * <p>In 1.11.0 the library holds the shipped models only, {@link ModelTable#SHIPPED_IDS}. <b>From
+ * SDK 1.13.0 (CR-0063)</b> it also holds an admin's models, from the folder an admin sets ({@code
+ * <id>.glb}; one with a shipped id replaces that model), and {@link #forSymbol} reads the admin's
+ * {@code models.json} rules before the shipped table ({@link ModelTable#modelId(List,
+ * dev.emcc.sdk.model.Symbol)}). ECore reads them once at its start, so the library is fixed while
+ * the server runs. Plugins see no difference: they ask the library, never a file or the table. The
+ * test kit's {@code FakeModelLibrary} gives the four as boxes of their sizes, and takes a test's
+ * own models ({@code put}) and rules ({@code rules}).
  */
 public interface ModelLibrary {
 
@@ -27,7 +32,11 @@ public interface ModelLibrary {
   /** The model with this id, or {@code null}. */
   @Nullable Model3d model(String id);
 
-  /** The library's ids, in a fixed order: {@code tank}, {@code truck}, {@code helicopter}, {@code fighter} in 1.11.0. */
+  /**
+   * The library's ids, in a fixed order: the shipped ones, {@code tank}, {@code truck}, {@code
+   * helicopter}, {@code fighter}; from 1.13.0 then an admin's new ids, sorted by name (an admin's
+   * model with a shipped id keeps that id's place).
+   */
   List<String> ids();
 
   /**

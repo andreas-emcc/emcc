@@ -394,6 +394,11 @@ class LinksTest {
     useSettings(",\"dwellAreaFade\":{\"on\":false,\"fromSeconds\":60,\"stepPercent\":5,\"invisibleAtSeconds\":10}", link);
     assertThat(ctx.effectiveStatus().detail()).as("off: nothing to name").doesNotContain("Fade");
     assertThat(ctx.effectiveStatus().state()).isNotEqualTo(PluginState.DEGRADED);
+
+    // From M11 ECore stores a fade that is off without the three fields its form hides (C5, owner ALR A; the ITA's T1).
+    useSettings(",\"detectionFade\":{\"on\":false},\"dwellAreaFade\":{\"on\":false}", link);
+    assertThat(ctx.effectiveStatus().detail()).as("off, as ECore stores it: nothing to name").doesNotContain("Fade");
+    assertThat(ctx.effectiveStatus().state()).isNotEqualTo(PluginState.DEGRADED);
   }
 
   // ---------------------------------------------------------------- criteria 24 to 26, out (T-168, T-169, CR-0040)

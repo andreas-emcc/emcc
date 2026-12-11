@@ -18,7 +18,8 @@
  *
  * SDK 1.5.0 part 4 (CR-0039 point 8; T-160): `visibleWhen`, of the same shape, hides the field
  * unless the sibling's value is in `in` (the same rules; one the form cannot use shows the field and
- * is reported). A hidden field keeps its value, which is still saved and checked; with both, the
+ * is reported). A hidden field's value is sent as it is, and ECore drops it before it checks and
+ * stores the rest (owner ALR A, M11 C5), so the answer comes back without it; with both, the
  * field is hidden first, then greyed. An object's `if`/`then`/`else`, and an `allOf` made only of
  * them, are validation only: the form shows the object's fields, and the server checks them (A1).
  *
@@ -80,7 +81,11 @@ export type Field =
   })
   | (Common & { readonly kind: 'number'; readonly integer: boolean; readonly minimum?: number; readonly maximum?: number })
   | (Common & { readonly kind: 'choice'; readonly options: readonly Json[] })
-  | (Common & { readonly kind: 'list'; readonly item: Field; readonly minItems?: number; readonly maxItems?: number })
+  | (Common & {
+    readonly kind: 'list'; readonly item: Field; readonly minItems?: number; readonly maxItems?: number;
+    /** Part D point 3: `x-emc2.item.noun`, which names each entry ("Vehicle 2") in place of the list's title. */
+    readonly noun?: string;
+  })
   | (Common & { readonly kind: 'layer'; readonly allowNew: boolean })
   | (Common & { readonly kind: 'layers'; readonly allowNew: boolean; readonly minItems?: number; readonly maxItems?: number })
   | (Common & { readonly kind: 'json' });
@@ -98,6 +103,13 @@ export const MAX_LAYER_NAME = 256;
 export function isLayerPick(value: unknown): value is LayerPick {
   return isObject(value) && typeof value.name === 'string' && (value.id === undefined || typeof value.id === 'string')
     && Object.keys(value).every((k) => k === 'id' || k === 'name');
+}
+
+/** A list's `x-emc2.item.noun`, when it is a word. */
+function itemNoun(s: Record<string, unknown>): string | undefined {
+  const ext = s['x-emc2'];
+  const item = isObject(ext) ? ext.item : undefined;
+  return isObject(item) && typeof item.noun === 'string' && item.noun.trim() !== '' ? item.noun.trim() : undefined;
 }
 
 /** The `allowNew` of an object schema annotated as a layer picker; null if it is not one. */
@@ -317,6 +329,7 @@ export function fieldOf(schema: unknown, label: string, unusable?: Unusable, pat
       }
       return {
         ...common, kind: 'list', item: fieldOf(s.items, common.label, unusable, `${path}/items`),
+        ...optional('noun', itemNoun(s)),
         ...optional('minItems', num(s.minItems)), ...optional('maxItems', num(s.maxItems)),
       };
     }

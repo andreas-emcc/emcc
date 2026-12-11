@@ -76,6 +76,7 @@ public final class FakeConnections implements Connections {
   private final int maxTasks;
   private final Map<String, SSLContext> credentials;
   private final Map<String, String> refusedCredentials;
+  private final Map<String, byte[]> keys;
   /** Tasks not stopped, children included, by name. Guarded by {@code this}. */
   private final Map<String, Task<?>> active = new LinkedHashMap<>();
   /** Every task started, by name, the latest of each name. Guarded by {@code this}. */
@@ -83,11 +84,13 @@ public final class FakeConnections implements Connections {
   /** What tasks hand to the test thread: deliveries, events, ends. */
   private final ConcurrentLinkedQueue<Runnable> toTestThread = new ConcurrentLinkedQueue<>();
 
-  FakeConnections(FakePluginContext ctx, int maxTasks, Map<String, SSLContext> credentials, Map<String, String> refusedCredentials) {
+  FakeConnections(
+      FakePluginContext ctx, int maxTasks, Map<String, SSLContext> credentials, Map<String, String> refusedCredentials, Map<String, byte[]> keys) {
     this.ctx = ctx;
     this.maxTasks = maxTasks;
     this.credentials = Map.copyOf(credentials);
     this.refusedCredentials = Map.copyOf(refusedCredentials);
+    this.keys = Map.copyOf(keys);
   }
 
   // ---------------------------------------------------------------- Connections
@@ -578,6 +581,11 @@ public final class FakeConnections implements Connections {
     @Override
     public SSLContext sslContext(String name) {
       return FakeTls.context(credentials, refusedCredentials, name, "FakePluginContext.Builder.tlsCredentials");
+    }
+
+    @Override
+    public byte[] keyedSha256(String key, byte[] data) {
+      return FakeKeys.keyedSha256(keys, key, data, "FakePluginContext.Builder.key");
     }
 
     @Override

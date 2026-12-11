@@ -267,6 +267,26 @@ class ObjectWriterTest {
   }
 
   @Test
+  void storeUnavailableIsCountedAsAnyRefusalAndTheNextWriteSendsAgain() {
+    // SDK 1.12.0, CR-0061 part 4 (owner AOR A): no hold, no retry of its own
+    var ctx = FakePluginContext.builder("ais").build();
+    ObjectWriter w = start(ctx);
+    w.targets(List.of(target("vernon", null)));
+    w.write("vernon", "002190047", at(1.48, 49.09, "vernon"));
+    ctx.runUntilIdle();
+    ctx.store().rejectNext(ChangeRejection.Code.STORE_UNAVAILABLE, "The object store cannot save changes now.");
+    w.write("vernon", "002190047", at(1.49, 49.09, "vernon"));
+    ctx.runUntilIdle();
+    assertThat(counts).containsEntry("vernon: rejected: STORE_UNAVAILABLE", 1L);
+    int before = ctx.store().requests().size();
+    w.write("vernon", "002190047", at(1.50, 49.09, "vernon"));
+    ctx.runUntilIdle();
+    assertThat(ctx.store().requests()).hasSize(before + 1);
+    assertThat(ctx.store().objects().getFirst().content().geometry()).isEqualTo(new Geometry.Point(Position.of(1.50, 49.09)));
+    assertThat(ctx.store().objects().getFirst().id().version()).as("ObjectWriter's ids are Ids.uuidV7()").isEqualTo(7);
+  }
+
+  @Test
   void writesForATargetThatIsNotSetAreDropped() {
     var ctx = FakePluginContext.builder("ais").build();
     ObjectWriter w = start(ctx);

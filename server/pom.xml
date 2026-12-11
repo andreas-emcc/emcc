@@ -39,6 +39,7 @@
     <module>../plugins/simulator/server</module>
     <module>../plugins/terrain/server</module>
     <module>../plugins/uav-simulation/server</module>
+    <module>../plugins/mavlink/server</module>
   </modules>
 
   <properties>
@@ -58,6 +59,9 @@
     <jackson.version>3.1.5</jackson.version>
     <!-- 3.0.6 is the newest release built on Jackson 3.1.x (owner approved 2026-10-07). -->
     <json-schema-validator.version>3.0.6</json-schema-validator.version>
+    <!-- The PostgreSQL picture store's driver (ADR-0068 point 10; owner, in the CDA's session, 2026-12-08).
+         ECore loads it only when an admin chooses PostgreSQL. -->
+    <postgresql.version>42.7.15</postgresql.version>
 
     <!-- Build plugins -->
     <maven-enforcer-plugin.version>3.6.3</maven-enforcer-plugin.version>
@@ -81,14 +85,14 @@
       <dependency>
         <groupId>dev.emcc</groupId>
         <artifactId>emc2-plugin-sdk</artifactId>
-        <version>1.11.0</version>
+        <version>1.13.0</version>
       </dependency>
       <dependency>
         <groupId>dev.emcc</groupId>
         <artifactId>emc2-plugin-sdk-testkit</artifactId>
         <!-- The SDK API (above) and the test kit have their own version, apart from the project version:
-             SDK 1.11.0 for both (CR-0059; changed by the PDA as the owner allowed for 1.1.0, 2026-10-15, for 1.2.0, 2026-10-26, for 1.3.0, 2026-10-30, for 1.4.0, 2026-11-05, for 1.5.0, 2026-11-10, NP A, for 1.6.0, 2026-11-12, RQ A, for 1.7.0, 2026-11-12, TD A, for 1.8.0, 2026-11-13, UO A, and for 1.9.0, 2026-11-16, ZB A; without -SNAPSHOT at the 1.9.0 freeze, ACH A, 2026-11-18; and for 1.10.0, 2026-11-23, AFS A; without -SNAPSHOT at the 1.10.0 freeze, AJF A, 2026-11-25; and for 1.11.0, 2026-11-24, AHQ A; without -SNAPSHOT at the 1.11.0 freeze, AJU A, 2026-11-28). -->
-        <version>1.11.0</version>
+             SDK 1.13.0 for both (CR-0062; changed by the PDA as the owner allowed for 1.1.0, 2026-10-15, for 1.2.0, 2026-10-26, for 1.3.0, 2026-10-30, for 1.4.0, 2026-11-05, for 1.5.0, 2026-11-10, NP A, for 1.6.0, 2026-11-12, RQ A, for 1.7.0, 2026-11-12, TD A, for 1.8.0, 2026-11-13, UO A, and for 1.9.0, 2026-11-16, ZB A; without -SNAPSHOT at the 1.9.0 freeze, ACH A, 2026-11-18; and for 1.10.0, 2026-11-23, AFS A; without -SNAPSHOT at the 1.10.0 freeze, AJF A, 2026-11-25; and for 1.11.0, 2026-11-24, AHQ A; without -SNAPSHOT at the 1.11.0 freeze, AJU A, 2026-11-28; and for 1.12.0, 2026-12-07, AOQ A, without -SNAPSHOT since its branch is the freeze, ANV A; and for 1.13.0, 2026-12-07, APP A, without -SNAPSHOT from its first step, CR-0062). -->
+        <version>1.13.0</version>
       </dependency>
       <dependency>
         <groupId>tools.jackson</groupId>
@@ -101,6 +105,11 @@
         <groupId>com.networknt</groupId>
         <artifactId>json-schema-validator</artifactId>
         <version>${json-schema-validator.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
       </dependency>
       <dependency>
         <groupId>org.slf4j</groupId>

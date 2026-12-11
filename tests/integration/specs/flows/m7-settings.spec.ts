@@ -11,7 +11,7 @@ import { installPlugins } from '../../lib/plugins.mjs';
 // within each, the shell's own entries first in General, an empty category hidden, as the briefs'
 // index (docs/plugins/briefs/README.md, "Categories") assigns the plugins; a `kind: "colour"`
 // setting (gmti's pairingColour, T-181) as the browser's colour picker beside its hex; and T-152,
-// a top bar item by workspace: the simulator's "Scenario" only in Simulation, the bookmarks and
+// a top bar item by workspace: the simulator's "Simulation" ("Scenario" until M11, owner APS A) only in Simulation, the bookmarks and
 // setups (no workspaces named) everywhere. No login: the local user has settings.admin.
 
 test.describe.configure({ timeout: 180_000 });
@@ -30,9 +30,9 @@ const FULL_LIST = [
   '# GeoMetoc', 'Natural Earth background', 'OpenStreetMap background', 'Terrain', 'WMS background maps',
   '# Map and Symbols', '2D map view', 'Coordinates', 'Symbology',
   '# Drawing', 'Draw shapes', 'Draw symbols', 'Draw tactical graphics',
-  '# Simulation', 'Simulator',
+  '# Simulation', 'MAVLink', 'Simulator',
   // The shell's own entries first, in their order; then the General plugins by name (layer-panel has no settings).
-  '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Bookmarks', 'Objects',
+  '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates', 'Bookmarks', 'Objects',
 ];
 
 function views(page: Page) {
@@ -91,7 +91,7 @@ test('an empty category is hidden (T-174): with only cot, map-view-2d, symbology
       '# Data Links', 'Cursor on Target',
       '# Map and Symbols', '2D map view', 'Symbology',
       '# Simulation', 'Simulator',
-      '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import',
+      '# General', 'General', 'Display', 'Data types', 'Layers', 'Labeling', 'Export and import', 'Certificates',
     ]);
     await closeGuarded(page);
     await stopOwnServer(server);
@@ -137,28 +137,28 @@ test('a colour setting (SDK 1.6.0 part F; gmti\'s pairingColour, T-181): the col
   }, { allowConsoleErrors: /Failed to load resource: the server responded with a status of 400/ }); // the refused save
 });
 
-test('a top bar item by workspace (T-152; SDK 1.6.0 part F): the simulator\'s "Scenario" only in Simulation; the bookmarks and the setups, which name no workspaces, in View and Simulation alike', async ({ browser }, testInfo) => {
+test('a top bar item by workspace (T-152; SDK 1.6.0 part F): the simulator\'s "Simulation" item ("Scenario" until M11, APS A) only in Simulation; the bookmarks and the setups, which name no workspaces, in View and Simulation alike', async ({ browser }, testInfo) => {
   await withM0(testInfo, browser, async ({ open }) => {
     const page = await open();
     const banner = page.getByRole('banner');
-    const scenario = banner.getByRole('button', { name: 'Scenario', exact: true });
+    const scenario = banner.getByRole('button', { name: 'Simulation', exact: true });
     const always = ['Bookmarks', 'Setups'];
     await expect(views(page).getByRole('tab', { name: 'View', exact: true })).toHaveAttribute('aria-selected', 'true');
     for (const name of always) await expect(banner.getByRole('button', { name, exact: true }), `${name} in View`).toBeVisible();
-    await expect(scenario, 'no Scenario in View').toHaveCount(0);
+    await expect(scenario, 'no Simulation item in View').toHaveCount(0);
 
     await switchTo(page, 'Simulation');
-    await expect(scenario, 'Scenario in Simulation').toBeVisible({ timeout: 15_000 });
+    await expect(scenario, 'the Simulation item in Simulation').toBeVisible({ timeout: 15_000 });
     for (const name of always) await expect(banner.getByRole('button', { name, exact: true }), `${name} in Simulation`).toBeVisible();
     await scenario.click();
-    const menu = page.getByRole('menu', { name: 'Scenario', exact: true });
-    await expect(menu.getByRole('menuitem', { name: /^Import scenario/ })).toBeVisible();
+    const menu = page.getByRole('menu', { name: 'Simulation', exact: true });
+    await expect(menu.getByRole('menuitem', { name: /^Import simulation/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
 
     for (const name of ['Settings', 'Monitor', 'View'] as const) {
       await switchTo(page, name);
-      await expect(scenario, `no Scenario in ${name}`).toHaveCount(0);
+      await expect(scenario, `no Simulation item in ${name}`).toHaveCount(0);
     }
     await page.reload();
     await expect(views(page).getByRole('tab', { name: 'View', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });

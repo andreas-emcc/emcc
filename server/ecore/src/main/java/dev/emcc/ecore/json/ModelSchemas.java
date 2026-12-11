@@ -34,7 +34,9 @@ public final class ModelSchemas {
     CHANGE_REQUEST("change-request"),
     CHANGE_EVENT("change-event"),
     CHANGE_REJECTION("change-rejection"),
-    PLUGIN_MANIFEST("plugin-manifest");
+    PLUGIN_MANIFEST("plugin-manifest"),
+    /** CR-0063: an admin's models.json (data model 1.13.0). */
+    MODEL_TABLE("model-table");
 
     private final String schemaName;
 
@@ -49,7 +51,7 @@ public final class ModelSchemas {
 
   private static final List<String> ALL = List.of(
       "common", "geometry", "security-label", "map-object", "layer", "change-request", "change-event",
-      "change-rejection", "plugin-manifest");
+      "change-rejection", "plugin-manifest", "model-table");
   private static final String RESOURCES = "/dev/emcc/ecore/json/schemas/";
 
   private final Map<Document, Schema> schemas = new EnumMap<>(Document.class);

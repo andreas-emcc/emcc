@@ -36,6 +36,7 @@ const PREFIXES = [
   ['manifest-', 'urn:emc2:schema:plugin-manifest'],
   ['object-', 'urn:emc2:schema:map-object'],
   ['layer', 'urn:emc2:schema:layer'],
+  ['model-table', 'urn:emc2:schema:model-table'],
 ];
 
 function schemaFor(file) {
@@ -48,6 +49,11 @@ function schemaFor(file) {
 // the keyword of at least one error there. This stops an example from passing
 // the test because it is broken in some other, unintended way.
 const INVALID = {
+  'model-table-newer-version.json': { path: '/version', keyword: 'const' },
+  'model-table-unknown-member.json': { path: '/symbols/0', keyword: 'additionalProperties' },
+  'model-table-odd-entity.json': { path: '/symbols/0/entity', keyword: 'pattern' },
+  'model-table-identity-7.json': { path: '/symbols/0/identity/1', keyword: 'pattern' },
+  'model-table-bad-model-id.json': { path: '/symbols/0/model', keyword: 'pattern' },
   'change-request-create-with-version.json': { path: '/data', keyword: 'unevaluatedProperties' },
   'change-request-delete-with-data.json': { path: '', keyword: 'not' },
   'object-app6d-sidc-wrong-length.json': { path: '/symbol/sidc', keyword: 'pattern' },
@@ -266,8 +272,8 @@ test('enabledWhen in the layer picker example names a sibling and leaves validat
 
 // CR-0039 point 8 (1.5.0 part 4; T-160): "x-emc2" may carry "visibleWhen", of
 // enabledWhen's shape, alone or with it. Every x-emc2 in the example has the
-// documented shape and names a sibling; validation does not change (a hidden
-// field's value is still validated), and the schema's own if/then requires
+// documented shape and names a sibling; validation does not change (the schema
+// still validates a hidden field's value; from M11 ECore drops it first, ALR A), and the schema's own if/then requires
 // what each mode and direction needs (the owner's Q45 A: by mode).
 test('visibleWhen in the settings example names a sibling and leaves validation unchanged', () => {
   const condition = {
@@ -318,11 +324,11 @@ test('visibleWhen in the settings example names a sibling and leaves validation 
   ok([{ name: 'vista', mode: 'tcp-client', direction: 'in', host: '127.0.0.1', port: 8113 }], 'a tcp-client in link needs only the peer');
   ok([{ name: 'rc1', mode: 'udp', direction: 'in', listen: { port: 4142 } }], 'a udp in link needs only the listen port');
   ok([{ name: 'out', mode: 'udp', direction: 'out', host: '127.0.0.1', port: 4181 }], 'a udp out link needs only the peer');
-  ok([{ name: 'srv', mode: 'tcp-server', direction: 'out', listen: { port: 8120 }, host: 'kept', port: 1 }], 'a hidden field keeps a valid value');
+  ok([{ name: 'srv', mode: 'tcp-server', direction: 'out', listen: { port: 8120 }, host: 'kept', port: 1 }], 'the schema accepts a valid value in a hidden field (ECore drops it from M11, ALR A)');
   refused([{ name: 'rc1', mode: 'udp', direction: 'in', host: '127.0.0.1', port: 4142 }], 'listen', 'the owner\'s RC1 case: a udp in link without a listen port');
   refused([{ name: 'srv', mode: 'tcp-server' }], 'listen', 'a tcp-server link without a listen port');
   refused([{ name: 'cli' }], 'host', 'a link of the default mode without its peer');
-  assert.equal(validate({ links: [{ name: 'srv', mode: 'tcp-server', listen: { port: 8120 }, host: '' }] }), false, 'a hidden field\'s value is still validated');
+  assert.equal(validate({ links: [{ name: 'srv', mode: 'tcp-server', listen: { port: 8120 }, host: '' }] }), false, 'the schema still validates a hidden field\'s value');
 });
 
 // CR-0060 (1.11.0, reopened; owner ALQ A, ALM A): a condition may be allOf or
@@ -378,7 +384,7 @@ test('conditions on several fields and a column object in the settings example k
   settingsAjv.addKeyword({ keyword: 'x-emc2', schemaType: 'object' });
   const validate = settingsAjv.compile(settings);
   assert.ok(validate({ links: [{ name: 'vista-in', mode: 'udp', direction: 'in', listen: { port: 64395 }, port: 59786 }] }),
-    `a hidden port stored on a udp in link stays valid (ALR A: not dropped in 1.11.0): ${JSON.stringify(validate.errors)}`);
+    `the schema accepts a hidden port on a udp in link (ECore drops it from M11 before the check, ALR A): ${JSON.stringify(validate.errors)}`);
   assert.equal(validate({ links: [{ name: 'vista-in', mode: 'udp', direction: 'in' }] }), false, 'the if/then still requires the listen port');
 });
 
@@ -495,7 +501,7 @@ test('the settings form hints have their documented shape and leave validation u
   const validate = settingsAjv.compile(manifest.settings);
   const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
   assert.ok(validate({ pairingColour: '#00FF00', links: [{ id, name: 'north', enabled: false, mode: 'udp', host: 'h', port: 4607, idleSeconds: 5 }] }), JSON.stringify(validate.errors));
-  assert.ok(validate({ links: [{ id, name: '', mode: 'tcp-server', port: 1 }] }), 'a hidden or disabled field keeps a valid value; an empty name is valid');
+  assert.ok(validate({ links: [{ id, name: '', mode: 'tcp-server', port: 1 }] }), 'the schema accepts a valid value in a hidden or disabled field; an empty name is valid');
   assert.equal(validate({ links: [{ id, name: 'n', port: 0 }] }), false, 'a hinted field is still validated');
   assert.equal(validate({ links: [{ name: 'north' }] }), false, 'the id is required: ECore fills it in before it validates (part F)');
 });

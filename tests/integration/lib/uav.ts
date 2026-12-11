@@ -323,7 +323,7 @@ export async function flyCamera(server: OwnServer, live: LiveClient, outLinkId: 
     geometry: { type: 'LineString', coordinates: flight.route },
     style: { strokeColor: '#2C784C', strokeWidth: 2, strokeDash: 'dash', pointMarkers: 'circle' },
     properties: { name: 'ITA UAV route' }, label: route.data.label,
-    extensions: { simulator: { points: [{ speedKind: 'instant', speed: flight.speed, altitudeKind: 'instant', altitude: flight.altitude }, {}], groups: [], end: 'stop' } },
+    extensions: { simulator: { points: flight.route.map((_, i) => (i < flight.route.length - 1 ? { speedKind: 'instant', speed: flight.speed, altitudeKind: 'instant', altitude: flight.altitude } : {})), groups: [], end: 'stop' } },
   };
   await applied(live, route);
   await json(server, 'POST', '/api/plugins/simulator/put-on-route', { route: route.entityId, kind: 'single', objects: [track.entityId] });

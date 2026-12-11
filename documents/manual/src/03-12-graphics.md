@@ -2,7 +2,7 @@
 
 The Graphics panel is where you place tactical graphics on the map: boundaries, phase lines, areas, axes of advance, fire support areas, range fans, obstacles and the rest of the APP-6 graphics. It is in the left pane, under Shapes. A graphic is an object like a symbol or a shape. It lives in a layer, it is shared live with everyone, and it can be selected, edited and deleted. Every graphic that you place has the data type **General**.
 
-A graphic is drawn by the map from its points. You click the points, and the map draws the graphic, in the right colours and line styles, as you go.
+A graphic is drawn by the map from its points. You click the points, and the map draws the graphic, in the right colours and line styles, as you go. A friendly graphic is black, and the Display settings can draw it blue instead: see [Display settings](03-05-display.md).
 
 ![The Graphics panel](images/graphics-panel.png "The Graphics panel.")
 

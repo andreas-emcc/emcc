@@ -4,9 +4,10 @@ import { LayersEntry } from '../../layers/LayersEntry.tsx';
 import type { ViewServices } from '../services.ts';
 import type { ShellStore, ShellView } from '../store.ts';
 import { hashOf, SETTINGS } from '../tabs.ts';
+import { CertificatesEntry } from './CertificatesEntry.tsx';
 import { DisplayEntry } from './DisplayEntry.tsx';
 import {
-  DISPLAY, GENERAL, LABELING, LAYERS, TRANSFER, settingsEntries, settingsGroups, shownEntry, unsavedCount, unsavedText, type SettingsEntry,
+  CERTIFICATES, DISPLAY, GENERAL, LABELING, LAYERS, TRANSFER, settingsEntries, settingsGroups, shownEntry, unsavedCount, unsavedText, type SettingsEntry,
 } from './entries.ts';
 import { GeneralEntry } from './GeneralEntry.tsx';
 import { LabelingEntry } from './labeling/LabelingEntry.tsx';
@@ -107,7 +108,9 @@ export function SettingsTab({ view, store, services }: { readonly view: ShellVie
           ? <p className="muted">The labeling settings are not available here.</p>
           : <LabelingEntry api={services.api} drafts={services.drafts} source={services.labeling} />)}
         {shown.id === TRANSFER && <TransferEntry services={services} panelsUnsaved={view.settingsPanels.some((p) => p.unsaved)} />}
-        {shown.id !== LAYERS && shown.id !== GENERAL && shown.id !== DISPLAY && shown.id !== LABELING && shown.id !== TRANSFER && (shown.pluginId === null
+        {shown.id === CERTIFICATES && <CertificatesEntry api={services.api} />}
+        {shown.id !== LAYERS && shown.id !== GENERAL && shown.id !== DISPLAY && shown.id !== LABELING && shown.id !== TRANSFER && shown.id !== CERTIFICATES
+          && (shown.pluginId === null
           ? <SettingsView services={services} plugins={view.plugins} />
           : (
             <>

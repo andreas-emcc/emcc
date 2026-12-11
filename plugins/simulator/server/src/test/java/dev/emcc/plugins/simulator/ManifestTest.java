@@ -62,7 +62,7 @@ class ManifestTest {
     assertThat(manifest.has("network")).isFalse();
     assertThat(manifest.getString("kind")).isEqualTo("general");
     assertThat(manifest.getString("category")).isEqualTo("simulation");
-    assertThat(manifest.getString("sdkVersion")).isEqualTo("^1.8.0");
+    assertThat(manifest.getString("sdkVersion")).isEqualTo("^1.12.0");
     assertThat(manifest.getString("icon")).as("SDK 1.8.0 part D (T-204)").isEqualTo("Play");
   }
 

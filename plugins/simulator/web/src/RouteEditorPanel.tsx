@@ -18,6 +18,7 @@ import { FailureNotice } from './FailureNotice.tsx';
 import { useModel } from './model.ts';
 import { EDIT_HINT } from './permissions.ts';
 import type { Rights } from './permissions.ts';
+import { isVehicle } from './picture.ts';
 import type { SimulationPicture } from './picture.ts';
 import { problemText } from './RoutesPanel.tsx';
 import type { ComputedPoint, RouteInfo } from './routes.ts';
@@ -226,7 +227,7 @@ function RouteForm(props: {
           <ol className="simulator-objects">
             {objects.map((o) => (
               <li key={o.id}>
-                {objectName(props.picture, o.id)} <span className="simulator-muted">({o.kind})</span>
+                {objectName(props.picture, o.id)} <span className="simulator-muted">({flown(props.picture, o.id) ? 'flown by MAVLink' : o.kind})</span>
               </li>
             ))}
           </ol>
@@ -312,6 +313,12 @@ function AllPoints(props: {
       />
     </section>
   );
+}
+
+/** A `mavlink` vehicle on a route's list (only a hand-written change puts one there): the server part never moves it (M11, function 53). */
+function flown(picture: SimulationPicture, id: string): boolean {
+  const object = picture.object(id);
+  return object !== undefined && isVehicle(object);
 }
 
 export function objectName(picture: SimulationPicture, id: string): string {

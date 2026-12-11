@@ -22,6 +22,7 @@ import { PutOnRouteModel, takeOffRoute } from './putOnRoute.ts';
 import { PutOnRoutePanel } from './PutOnRoutePanel.tsx';
 import { RoutesModel } from './routes.ts';
 import { RoutesPanel } from './RoutesPanel.tsx';
+import { CAMERAS } from './cameras.ts';
 import { SCENARIO_ITEM, SCENARIO_ORDER, ScenarioMenu } from './ScenarioMenu.tsx';
 import { SensorsModel } from './sensors.ts';
 import { SENSORS_TITLE, SensorsIcon, SensorsPanel, SensorWarnings } from './SensorsPanel.tsx';
@@ -100,12 +101,13 @@ export default definePlugin({
       component: () => <RoutesPanel model={routes} editor={editor} colour={colour} picture={picture} units={units} rights={rights} />,
     });
     // The Scenario button (function 48, T-152; SDK 1.6.0 part F): in Simulation's top bar only; it
-    // replaces function 32's two buttons in the Routes panel.
+    // replaces function 32's two buttons in the Routes panel. From M11 it carries uav-simulation's
+    // cameras through its service (function 55), asked for at each export and import.
     ctx.ui.addTopBarItem({
       id: SCENARIO_ITEM,
       order: SCENARIO_ORDER,
       workspaces: WORKSPACES,
-      component: () => <ScenarioMenu server={server} picture={picture} changes={ctx.changes} routes={routes} rights={rights} />,
+      component: () => <ScenarioMenu server={server} picture={picture} changes={ctx.changes} routes={routes} rights={rights} cameras={() => ctx.services.get(CAMERAS)} />,
     });
     ctx.ui.addPanel({
       id: 'outputs',

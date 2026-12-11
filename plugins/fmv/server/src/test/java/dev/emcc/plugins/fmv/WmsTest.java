@@ -6,7 +6,9 @@ import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.plugins.fmv.out.wms.WmsCache;
 import dev.emcc.plugins.fmv.out.wms.WmsCapabilities;
 import dev.emcc.plugins.fmv.out.wms.WmsGrid;
+import dev.emcc.plugins.fmv.out.wms.WmsSettings;
 import dev.emcc.sdk.Bytes;
+import dev.emcc.sdk.cache.PluginCache;
 import dev.emcc.sdk.channel.ChannelId;
 import dev.emcc.sdk.channel.ChannelInfo;
 import dev.emcc.sdk.channel.ChannelState;
@@ -179,40 +181,27 @@ class WmsTest {
     }
   }
 
-  /** A tile as a block document holds it (function 32). */
-  static JsonObject tileEntry(WmsGrid.Tile t, String url, String layer, byte[] image) {
-    return JsonObject.builder().put("column", JsonNumber.of(t.column())).put("row", JsonNumber.of(t.row()))
-        .put("url", JsonString.of(url)).put("layer", JsonString.of(layer)).put("format", JsonString.of("image/jpeg"))
-        .put("source", JsonString.of("Example")).put("licence", JsonString.of("CC0-1.0")).put("fetched", JsonString.of("2026-11-17T10:00:00Z"))
-        .put("image", JsonString.of(Base64.getEncoder().encodeToString(image))).build();
+  /** A tile as its block entry holds it (functions 32 and 50). */
+  static WmsCache.Kept kept(WmsGrid.Tile t, String url, String layer, byte[] image) {
+    return new WmsCache.Kept(t.column(), t.row(), 1_763_373_600_000L, url, layer, "image/jpeg", "Example", "CC0-1.0", Bytes.of(image));
   }
 
-  /** A block document of a grid with these tiles. */
-  static JsonObject block(WmsGrid grid, JsonObject... tiles) {
-    return JsonObject.builder().put("version", JsonNumber.of(2)).put("crs", JsonNumber.of(grid.crs().code()))
-        .put("metresPerPixel", JsonNumber.of(grid.metresPerPixel())).put("tilePixels", JsonNumber.of(grid.tilePixels()))
-        .put("tiles", new JsonArray(List.of(tiles))).build();
-  }
-
-  /** Seeds one tile in its block, and an index naming it. */
+  /** Seeds one tile in its block entry of the plugin cache, as a run before left it. */
   static void seedTile(FakePluginContext c, WmsGrid grid, WmsGrid.Tile t, String url, String layer, byte[] image) {
-    c.documents().seed(grid.blockKey(t.column(), t.row()), block(grid, tileEntry(t, url, layer, image)));
-    c.documents().seed(WmsCache.INDEX_KEY, JsonObject.builder().put("version", JsonNumber.of(2))
-        .put("blocks", JsonArray.of(JsonString.of(grid.blockKey(t.column(), t.row()))))
-        .put("tiles", JsonArray.of(JsonArray.of(JsonNumber.of(0), JsonNumber.of(t.column()), JsonNumber.of(t.row()), JsonNumber.of(image.length)))).build());
+    c.cache().seed(grid.blockKey(t.column(), t.row()), WmsCache.encode(grid, List.of(kept(t, url, layer, image))));
   }
 
-  /** The kept tiles of every block document, by tile key. */
-  Map<String, JsonObject> keptTiles(WmsGrid grid) {
-    Map<String, JsonObject> tiles = new LinkedHashMap<>();
-    ctx.documents().stored().forEach((key, doc) -> {
+  /** The kept tiles of every block entry in the plugin cache, by tile key. */
+  Map<String, WmsCache.Kept> keptTiles(WmsGrid grid) {
+    Map<String, WmsCache.Kept> tiles = new LinkedHashMap<>();
+    for (String key : ctx.cache().keys()) {
       if (key.startsWith(WmsGrid.PREFIX)) {
-        for (JsonValue v : ((JsonArray) doc.get("tiles")).values()) {
-          JsonObject t = (JsonObject) v;
-          tiles.put(grid.key((int) t.getNumber("column").doubleValue(), (int) t.getNumber("row").doubleValue()), t);
+        Map<Long, WmsCache.Kept> content = new LinkedHashMap<>();
+        if (WmsCache.decode(key, ctx.cache().peek(key), content) != null) {
+          content.values().forEach(k -> tiles.put(grid.key(k.column(), k.row()), k));
         }
       }
-    });
+    }
     return tiles;
   }
 
@@ -222,18 +211,6 @@ class WmsTest {
       uris.add(c.uri().toString());
     }
     return uris;
-  }
-
-  /** The written index's tiles by tile key, least recently used first. */
-  List<String> indexKeys(WmsGrid grid) {
-    JsonObject index = ctx.documents().stored().get(WmsCache.INDEX_KEY);
-    assertThat(index.getNumber("version").doubleValue()).isEqualTo(2);
-    List<String> keys = new ArrayList<>();
-    for (JsonValue v : ((JsonArray) index.get("tiles")).values()) {
-      JsonArray a = (JsonArray) v;
-      keys.add(grid.key((int) ((JsonNumber) a.get(1)).doubleValue(), (int) ((JsonNumber) a.get(2)).doubleValue()));
-    }
-    return keys;
   }
 
   // ------------------------------------------------------------------- criterion 33
@@ -251,33 +228,23 @@ class WmsTest {
     assertThat(fetched).contains(grid.getMap(URL, "ortho", "image/jpeg", looked(grid)).toString());
     assertThat(ctx.httpCalls()).allSatisfy(c -> assertThat(c.credential()).isNull());
     String line = status();
-    assertThat(line).contains("WMS imagery: fetching from wms.example, " + fetched.size() + " tiles kept", "source Example", "licence CC0-1.0",
-        "wms fetched " + fetched.size());
+    assertThat(line).containsPattern("WMS imagery: fetching from wms\\.example, \\d+\\.\\d MB of 250 MB kept \\(\\d+ blocks?\\)").contains("source Example",
+        "licence CC0-1.0", "wms fetched " + fetched.size());
 
-    // the documents: blocks of 4 × 4 tiles under the prefix, by the owner's key and the documents' rule, and the index outside it
-    Set<String> blockKeys = new HashSet<>();
-    ctx.documents().stored().forEach((key, doc) -> {
-      if (key.startsWith(WmsGrid.PREFIX)) {
-        blockKeys.add(key);
-        assertThat(Documents.checkKey(key)).matches("wms-tile-cache\\.3006-10\\.0-256-b\\d+-\\d+");
-        assertThat(doc.getNumber("version").doubleValue()).isEqualTo(2);
-      } else {
-        assertThat(key).isEqualTo(WmsCache.INDEX_KEY).doesNotStartWith(WmsGrid.PREFIX); // no other document of fmv starts with the prefix
-      }
-    });
-    Map<String, JsonObject> kept = keptTiles(grid);
+    // the plugin cache (function 50): blocks of 4 × 4 tiles under the prefix, by the owner's key; no tile in the documents
+    Set<String> blockKeys = new HashSet<>(ctx.cache().keys());
+    assertThat(blockKeys).allSatisfy(key -> assertThat(PluginCache.checkKey(key)).matches("wms-tile-cache\\.3006-10\\.0-256-b\\d+-\\d+"));
+    assertThat(ctx.documents().stored().keySet()).noneMatch(k -> k.startsWith(WmsGrid.PREFIX) || k.equals(WmsCache.OLD_INDEX_KEY));
+    Map<String, WmsCache.Kept> kept = keptTiles(grid);
     assertThat(kept).hasSize(fetched.size());
     assertThat(blockKeys).hasSizeLessThan(fetched.size()); // several to a block
     kept.forEach((key, t) -> {
-      int column = (int) t.getNumber("column").doubleValue();
-      int row = (int) t.getNumber("row").doubleValue();
-      assertThat(blockKeys).contains(grid.blockKey(column, row));
-      assertThat(t.getString("source")).isEqualTo("Example");
-      assertThat(t.getString("licence")).isEqualTo("CC0-1.0");
-      assertThat(t.getString("url")).isEqualTo(URL);
-      assertThat(Base64.getDecoder().decode(t.getString("image"))).isEqualTo(jpeg(Color.GREEN));
+      assertThat(blockKeys).contains(grid.blockKey(t.column(), t.row()));
+      assertThat(t.source()).isEqualTo("Example");
+      assertThat(t.licence()).isEqualTo("CC0-1.0");
+      assertThat(t.url()).isEqualTo(URL);
+      assertThat(t.image().toArray()).isEqualTo(jpeg(Color.GREEN));
     });
-    assertThat(indexKeys(grid)).containsExactlyInAnyOrderElementsOf(kept.keySet());
 
     // the server gone: the camera flies again and the tiles come from the cache
     land();
@@ -290,60 +257,63 @@ class WmsTest {
   }
 
   @Test
-  void criterion49TheTile9001RemovesTheLeastRecentlyUsedOne() {
+  void criterion73PastTheCacheSizeTheLeastRecentlyUsedBlocksGoAndTheMonitorSaysTheSizeOfTheLimit() {
     WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 10);
     WmsGrid.Tile used = looked(grid);
-    List<WmsGrid.Tile> fillers = new ArrayList<>();
-    for (int i = 1; i < WmsCache.MAX_TILES; i++) {
-      fillers.add(grid.tile(5000 + i % 100, i / 100)); // far away, 100 a row: 25 × 23 blocks
-    }
+    long limit = 10L * 1024 * 1024;
+    List<String> fillers = new ArrayList<>();
     start(b -> { }, c -> {
-      List<String> blocks = new ArrayList<>(List.of(grid.blockKey(used.column(), used.row())));
-      List<JsonValue> tiles = new ArrayList<>();
-      tiles.add(JsonArray.of(JsonNumber.of(0), JsonNumber.of(used.column()), JsonNumber.of(used.row()), JsonNumber.of(1000))); // the oldest, but used again below
-      for (WmsGrid.Tile f : fillers) {
-        String key = grid.blockKey(f.column(), f.row());
-        if (!blocks.contains(key)) {
-          blocks.add(key);
+      seedTile(c, grid, used, URL, "ortho", jpeg(Color.BLUE)); // the oldest, but used below
+      byte[] big = new byte[400_000];
+      big[0] = (byte) 0xFF;
+      big[1] = (byte) 0xD8;
+      big[2] = (byte) 0xFF;
+      for (int i = 0; ; i++) { // far away, a block each, until the cache is within 300 bytes of 10 MB
+        WmsGrid.Tile f = grid.tile(5000 + 4 * i, 0);
+        int room = (int) (limit - c.cache().bytes()) - 300;
+        int size = Math.min(big.length, room - (WmsCache.encode(grid, List.of(kept(f, URL, "ortho", new byte[0]))).size()));
+        if (size < 1000) {
+          break;
         }
-        tiles.add(JsonArray.of(JsonNumber.of(blocks.indexOf(key)), JsonNumber.of(f.column()), JsonNumber.of(f.row()), JsonNumber.of(1000)));
+        c.cache().seed(grid.blockKey(f.column(), f.row()), WmsCache.encode(grid, List.of(kept(f, URL, "ortho", java.util.Arrays.copyOf(big, size)))));
+        fillers.add(grid.blockKey(f.column(), f.row()));
       }
-      c.documents().seed(WmsCache.INDEX_KEY, JsonObject.builder().put("version", JsonNumber.of(2))
-          .put("blocks", new JsonArray(blocks.stream().map(k -> (JsonValue) JsonString.of(k)).toList())).put("tiles", new JsonArray(tiles)).build());
-      c.documents().seed(grid.blockKey(used.column(), used.row()), block(grid, tileEntry(used, URL, "ortho", jpeg(Color.BLUE))));
     });
     serve(grid, jpeg(Color.GREEN));
-    use(wms(10, SOURCED));
+    use(wms(10, SOURCED + ",\"cacheMegabytes\":10"));
     fly();
     int fetched = ctx.httpCalls().size();
     assertThat(fetched).isGreaterThanOrEqualTo(2);
     assertThat(fetchedUris()).doesNotContain(grid.getMap(URL, "ortho", "image/jpeg", used).toString()); // kept: from the cache
+    assertThat(ctx.cache().currentLimit()).isEqualTo(limit);
+    assertThat(ctx.cache().bytes()).isLessThanOrEqualTo(limit);
 
-    // each fetched tile beyond 9 000 removed the least recently used one: the oldest fillers, not the tile just used
-    assertThat(status()).contains(WmsCache.MAX_TILES + " tiles kept", "wms from cache 1", "wms fetched " + fetched);
-    List<String> index = indexKeys(grid);
-    List<String> fillerKeys = fillers.stream().map(WmsGrid.Tile::key).toList();
-    assertThat(index).hasSize(WmsCache.MAX_TILES).contains(used.key()).doesNotContainAnyElementsOf(fillerKeys.subList(0, fetched));
-    assertThat(index).contains(fillerKeys.get(fetched)); // the next oldest stays
-    assertThat(index.indexOf(used.key())).isGreaterThan(index.indexOf(fillerKeys.get(fillerKeys.size() - 1))); // used: now among the newest
+    // past the 10 MB the least recently used blocks went: the first fillers, not the used tile's block (read: a use)
+    List<String> keys = ctx.cache().keys();
+    assertThat(keys).contains(grid.blockKey(used.column(), used.row())).doesNotContain(fillers.get(0)).contains(fillers.get(fillers.size() - 1));
+    assertThat(keys.indexOf(grid.blockKey(used.column(), used.row()))).isGreaterThan(keys.indexOf(fillers.get(fillers.size() - 1)));
+    ctx.advance(WmsCache.USAGE_EVERY); // the count: asked at most once a minute
+    frames();
+    assertThat(source().getObject("tiles").getNumber("bytes").doubleValue()).isEqualTo(ctx.cache().bytes());
+    assertThat(source().getObject("tiles").getNumber("blocks").doubleValue()).isEqualTo(keys.size());
+    assertThat(source().getObject("tiles").getNumber("limitMegabytes").doubleValue()).isEqualTo(10);
+    assertThat(source().getObject("tiles").get("notKeeping")).isEqualTo(dev.emcc.sdk.json.JsonNull.INSTANCE);
+    assertThat(status()).containsPattern("\\d+\\.\\d MB of 10 MB kept \\(" + keys.size() + " blocks\\)").contains("wms from cache 1", "wms fetched " + fetched);
   }
 
   @Test
-  void criterion49ATileTooLargeToKeepIsCountedInTheStatusAndNotKept() {
-    start();
+  void criterion76AtTheDrivesReserveTilesAreDrawnNotKeptAndTheWmsLineSaysWhy() {
+    start(b -> { }, c -> c.cache().driveReserve(true));
     WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 10);
-    byte[] large = new byte[800 * 1024]; // within the 1 MiB fetched (owner, 2026-11-24), over a block as base64
-    new java.util.Random(1).nextBytes(large);
-    large[0] = (byte) 0xFF;
-    large[1] = (byte) 0xD8;
-    large[2] = (byte) 0xFF;
-    serve(grid, large);
+    serve(grid, jpeg(Color.GREEN));
     use(wms(10, SOURCED));
     fly();
     int fetched = ctx.httpCalls().size();
     assertThat(fetched).isPositive();
-    assertThat(status()).contains("wms fetched " + fetched, "0 tiles kept", "fetched " + fetched + ", too large to keep " + fetched); // the WMS line, as "not kept"
-    assertThat(ctx.documents().stored().keySet()).noneMatch(k -> k.startsWith(WmsGrid.PREFIX));
+    assertThat(ctx.cache().keys()).isEmpty();
+    assertThat(status()).contains("wms fetched " + fetched, "kept (0 blocks); not keeping tiles (the drive is nearly full)");
+    assertThat(source().getObject("tiles").getString("notKeeping")).isEqualTo("the drive is nearly full");
+    assertThat(ctx.effectiveStatus().state()).isEqualTo(dev.emcc.sdk.PluginState.OK); // the plugin's status stays as it is
   }
 
   @Test
@@ -357,8 +327,8 @@ class WmsTest {
     assertThat(status()).contains("WMS imagery: fetching from wms.example", "source not given, licence not given");
     // the kept tiles keep the empty values
     assertThat(keptTiles(grid)).isNotEmpty().allSatisfy((key, t) -> {
-      assertThat(t.getString("source")).isEmpty();
-      assertThat(t.getString("licence")).isEmpty();
+      assertThat(t.source()).isEmpty();
+      assertThat(t.licence()).isEmpty();
     });
     // one of the two given: the line names it, and says the other is not
     use(wms(10, ",\"source\":\"Example\""));
@@ -375,9 +345,9 @@ class WmsTest {
     fly();
     assertThat(status()).contains("wms from cache 1"); // used at once
     assertThat(fetchedUris()).contains(grid.getMap(URL, "ortho", "image/jpeg", old).toString()); // and fetched again from the layer set now
-    JsonObject replaced = keptTiles(grid).get(old.key());
-    assertThat(replaced.getString("layer")).isEqualTo("ortho");
-    assertThat(Base64.getDecoder().decode(replaced.getString("image"))).isEqualTo(jpeg(Color.GREEN));
+    WmsCache.Kept replaced = keptTiles(grid).get(old.key());
+    assertThat(replaced.layer()).isEqualTo("ortho");
+    assertThat(replaced.image().toArray()).isEqualTo(jpeg(Color.GREEN));
   }
 
   // ------------------------------------------------------------------- the owner's answers and O7
@@ -391,9 +361,9 @@ class WmsTest {
     use(wms(10, SOURCED));
     fly();
     assertThat(fetchedUris()).contains(grid.getMap(URL, "ortho", "image/jpeg", old).toString());
-    JsonObject replaced = keptTiles(grid).get(old.key());
-    assertThat(replaced.getString("url")).isEqualTo(URL);
-    assertThat(Base64.getDecoder().decode(replaced.getString("image"))).isEqualTo(jpeg(Color.GREEN));
+    WmsCache.Kept replaced = keptTiles(grid).get(old.key());
+    assertThat(replaced.url()).isEqualTo(URL);
+    assertThat(replaced.image().toArray()).isEqualTo(jpeg(Color.GREEN));
     assertThat(status()).contains("wms from cache 1");
   }
 
@@ -409,23 +379,43 @@ class WmsTest {
     assertThat(fetchedUris()).contains(grid.getMap(URL, "ortho", "image/jpeg", other).toString());
     assertThat(status()).doesNotContain("wms from cache");
     // a block of its own, by its tile size; the other block left as it was
-    assertThat(ctx.documents().stored().get(grid.blockKey(other.column(), other.row())).getNumber("tilePixels").doubleValue()).isEqualTo(256);
-    assertThat(ctx.documents().stored().get(large.blockKey(other.column(), other.row())).getNumber("tilePixels").doubleValue()).isEqualTo(512);
+    assertThat(WmsCache.decode(grid.blockKey(other.column(), other.row()), ctx.cache().peek(grid.blockKey(other.column(), other.row())), new LinkedHashMap<>()))
+        .isEqualTo(grid);
+    assertThat(WmsCache.decode(large.blockKey(other.column(), other.row()), ctx.cache().peek(large.blockKey(other.column(), other.row())), new LinkedHashMap<>()))
+        .isEqualTo(large);
   }
 
   @Test
-  void o7AtMostFourAtATime() {
+  void criterion67EightRequestsAtATimeByDefaultTwelveOnceSetAndAGetCapabilitiesStillGoesOut() {
     start();
-    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 10);
-    for (WmsGrid.Tile t : near(grid, 6)) {
-      ctx.upstream().respondAfter(Duration.ofMillis(300), grid.getMap(URL, "ortho", "image/jpeg", t).toString(), 200, JPEG, Bytes.of(jpeg(Color.GREEN)));
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 1); // 256 m tiles: about 240 in the round
+    for (WmsGrid.Tile t : near(grid, 6)) { // the fake holds its answers
+      ctx.upstream().respondAfter(Duration.ofSeconds(8), grid.getMap(URL, "ortho", "image/jpeg", t).toString(), 200, JPEG, Bytes.of(jpeg(Color.GREEN)));
     }
-    use(wms(10, SOURCED));
+    use(wms(1, SOURCED));
     fly();
-    assertThat(ctx.httpCalls()).hasSize(WmsCache.MAX_IN_FLIGHT);
-    ctx.advance(Duration.ofMillis(300));
+    assertThat(ctx.httpCalls()).hasSize(WmsSettings.DEFAULT_REQUESTS_AT_ONCE);
+    for (int s = 0; s < 3; s++) { // never a ninth while the 8 are under way
+      ctx.advance(Duration.ofSeconds(1));
+      ctx.runUntilIdle();
+      assertThat(ctx.httpCalls()).hasSize(8);
+    }
+    assertThat(status()).contains("waiting");
+
+    use(wms(1, SOURCED + ",\"requestsAtOnce\":12")); // the next request, without a restart or a new plan
+    ctx.advance(Duration.ofMillis(500));
     ctx.runUntilIdle();
-    assertThat(ctx.httpCalls()).hasSizeGreaterThan(WmsCache.MAX_IN_FLIGHT);
+    assertThat(ctx.httpCalls()).hasSize(12);
+    ctx.advance(Duration.ofSeconds(1));
+    ctx.runUntilIdle();
+    assertThat(ctx.httpCalls()).hasSize(12);
+
+    String caps = WmsCapabilities.request(URL).toString(); // with 12 tiles under way, the SDK's 16 leave room for GetCapabilities
+    ctx.upstream().respond(caps, 200, Headers.of("Content-Type", "text/xml"), Bytes.utf8(CAPABILITIES));
+    var call = ctx.post("/wms/capabilities", JsonObject.empty());
+    ctx.runUntilIdle();
+    assertThat(call.reply().status()).isEqualTo(200);
+    assertThat(ctx.httpCalls()).hasSize(13).last().satisfies(c -> assertThat(c.uri().toString()).isEqualTo(caps));
   }
 
   @Test
@@ -467,8 +457,8 @@ class WmsTest {
     use(wms(10, SOURCED));
     fly();
     String line = status();
-    assertThat(line).contains("wms failed", "last failure: not an image", "0 tiles kept");
-    assertThat(ctx.documents().stored().keySet()).noneMatch(k -> k.startsWith(WmsGrid.PREFIX));
+    assertThat(line).contains("wms failed", "last failure: not an image", "0.0 MB of 250 MB kept (0 blocks)");
+    assertThat(ctx.cache().keys()).isEmpty();
   }
 
   // ------------------------------------------------------------------- criterion 50: why a source does not work
@@ -595,7 +585,7 @@ class WmsTest {
       use(wms(10, SOURCED));
       fly();
       assertReason(c[2]);
-      assertThat(ctx.documents().stored().keySet()).noneMatch(k -> k.startsWith(WmsGrid.PREFIX)); // nothing kept
+      assertThat(ctx.cache().keys()).isEmpty(); // nothing kept
       stop();
       ctx = null;
     }
@@ -639,11 +629,7 @@ class WmsTest {
 
   @Test
   void criterion50AfterASettingsChangeTheTilesDrawnBeforeSayNothing() {
-    start(b -> { }, c -> { // the plugin's 1 000 documents used up: nothing is kept, so the second layer's tiles cannot come from the cache
-      for (int i = 0; i < Documents.MAX_DOCUMENTS; i++) {
-        c.documents().seed("filler-" + i, JsonObject.empty());
-      }
-    });
+    start(b -> { }, c -> c.cache().driveReserve(true)); // nothing is kept, so the second layer's tiles cannot come from the cache
     WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 10);
     serve(grid, jpeg(Color.WHITE));
     use(wms(10, SOURCED));
@@ -758,11 +744,11 @@ class WmsTest {
     fly();
     status();
     String plugin = ctx.pluginStatus().detail();
-    assertThat(plugin).matches("UAV North: Rendering Hawk 1 640×360 25 to 127\\.0\\.0\\.1:\\d+; WMS: fetching from wms\\.example, \\d+ tiles kept");
+    assertThat(plugin).matches("UAV North: Rendering Hawk 1 640×360 25 to 127\\.0\\.0\\.1:\\d+; WMS: fetching from wms\\.example, \\d+\\.\\d MB of 250 MB kept \\(\\d+ blocks?\\)");
     assertThat(plugin).doesNotContain("poses/min", "wms fetched", "source Example");
     var details = ctx.computeTask("render-" + LINK).details();
     assertThat(details.get("status")).startsWith("UAV North [out, udp 127.0.0.1:").contains("poses/min", "frames/min", "wms fetched");
-    assertThat(details.get("wms")).startsWith("WMS imagery: fetching from wms.example, ").contains("tiles kept (", "source Example", "licence CC0-1.0");
+    assertThat(details.get("wms")).startsWith("WMS imagery: fetching from wms.example, ").contains(" MB of 250 MB kept (", "source Example", "licence CC0-1.0");
   }
 
   @Test
@@ -774,7 +760,7 @@ class WmsTest {
     fly();
     status();
     // a fault first, so that "… and N more" never hides it
-    assertThat(ctx.pluginStatus().detail()).startsWith("WMS: not fetching from wms.example (HTTP 404), 0 tiles kept; UAV North: Rendering Hawk 1");
+    assertThat(ctx.pluginStatus().detail()).startsWith("WMS: not fetching from wms.example (HTTP 404), 0.0 MB of 250 MB kept (0 blocks); UAV North: Rendering Hawk 1");
   }
 
   // ------------------------------------------------------------------- M10 F9: the source's endpoints (criterion 54)
@@ -833,12 +819,15 @@ class WmsTest {
     JsonObject s = source();
     assertThat(s.getString("url")).isEqualTo(URL);
     assertThat(s.get("capabilities")).isEqualTo(dev.emcc.sdk.json.JsonNull.INSTANCE); // none asked yet
-    JsonObject tiles = s.getObject("tiles");
-    int fetched = ctx.httpCalls().size();
-    assertThat(tiles.getNumber("kept").doubleValue()).isEqualTo(fetched);
-    assertThat(tiles.getNumber("fetched").doubleValue()).isEqualTo(fetched);
-    assertThat(tiles.getNumber("bytes").doubleValue()).isPositive();
     assertThat(s.get("reason")).isEqualTo(dev.emcc.sdk.json.JsonNull.INSTANCE);
+    ctx.advance(WmsCache.USAGE_EVERY); // the cache's usage: asked at most once a minute (function 50)
+    frames();
+    JsonObject tiles = source().getObject("tiles");
+    int fetched = ctx.httpCalls().size();
+    assertThat(tiles.getNumber("blocks").doubleValue()).isEqualTo(ctx.cache().keys().size()).isPositive();
+    assertThat(tiles.getNumber("fetched").doubleValue()).isEqualTo(fetched);
+    assertThat(tiles.getNumber("bytes").doubleValue()).isEqualTo(ctx.cache().bytes()).isPositive();
+    assertThat(tiles.get("notKeeping")).isEqualTo(dev.emcc.sdk.json.JsonNull.INSTANCE);
 
     WmsGrid finer = new WmsGrid(ImagerySet.Crs.EPSG_3006, 256, 5); // other tiles, not kept: fetched, and the server answers 404
     for (WmsGrid.Tile t : near(finer, 6)) {
@@ -963,6 +952,138 @@ class WmsTest {
     int cr = pic[w * h + (w / 2) * (h / 2) + (h / 4) * (w / 2) + w / 4] & 0xFF;
     assertThat(cb).as("the centre has the green tile's chroma, not grey (128)").isLessThan(90);
     assertThat(cr).isLessThan(90);
+  }
+
+  // ------------------------------------------------------------------- M11, EPSG:3857 (function 47)
+
+  static final Color[] QUARTERS = {Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW}; // top left, top right, bottom left, bottom right
+
+  static byte[] quarters() {
+    try {
+      BufferedImage im = new BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB);
+      var g = im.createGraphics();
+      for (int q = 0; q < 4; q++) {
+        g.setColor(QUARTERS[q]);
+        g.fillRect(q % 2 * 128, q / 2 * 128, 128, 128);
+      }
+      g.dispose();
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      ImageIO.write(im, "jpeg", out);
+      return out.toByteArray();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Test
+  void criterion71AnEpsg3857TileInFourColoursShowsTheQuarterWhereThePictureLooks() {
+    start();
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 10).at(62.4);
+    assertThat(grid.level()).isEqualTo(13);
+    WmsGrid.Tile seen = looked(grid); // where the test pose's line of sight meets the ground: about 17.33 E, 62.39 N
+    double d = 1000 / Math.tan(Math.toRadians(30));
+    double b = Math.toRadians(135);
+    double[] xy = new double[2];
+    grid.project(17.3 + Math.toDegrees(d * Math.sin(b) / (6_371_009 * Math.cos(Math.toRadians(62.4)))), 62.4 + Math.toDegrees(d * Math.cos(b) / 6_371_009), xy);
+    ImagerySet.TileSpec spec = seen.spec();
+    double fx = (xy[0] - spec.minX()) / (spec.maxX() - spec.minX());
+    double fy = (spec.maxY() - xy[1]) / (spec.maxY() - spec.minY()); // from the top, as the image's rows
+    assertThat(Math.abs(fx - 0.5)).as("not on a quarter's edge").isGreaterThan(0.1);
+    assertThat(Math.abs(fy - 0.5)).isGreaterThan(0.1);
+    int quarter = (fy < 0.5 ? 0 : 2) + (fx < 0.5 ? 0 : 1);
+    for (int r = seen.row() - 3; r <= seen.row() + 3; r++) {
+      for (int c = seen.column() - 3; c <= seen.column() + 3; c++) {
+        WmsGrid.Tile t = grid.tile(c, r);
+        ctx.upstream().respond(grid.getMap(URL, "ortho", "image/jpeg", t).toString(), 200, JPEG,
+            Bytes.of(t.key().equals(seen.key()) ? quarters() : jpeg(Color.GRAY)));
+      }
+    }
+    use(wms(10, SOURCED).replace("EPSG:3006", "EPSG:3857"));
+    String task = "render-" + LINK;
+    for (int i = 0; i < 20; i++) {
+      ctx.channels().deliver(new ChannelId("fmv", "out-" + LINK), OutputTest.pose(CAMERA, UNCLASSIFIED, ctx.clock()));
+      ctx.runUntilIdle();
+      if (ctx.compute().names().contains(task)) {
+        ctx.computeTask(task).awaitIdle();
+        encodeAll();
+        ctx.computeTask(task).awaitIdle();
+      }
+      ctx.advance(Duration.ofMillis(40));
+    }
+    assertThat(fetchedUris()).contains(grid.getMap(URL, "ortho", "image/jpeg", seen).toString());
+    byte[] pic = ctx.conversions().encoders().getLast().pictures().getLast().data().toArray();
+    int w = 640;
+    int h = 360;
+    int cb = pic[w * h + (h / 4) * (w / 2) + w / 4] & 0xFF; // the picture's centre, in the Cb plane
+    int cr = pic[w * h + (w / 2) * (h / 2) + (h / 4) * (w / 2) + w / 4] & 0xFF;
+    int nearest = -1;
+    double best = Double.MAX_VALUE;
+    for (int q = 0; q < 4; q++) { // BT.601's chroma of each quarter's colour
+      Color c = QUARTERS[q];
+      double qcb = 128 - 0.1687 * c.getRed() - 0.3313 * c.getGreen() + 0.5 * c.getBlue();
+      double qcr = 128 + 0.5 * c.getRed() - 0.4187 * c.getGreen() - 0.0813 * c.getBlue();
+      double dist = Math.hypot(qcb - cb, qcr - cr);
+      if (dist < best) {
+        best = dist;
+        nearest = q;
+      }
+    }
+    assertThat(nearest).as("the centre (Cb %d, Cr %d) shows the quarter where the camera looks", cb, cr).isEqualTo(quarter);
+  }
+
+  @Test
+  void anotherLayerSetWhileTheCameraFliesUsesTheKeptTilesAndFetchesThemAgainInEpsg3857() {
+    start();
+    WmsGrid grid = new WmsGrid(ImagerySet.Crs.EPSG_3857, 256, 10).at(62.4);
+    WmsGrid.Tile seen = looked(grid);
+    for (String layer : new String[] {"ortho", "other"}) {
+      for (int r = seen.row() - 3; r <= seen.row() + 3; r++) {
+        for (int c = seen.column() - 3; c <= seen.column() + 3; c++) {
+          ctx.upstream().respond(grid.getMap(URL, layer, "image/jpeg", grid.tile(c, r)).toString(), 200, JPEG, Bytes.of(jpeg(Color.GREEN)));
+        }
+      }
+    }
+    String mercator = wms(10, SOURCED).replace("EPSG:3006", "EPSG:3857");
+    use(mercator);
+    fly();
+    int first = ctx.httpCalls().size();
+    assertThat(first).isPositive();
+    use(mercator.replace("\"layer\":\"ortho\"", "\"layer\":\"other\"")); // the camera flies on: no landing
+    for (int i = 0; i < 3; i++) {
+      ctx.channels().deliver(new ChannelId("fmv", "out-" + LINK), OutputTest.pose(CAMERA, UNCLASSIFIED, ctx.clock()));
+      ctx.runUntilIdle();
+      ctx.advance(Duration.ofMillis(40));
+    }
+    ctx.advance(Duration.ofSeconds(2));
+    ctx.runUntilIdle();
+    assertThat(fetchedUris()).contains(grid.getMap(URL, "other", "image/jpeg", seen).toString());
+    assertThat(ctx.httpCalls()).hasSize(2 * first);
+  }
+
+  @Test
+  void criterion72ACameraLookingAt86NorthAsksForNoTileAndTheWmsLineSaysOutsideEpsg3857() {
+    start();
+    use(wms(10, SOURCED).replace("EPSG:3006", "EPSG:3857"));
+    for (int i = 0; i < 3; i++) {
+      String json = String.format(java.util.Locale.ROOT, """
+          {"camera":"%s","time":"%s","platform":{"position":[17.3,86.0,1000],"heading":45,"pitch":0,"roll":0,"name":"Hawk 1"},
+           "pointing":{"azimuth":90,"depression":30,"roll":0},"fieldOfView":{"horizontal":20,"vertical":11.4},
+           "frame":{"width":640,"height":360,"rate":25}}""", CAMERA, ctx.clock());
+      ctx.channels().deliver(new ChannelId("fmv", "out-" + LINK), new DeclaredItem("fmv.camera-pose", CAMERA, UNCLASSIFIED, (JsonObject) TestJson.parse(json)));
+      ctx.runUntilIdle();
+      ctx.advance(Duration.ofMillis(40));
+    }
+    assertThat(ctx.httpCalls()).isEmpty();
+    String status = status();
+    assertThat(status).contains("not fetching (outside EPSG:3857)");
+
+    ctx.channels().deliver(new ChannelId("fmv", "out-" + LINK), OutputTest.pose(CAMERA, UNCLASSIFIED, ctx.clock())); // back south: it fetches again
+    ctx.runUntilIdle();
+    ctx.advance(Duration.ofMillis(40));
+    ctx.channels().deliver(new ChannelId("fmv", "out-" + LINK), OutputTest.pose(CAMERA, UNCLASSIFIED, ctx.clock()));
+    ctx.runUntilIdle();
+    assertThat(ctx.httpCalls()).isNotEmpty().allSatisfy(c -> assertThat(c.uri().toString()).contains("&CRS=EPSG:3857&"));
+    assertThat(status()).doesNotContain("outside EPSG:3857");
   }
 
   @Test

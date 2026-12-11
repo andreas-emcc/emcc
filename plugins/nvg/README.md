@@ -8,6 +8,7 @@ NVG 2.0.x in and out (ADR-0055; brief `docs/plugins/briefs/nvg.md`), built by PC
 - **Files** (the NVG panel, every workspace, right pane by default):
   - **Import NVG…** puts a file's items into a layer of the workspace shown, or into a new layer named after the file. The items become ordinary objects of data type `core.general` (texts `core.text`), `dataSource` `nvg-file`, `externalRef` `nvg-file:<file name>` + the item's `uri`. Importing the same file again updates its objects wherever users moved them, and creates or deletes nothing else. A new layer the panel made for the file is removed again when the import puts nothing into it: refused, answered 4xx before it started, or ended with no object created.
   - **Export NVG…** saves one or more layers as one file, one `g` per layer named after it, with every object in them.
+- **Store ids** (M11, N4; `sdkVersion` `^1.12.0`): the layers a link makes, the objects an import or a poll creates and the panel's new layer have version 7 ids (`Ids.uuidV7()`, `ctx.newId()`), which sort by creation. Ids that never reach the store (jobs, sync runs, capability calls) stay random.
 - **The NVG web service** (SOAP 1.1, the TIDE binding `NVGBinding2012`), as links in the settings:
   - **`soap-consumer`** calls a provider's `GetNvg` every `intervalSeconds` and keeps its target layer equal to the answer. Each answer is the whole picture: items are created or updated by `uri`. The link's objects whose `uri` is gone are deleted, but only after a complete answer that was not refused. A failed call, a fault or a refused answer changes nothing. An empty answer clears the layer only with `clearOnEmpty`.
   - **`soap-provider`** answers other systems' `GetCapabilities` and `GetNvg` at `/api/services/nvg/nvg/<link>` with its source layers and the items senders give its output channel. A SOAP 1.2 request gets a SOAP 1.2 answer.
@@ -15,9 +16,11 @@ NVG 2.0.x in and out (ADR-0055; brief `docs/plugins/briefs/nvg.md`), built by PC
 
   | NVG | emcc |
   |---|---|
-  | `point` | `core.symbol`; its `speed` (km/h) and `course` are the symbol's `modifiers.speed` (m/s) and `modifiers.direction`. The text amplifiers are not sent (known limits) |
+  | `point` | `core.symbol`; its `speed` (km/h) and `course` are the symbol's `modifiers.speed` (m/s) and `modifiers.direction` |
+  | `modifiers` of a `point` or a graphic | read into the symbol's text amplifiers as `<letter>:<value>` pairs separated by `;`, e.g. `H:…;X:…` (owner, 2026-12-07; spec check 3); kept and written back as it came. The text amplifiers are not written (known limits) |
   | `text` | `core.text`; its CSS `fill` is the text's colour, `style.strokeColor` (owner, 2026-11-12), and its other CSS, its `stroke` included, is kept |
   | `multipoint`, and `polyline`, `polygon`, `arrow` with a tactical graphic's code | `core.multipoint`, the points in the order sent |
+  | `corridor` and `circle` with a tactical graphic's code | `core.multipoint` (owner, 2026-12-07): a corridor's points as a line with its `width` as AM (e.g. an air corridor), a circle's centre with its `r` as AM (e.g. a circular target); back as a `corridor` or `circle` |
   | the other shapes | `core.shape` |
   | `rect`, `arc`, `orbit` and rhumb lines | built geodesically (no `rect`, `arc` or `orbit` back) |
   | `g` | flattened; the path kept in `extensions.nvg.groupPath` |
@@ -74,11 +77,17 @@ The form (SDK 1.8.0 part D, T-204) lists the links by name, with their kind and 
 
 ## Known limits
 
-- **A symbol's or graphic's text amplifiers are not sent:** `symbol.modifiers`' texts (unique designation, higher formation, quantity, staff comments, additional information and the others) are not written to NVG, so a copy made over NVG, by another emcc included, has none (ITA mass test, 2026-11-20, finding 2; owner, 2026-11-21). Only speed and direction go. Where NVG carries them is its `modifiers` attribute, whose format is a spec check (point 3). An imported `modifiers` text is kept and written back as it came, but not read into the amplifiers.
+- **A symbol's or graphic's text amplifiers are not sent:** `symbol.modifiers`' texts (unique designation, higher formation, quantity, staff comments, additional information and the others) are not written to NVG (ITA mass test, 2026-11-20, finding 2; owner, 2026-11-21). Only speed and direction go. An imported `modifiers` text is read into the amplifiers (owner, 2026-12-07) and written back as it came, **also after a user changed the amplifiers in emcc**. So a copy made over NVG has the amplifiers only of objects that came from NVG, as they came. A letter the model has no amplifier for (e.g. `X1`) is only kept.
+- **An `arrow`'s `width` is not drawn:** without a tactical graphic's code it is a line with an arrowhead; its width is kept and written back.
+- **A label in other metadata is not read:** a Dublin Core `security.classification` in an item's `metadata` (e.g. `UNMARKED`) is kept in its `extension` text, and the item gets the document's, the link's or the import's label.
 - A consumer sends `input_response` answers only, no `select_response`.
 - A document's `Schema` and the attributes of other namespaces on items are not kept. Content of an item's `metadata` other than its label is written back inside its `extension`.
 - A polygon's closing point is not written (NVG lists the points once).
 - Not in M7: NVG 1.x, the streaming protocol, serving a WSDL, authentication, files as a link kind, writing `rect`, `arc`, `orbit` and `composite` as such.
+
+## An external system's files
+
+`ExternalFilesTest` reads every `*.nvg` in the folder that `EMC2_NVG_DATA` names (and its subfolders) and checks that each item maps, that no symbol becomes the unknown one, and that the export is valid NVG. Without the variable it is skipped, so the normal build never needs the files. The files stay outside git (owner, APL A): never copy them, or parts of them, into the repository, a fixture or a release. The test prints counts only.
 
 ## Spec checks
 
@@ -88,8 +97,9 @@ The specification is not public (ADR-0055). These choices stand until a check ag
 2. **Symbols:**
    - the scheme names `app6d:` and `app6e:` (owner, Q3; `app06:` read too);
    - a code under any of the three schemes is read by its version digits (NV3);
+   - 30 digits of version 10 to 12 are APP-6D, its first 20, whatever the last ten hold: ANET writes zeros there, another system the country's ISO number in digits 21 to 23 (2026-12-07); the text goes back as it came;
    - a vessel goes out as APP-6D sea surface `100<identity>3000001400000000` (N7).
-3. **The `modifiers` format:** kept as text and written back. Until it is checked, the text amplifiers are neither read from it nor written to it (known limits).
+3. **The `modifiers` format:** read as an external system writes it, `<letter>:<value>` pairs separated by `;`, with APP-6's amplifier letters (owner, 2026-12-07); kept as text and written back as it came. Nothing is written into it (known limits).
 4. **CSS:** which properties NVG defines. Dashes and dots are told apart by the first mark (3 or less: dots). A text's colour is read from its `fill`, as in SVG (owner, 2026-11-12).
 5. **Tactical graphics:** their point order, kept as sent (N6).
 6. **Geometry:**

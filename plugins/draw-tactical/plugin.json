@@ -2,7 +2,7 @@
   "id": "draw-tactical",
   "name": "Draw tactical graphics",
   "version": "0.1.0",
-  "sdkVersion": "^1.8.0",
+  "sdkVersion": "^1.9.0",
   "icon": "Swords",
   "kind": "general",
   "category": "drawing",

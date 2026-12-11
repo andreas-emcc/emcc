@@ -2,7 +2,7 @@
   "id": "nvg",
   "name": "NVG",
   "version": "0.1.0",
-  "sdkVersion": "^1.8.0",
+  "sdkVersion": "^1.12.0",
   "kind": "general",
   "category": "data-links",
   "icon": "Network",

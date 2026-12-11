@@ -89,10 +89,14 @@ body.print-doc { max-width: 52rem; margin: 0 auto; padding: 1.5rem; }
 .print-doc .contents > ol { padding-left: 0; }
 .print-doc .chapter { margin-top: 3rem; }
 
+/* On a phone the chapter comes first and the contents menu follows it; the header's "Contents" link jumps to the menu. Only HTML and CSS: the site's build allows no scripts. */
+header.site a.to-toc { display: none; }
 @media (max-width: 56rem) {
-  .layout { display: block; }
-  nav.toc { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--border); }
-  main { padding: 1rem; }
+  header.site { flex-wrap: wrap; row-gap: .25rem; }
+  header.site a.to-toc { display: inline; font-weight: 400; text-decoration: underline; color: var(--link); }
+  .layout { display: flex; flex-direction: column; }
+  main { order: 1; padding: 1rem; }
+  nav.toc { order: 2; position: static; max-height: none; border-right: 0; border-top: 1px solid var(--border); scroll-margin-top: .5rem; }
 }
 @media print {
   header.site, nav.toc, .pager, .skip { display: none; }

@@ -48,7 +48,7 @@ See [workers.md](workers.md) and [ADR-0004](../../adr/0004-concurrency-workers-a
 See [objects.md](objects.md) and [ADR-0005](../../adr/0005-change-events-single-writer.md).
 
 - **R20.** Objects and layers change only through change requests: `context.store().submit(…)` (Java), `ctx.changes.submit(…)` (web). Never keep a copy and treat it as the truth.
-- **R21.** Handle every outcome: `Applied`, `Rejected` and `Unknown` (Java); `applied`, `rejected` and `OutcomeUnknownError` (web). Show rejections to the user; never retry blindly.
+- **R21.** Handle every outcome: `Applied`, `Rejected` and `Unknown` (Java); `applied`, `rejected` and `OutcomeUnknownError` (web). Show rejections to the user; never retry blindly. Map rejection codes with a `default` (web: a fallback for any other code), since a newer SDK may add one, as 1.12.0 adds `STORE_UNAVAILABLE`; after that one, send again later, no sooner than a few seconds.
 - **R22.** An update replaces the core fields as a whole: send the complete core content of the latest state you have. An editor spreads the object's content (keeping `relations`), never rebuilds it from its own fields.
 - **R23.** Every object you create carries a security label, a `dataType` from the available data types, and a `dataSource`: `manual` only for objects a user draws, otherwise the stream's configured name ([ADR-0023](../../adr/0023-data-types-and-data-sources.md)). `dataSource` never changes.
 - **R24.** An object made from incoming data carries its external identity (`withExternalRef`), so the plugin finds it again after a restart.
@@ -134,7 +134,7 @@ See [ADR-0016](../../adr/0016-project-and-dependency-licenses.md).
 ## No secrets
 
 - **R65.** No passwords, tokens or keys in source, tests, the manifest, settings defaults or logs.
-- **R66.** A settings schema holds no secrets: settings reach every logged-in user's browser. Name credentials instead: `task.tls(name)` for TLS in a connection task ([ADR-0062](../../adr/0062-tls-credentials-for-connection-tasks.md)), `HttpCall.credential(name)` for a bearer token. The admin keeps them in the server's local configuration ([ADR-0060](../../adr/0060-settings-and-credentials-files.md)); never set an `Authorization` header yourself.
+- **R66.** A settings schema holds no secrets: settings reach every logged-in user's browser. Name credentials instead: `task.tls(name)` for TLS in a connection task ([ADR-0062](../../adr/0062-tls-credentials-for-connection-tasks.md)), `HttpCall.credential(name)` for a bearer token, `task.keyedSha256(name, data)` for a protocol's keyed hash (SDK 1.12.0; only where the protocol defines that scheme, as MAVLink 2's signing). The admin keeps them in the server's local configuration ([ADR-0060](../../adr/0060-settings-and-credentials-files.md)); never set an `Authorization` header yourself.
 
 ## Windows and Linux
 

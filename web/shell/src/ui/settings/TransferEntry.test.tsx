@@ -32,7 +32,7 @@ function choose(text: string, name = 'emcc-settings-2026-11-24.json') {
 describe('Settings › Export and import (ADR-0065, M10 C2)', () => {
   it('is an entry of its own, after Labeling', () => {
     const own = settingsEntries([]).map((e) => e.label);
-    expect(own.slice(own.indexOf('Labeling'))).toEqual(['Labeling', 'Export and import']);
+    expect(own.slice(own.indexOf('Labeling'), own.indexOf('Labeling') + 2)).toEqual(['Labeling', 'Export and import']);
   });
 
   it('exports the server\'s file as a download under the name the server gives it, its text as sent', async () => {

@@ -3,7 +3,7 @@
 > **The SDK as it is today:** [the SDK reference](reference/README.md), one page per concept. This file is the history: what each version from 1.0.0 changed, with its tasks, change requests and the owner's answers.
 
 - Owner: PDA · Task: T-034 (1.0.0), T-049 and T-064 (1.1.0), T-076 (1.2.0), T-092 (1.3.0), T-147 and T-150 among others (1.4.0), T-165 among others (1.5.0) · Date: 2026-10-10, 1.1.0 section 2026-10-15, its second freeze 2026-10-16, 1.2.0 section 2026-10-22 to 2026-10-27, 1.3.0 section 2026-10-30 to 2026-10-31, 1.4.0 section 2026-11-05 to 2026-11-09, 1.5.0 section 2026-11-09 to 2026-11-11
-- **1.11.0, frozen by the owner on 2026-11-28 at `integration/sdk-v1.11` `91819d96` (AJU A; the whole `tools/test.mjs` green on `486418fd`, only CR-0059's text changed after it), the freeze step on `pda/sdk-1.11-freeze`; to `main` with M10 (tag `contracts-1.11.0`, MCA)** (CR-0059, approved by the owner 2026-11-24, AHQ A; TQ1 to TQ5 A; its addendum, parts 6 and 7, AII A and AIN A; the web SDK and the data model at 1.11.0 unchanged until CR-0060) ("SDK 1.11.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.11.0"). **Reopened on 2026-12-01 for CR-0060** (owner ALL B, ALM A; approved ALQ A): conditions on several fields and table columns that show what the form shows, in the web SDK, on `integration/sdk-v1.11`; it stays 1.11.0, nothing of it is published, and the MCA moves the local tag `contracts-1.11.0` after the merge. **1.10.0, frozen by the owner on 2026-11-25 at `integration/sdk-v1.10` `308e4787` (AJF A; the whole `tools/test.mjs` green there), the freeze step on `pda/sdk-1.10-version`; to `main` with M10 (tag `contracts-1.10.0`, MCA)** (CR-0056, approved by the owner 2026-11-23, AFS A; TQ1 to TQ3 A; its addendum AJE A; with CR-0058) ("SDK 1.10.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.10.0"). **1.9.0, frozen on 2026-11-18 at the merge of `pda/sdk-1.9-freeze-run` into `integration/sdk-v1.9` (from `237089b4`, sets 1 to 10; the run: owner ACH A); to `main` with M9 (tag `contracts-1.9.0`, MCA)** (part P: CR-0048, approved by the owner 2026-11-16, ZB A; PQ1 to PQ5 A; part U: CR-0050, approved 2026-11-16, ZL A, in it with the UAV track, ABO A) ("SDK 1.9.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.9.0"). **1.8.0, frozen on 2026-11-15 (owner XL A) at the merge of `pda/sdk-1.8-freeze-run` into `integration/sdk-v1.8` (from `f13baaa8`, with T-211); to `main` with M8 (tag `contracts-1.8.0`, MCA)** (CR-0043, approved by the owner 2026-11-13, UO A; with CR-0044 and CR-0047) ("SDK 1.8.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.8.0"). **1.7.0, frozen on 2026-11-12 at the merge of `pda/sdk-1.7` into `integration/sdk-v1.6` (from `30661b96`; its builders `cda/sdk-1.7` `5696e6de`, `pca-map-view-2d/m7` `4decd6d3` and `pca-gmti/m7` `086bf905` checked against it); to `main` with M7 (tag `contracts-1.7.0`, MCA)** (CR-0042, approved by the owner 2026-11-12, TC A; its version TD A) ("SDK 1.7.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.7.0"). **1.6.0, frozen on 2026-11-12 at the merge of `pda/sdk-1.6-freeze` into `integration/sdk-v1.6` (from `4c3de175`, after full runs 1 to 3 and the quick run m7q2 of parts A to H, with full run 4's plugin fixes `b7f9338a`); to `main` with M7 (tag `contracts-1.6.0`, MCA)** (CR-0041, approved by the owner 2026-11-11, RJ A; its version given 2026-11-12, RQ A) ("SDK 1.6.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.6.0"). **1.5.0, frozen by the owner on 2026-11-11 (Q51 A) at the merge of `pda/freeze-1.5.0` into `integration/sdk-v1.5` (from `7eae6708`, after the full run f23 of its five parts); to `main` with M6 (tag `contracts-1.5.0`, MCA)** (CR-0038, approved by the owner 2026-11-09, NB A and NC A; parts 2 to 5 with CR-0039, approved by the owner 2026-11-10, OB A and OC A). Section "SDK 1.5.0" below.
+- **1.13.0, built on `pda/sdk-1.13` from `integration/sdk-v1.13` `b55414d7`, without `-SNAPSHOT` from its first step; frozen once ECore gives `PluginContext.cache()` (CR-0062); to `main` with M11 (tag `contracts-1.13.0`, MCA)** (CR-0062, approved by the owner 2026-12-07: APP A, APQ A, APR A) ("SDK 1.13.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.13.0"). **1.12.0** was frozen with its merge (ANV A; tag `contracts-1.12.0`; CR-0061). **1.11.0, frozen by the owner on 2026-11-28 at `integration/sdk-v1.11` `91819d96` (AJU A; the whole `tools/test.mjs` green on `486418fd`, only CR-0059's text changed after it), the freeze step on `pda/sdk-1.11-freeze`; to `main` with M10 (tag `contracts-1.11.0`, MCA)** (CR-0059, approved by the owner 2026-11-24, AHQ A; TQ1 to TQ5 A; its addendum, parts 6 and 7, AII A and AIN A; the web SDK and the data model at 1.11.0 unchanged until CR-0060) ("SDK 1.11.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.11.0"). **Reopened on 2026-12-01 for CR-0060** (owner ALL B, ALM A; approved ALQ A): conditions on several fields and table columns that show what the form shows, in the web SDK, on `integration/sdk-v1.11`; it stays 1.11.0, nothing of it is published, and the MCA moves the local tag `contracts-1.11.0` after the merge. **1.10.0, frozen by the owner on 2026-11-25 at `integration/sdk-v1.10` `308e4787` (AJF A; the whole `tools/test.mjs` green there), the freeze step on `pda/sdk-1.10-version`; to `main` with M10 (tag `contracts-1.10.0`, MCA)** (CR-0056, approved by the owner 2026-11-23, AFS A; TQ1 to TQ3 A; its addendum AJE A; with CR-0058) ("SDK 1.10.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.10.0"). **1.9.0, frozen on 2026-11-18 at the merge of `pda/sdk-1.9-freeze-run` into `integration/sdk-v1.9` (from `237089b4`, sets 1 to 10; the run: owner ACH A); to `main` with M9 (tag `contracts-1.9.0`, MCA)** (part P: CR-0048, approved by the owner 2026-11-16, ZB A; PQ1 to PQ5 A; part U: CR-0050, approved 2026-11-16, ZL A, in it with the UAV track, ABO A) ("SDK 1.9.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.9.0"). **1.8.0, frozen on 2026-11-15 (owner XL A) at the merge of `pda/sdk-1.8-freeze-run` into `integration/sdk-v1.8` (from `f13baaa8`, with T-211); to `main` with M8 (tag `contracts-1.8.0`, MCA)** (CR-0043, approved by the owner 2026-11-13, UO A; with CR-0044 and CR-0047) ("SDK 1.8.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.8.0"). **1.7.0, frozen on 2026-11-12 at the merge of `pda/sdk-1.7` into `integration/sdk-v1.6` (from `30661b96`; its builders `cda/sdk-1.7` `5696e6de`, `pca-map-view-2d/m7` `4decd6d3` and `pca-gmti/m7` `086bf905` checked against it); to `main` with M7 (tag `contracts-1.7.0`, MCA)** (CR-0042, approved by the owner 2026-11-12, TC A; its version TD A) ("SDK 1.7.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.7.0"). **1.6.0, frozen on 2026-11-12 at the merge of `pda/sdk-1.6-freeze` into `integration/sdk-v1.6` (from `4c3de175`, after full runs 1 to 3 and the quick run m7q2 of parts A to H, with full run 4's plugin fixes `b7f9338a`); to `main` with M7 (tag `contracts-1.6.0`, MCA)** (CR-0041, approved by the owner 2026-11-11, RJ A; its version given 2026-11-12, RQ A) ("SDK 1.6.0" in `docs/plugins/sdk-v1.md`; the model's "Changes in 1.6.0"). **1.5.0, frozen by the owner on 2026-11-11 (Q51 A) at the merge of `pda/freeze-1.5.0` into `integration/sdk-v1.5` (from `7eae6708`, after the full run f23 of its five parts); to `main` with M6 (tag `contracts-1.5.0`, MCA)** (CR-0038, approved by the owner 2026-11-09, NB A and NC A; parts 2 to 5 with CR-0039, approved by the owner 2026-11-10, OB A and OC A). Section "SDK 1.5.0" below.
 - **1.4.0, frozen by the owner on 2026-11-09 at `49c91962` (MG), after the ACA's reviews of its parts; on `main` since 2026-11-10 (`0ce6728f`, tag `contracts-1.4.0`, with M5)** (CR-0030, approved by the owner 2026-11-05, and CR-0031, approved 2026-11-06; given its version on 2026-11-06 after part 1): section "SDK 1.4.0" below. Changes only through a change request again.
 - **1.3.0, frozen by the owner on 2026-10-31 at `461dd82`, after the ACA's review; on `main` since 2026-10-31 (`2a417da`, tag `contracts-1.3.0`, with M4)** (CR-0028, with CR-0023, approved by the owner 2026-10-30): section "SDK 1.3.0" below.
 - **1.2.0, frozen by the owner on 2026-10-27 at `8c58da2` (with CR-0026), after the ACA's review; on `main` since 2026-10-29 (`f83cd70`, tag `contracts-1.2.0`, with M3)** (CR-0025, approved by the owner 2026-10-22): built in five parts on `integration/sdk-v1.2`, given its version in one step (2026-10-26); section "SDK 1.2.0" below.
@@ -1422,6 +1422,116 @@ Reopened for it on 2026-12-01 (owner ALL B, ALM A): it stays 1.11.0, nothing of 
   - **the Maven versions lose `-SNAPSHOT`:** the Java SDK, the test kit, the plugin parent, `server/pom.xml`'s two managed SDK lines and the template's parent are `1.11.0`, so the SDK kit's Maven artifacts are named `1.11.0`;
   - **`PluginContext.models()`, `ComputeContext.models()` and `PluginContext.pluginVersion()` are abstract:** ECore's `PluginContextImpl` and `PluginComputes`' context and the test kit's `FakePluginContext` and `FakeComputes` have them. `Sdk111ModelsTest.bothContextsHaveTheLibraryAbstractSinceTheFreeze` and `Sdk111ContextTest.pluginVersionIsAbstractSinceTheFreeze` check it, in place of the tests that they throw;
   - **the version lines:** the status lines of this file (line 6), `model/README.md`, `server/plugin-sdk/README.md` and `web/plugin-sdk/README.md` say 1.11.0 is frozen; the model's "Changes in 1.11.0" begins with "Frozen on 2026-11-28". `Sdk.VERSION`, `SDK_VERSION`, `DATA_MODEL`, the packages and the `@emc2/plugin-sdk` pins were `1.11.0` already, so the MCA's pin step needs no change; the tag `contracts-1.11.0` at the merge into `main`.
+
+## SDK 1.12.0 (M11; CR-0061)
+
+CR-0061 (approved by the owner 2026-12-07: AOQ A, with CQ1 A; AOR A, CQ2 A; AOS A, CQ3 A) makes SDK and data model 1.12.0 on `pda/sdk-1.12` from `integration/sdk-v1.12` `383f9865`, with the version step to `1.12.0` **without `-SNAPSHOT`**: the branch is the freeze (owner ANV A, m11-plan section 8). Every part is additive; every 1.11.0 plugin builds and loads unchanged. **A plugin that uses any of them** declares `sdkVersion` `^1.12.0`.
+
+### Part 1: `Ids.uuidV7()` (Java; owner ANB A, m11-plan point 22)
+
+- **`Ids.uuidV7()` and `uuidV7(epochMillis)`** in `dev.emcc.sdk.model`, a class with no instances: RFC 9562's version 7, a 48-bit Unix time in milliseconds, the version, 12 random bits, the variant `10` and 62 random bits, as the web SDK's `uuidv7()`. A time outside 0 to `MAX_EPOCH_MILLIS` (2^48 − 1) throws `IllegalArgumentException`. Ids of the same millisecond do not sort among themselves.
+- **A departure from the CR's text:** the random bits are a `UUID.randomUUID()`'s, from the JDK's strong generator, not `ThreadLocalRandom`'s. The SDK's rule C1 (`SdkArchitectureTest`) keeps `java.util.concurrent` out of the API. They come from the same kind of generator as `ObjectWriter`'s ids before (its own `SecureRandom`); the API is the CR's. The JDK shares one generator for `randomUUID`, which may wait on a lock inside the JDK, as every `UUID.randomUUID()` call does; the CR's "no lock" does not hold for that, and no plugin holds a lock of its own (C4).
+- **`ObjectWriter`** makes its objects' and layers' ids with it, in place of its own; **`FakeStore.seedLayer(name)`** too, so a test sees the ids a plugin sees.
+- **Who moves to it** (the PCAs' N4): `cot` (its `UuidV7` goes), `simulator` (its layer id), `nvg` (its layer and object ids), each on `^1.12.0`; `mavlink` from the start. Ids that never reach the store may stay `UUID.randomUUID()`.
+- **Tests:** `IdsTest` (RFC 9562's example time, the version and variant, the range, 10 000 ids of one millisecond all different), `FakeSdk112Test`, `ObjectWriterTest`.
+
+### Part 2: `settingsConditionProblem` (web; CQ1 A)
+
+- **`settingsConditionProblem(condition, properties, self?)`**, beside `settingsConditionHolds` and with its arguments: `null` when the form can use the condition, else why not, in the words the hints check uses after the key (`allOf/1 names mode, not a sibling`, `needs 2 to 8 conditions in anyOf`). The one private check stays the rule for both, so the shell, the hints check and `settingsConditionHolds` cannot drift apart: `settingsConditionHolds` gives `null` exactly when this gives a reason.
+- **For the CDA:** the form's note on an unusable condition and C5's dropping of hidden values (ALR A) read it.
+- **Tests:** `web/plugin-sdk/test/sdk112.test.ts`.
+
+### Part 3: `itemColumns`' tag (web)
+
+- **`@deprecated` on `itemColumns`**, which works as in 1.11.0; a caller's lint (`no-deprecated`) now fails. On its own branch, `pda/sdk-1.12-itemcolumns`, merged after PCA-nvg's and PCA-basemap-wms' tests moved to `itemTableColumns`, as the CR's order says. The shell left it in 1.11.0.
+
+### Part 4: `STORE_UNAVAILABLE` (data model, Java and web; ADR-0068; CQ2 A)
+
+- **The schema's `code`**, the Java `ChangeRejection.Code`'s **last** constant and the web `RejectionCode`: the store cannot save changes now, because its database has been away past the limit; the request was not applied; send it again later, no sooner than a few seconds. No details.
+- **Readers:** a `switch` with a `default` takes it (`cot`'s `Applier`, `ObjectWriter`); `==` and `!=` are unchanged (`simulator`). A Java `switch` with no `default`, built on an older SDK, would throw on it, and a web `switch` with an exhaustive `never` check would not compile on 1.12.0; neither exists in the repository. `ChangeRejection.Code`'s Javadoc, `RejectionCode`'s TSDoc and R21 say to map codes with a fallback.
+- **`ObjectWriter`** treats it as any other refusal (owner AOR A): the write ends, it is counted under `rejected: STORE_UNAVAILABLE` and warned about once a minute, and the next write for that key sends again.
+- **Test hooks:** `FakeStore.rejectNext(Code.STORE_UNAVAILABLE, message)`; the web `ctx.answerWith(policy)`.
+- **Tests:** the schema's example `change-rejection-store-unavailable.json` (the model's `examples.test.mjs` and the test kit's codec contract test), `ObjectWriterTest.storeUnavailableIsCountedAsAnyRefusalAndTheNextWriteSendsAgain`, `sdk112.test.ts`.
+
+### Part 5: `TaskContext.keyedSha256` (Java; CQ3 A, owner AOS A)
+
+- **`byte[] keyedSha256(String key, byte[] data)`** on `TaskContext`: SHA-256(key ‖ data), 32 bytes, with the named key's secret bytes. **The plugin never gets the key,** as with `tls`: ECore reads it from its credentials folder (ADR-0060), under the name a link's setting gives; `TaskContext.KEY_BYTES` (32). A name is 1 to 64 letters, digits, `.`, `_` or `-`, as an HTTP credential's.
+- **What it is (with AOQ A):** the **secret-prefix SHA-256 that MAVLink 2's message signing defines** (a frame's signature is its first 6 bytes). It is **not HMAC and not a general message signature**: a secret-prefix hash can be extended by anyone who has seen one. Another protocol uses it only where that protocol defines this scheme.
+- **Errors:** `IllegalArgumentException` for a name that is not valid, no key of that name, or a value that is not 32 bytes; a task fails its start with it, as with a missing TLS credential. No lock: a new digest per call.
+- **Until ECore gives it,** a default method that throws `UnsupportedOperationException`; abstract once ECore does, as 1.9.0's members were.
+- **The test kit:** `FakeTaskContext.key(name, bytes)` and `FakePluginContext.Builder.key(name, bytes)` (for `FakeConnections`' tasks) set test keys, copied, and compute the hash as ECore does. Tests: `FakeSdk112Test` (a known value computed outside Java).
+- **The MCA's note:** any plugin may name any key, as TLS and HTTP credentials today; the next security review looks at it.
+
+### Also on the branch
+
+- `web/plugin-sdk/test/sdk19manifest.test.ts` removes its two `emcc-schemas-*` temp folders, whatever the test's outcome (the ITA's note; no contract change).
+- `docs/plugins/reference/README.md`'s title says emcc (the MCA, CLAUDE.md's product name).
+
+### Left to their owners
+
+- **The CDA:** ECore's `keyedSha256` (the key file in the credentials folder, e.g. `key-<name>.properties` with 64 hex digits, and ADR-0060's check; the PDA then makes the method abstract); `STORE_UNAVAILABLE` from the store (C4); the form's note and C5 with `settingsConditionProblem`; `ModelJson.DATA_MODEL` at 1.12.0.
+- **The MCA:** the `@emc2/plugin-sdk` pins at 1.12.0 and the root lock (the SDK's version step); the tag `contracts-1.12.0` at the merge into `main`.
+- **PCA-cot, PCA-simulator, PCA-nvg:** N4. **PCA-nvg and PCA-basemap-wms:** their tests off `itemColumns`, then part 3. **PCA-mavlink:** `Ids.uuidV7()` and `keyedSha256` from the start.
+- **The ACA:** the plan's "MAVLink needs no SDK change" (point 17, section 4).
+
+## SDK 1.13.0 (M11; CR-0062)
+
+CR-0062 (approved by the owner 2026-12-07: APP A, both parts in M11; APQ A, a fixed 1 GiB reserve; APR A, `Button`'s `label`) makes SDK and data model 1.13.0 on `pda/sdk-1.13` from `integration/sdk-v1.13` `b55414d7`. **The version step comes first, without `-SNAPSHOT`.** 1.13.0 is frozen once ECore gives `PluginContext.cache()`. Both parts are additive; no schema change (the data model's version moves with the SDK's).
+
+### Part 1: the plugin cache (Java; APP A, APQ A)
+
+- **`PluginContext.cache()`** gives `dev.emcc.sdk.cache.PluginCache`: binary entries (`Bytes`, at most 4 MiB, `MAX_ENTRY_BYTES`) by key (document keys, `checkKey`), in the plugin's namespace. `get`, `put`, `delete`, `limit(bytes)` and `usage()`, answered like `Documents` (one `CacheResult` in the target's mailbox, an outstanding ask, within `ANSWER_WITHIN`): `Found`, `Missing`, `Written`, `Failed(key, reason, message)` with `TOO_LARGE`, `DRIVE_RESERVE` or `OTHER`, and `Usage(entries, bytes, limit, driveReserve)`.
+- **No size limit of its own:** no count and no total in the SDK. The plugin's `limit`, kept by ECore across restarts, `DEFAULT_LIMIT` (256 MiB) until set; past it the least recently used entries go, after a put and at once after a lower limit. A get that finds an entry is a use.
+- **The drive's reserve:** a put is refused with `DRIVE_RESERVE` while the data folder's drive has less than `DRIVE_RESERVE_BYTES` (1 GiB) free; nothing is removed for it.
+- **A cache, not a store:** ECore may lose entries; the picture's copies (ADR-0068) leave it out.
+- **Abstract since ECore gives it** (the CDA's C8, merged at `integration/sdk-v1.13` `124e096a`); a default method that threw `UnsupportedOperationException` until then, as `folders()` and `compute()` were.
+- **Small choices the CR left open** (the PDA's; ECore matches them, and `FakeCache` shows them):
+  - `put` throws for data over 4 MiB, as for a bad key, while data over the limit answers `TOO_LARGE`;
+  - a put is checked for the reserve first, then for the size; a refused put changes nothing (an entry it would replace stays), and a put that is written makes its entry the most recently used;
+  - `limit(0)` empties the cache, and ECore keeps the limit across restarts;
+  - `Failed` of a `limit` or `usage` has the key `""`;
+  - **`Usage` has a fourth component the CR's text did not name,** `driveReserve`: whether the last put was refused at the reserve, for the plugin's status.
+- **The test kit:** `FakeCache` (`ctx.cache()`), in memory, with the same limit, order of use and refusals; `seed`, `driveReserve(boolean)`, `lose`, `failNext`, `keys()`, `peek`, `bytes()`, `currentLimit()`. Entries are seeded on the fake, as documents are, not through `FakePluginContext.Builder` (the CR's text named the builder).
+- **Tests:** `PluginCacheTest` (the API), `FakeSdk113Test` (the fake).
+- **Docs:** `reference/objects.md`, "The plugin cache".
+
+### Part 2: `Button`'s `label` (web; APR A)
+
+- **`ButtonProps.label?: string`**, the button's accessible name (`aria-label`), as `IconButton`'s `label`; the visible text stays `children`. Start it with the visible text (WCAG 2.5.3): "Use selection as the platform". Without it nothing changes.
+- **Tests:** `web/plugin-sdk/test/sdk113.test.tsx`.
+
+### Part 3: an admin's model table (Java and data model; CR-0063, approved 2026-12-08: AQD A to AQH A, with AQB C and AQF C)
+
+CR-0063 brings an admin's 3D models folder (ADR-0067 point 2, AHH; the owner's APW) into 1.13.0 before its freeze (AQG A). ECore reads the folder; the SDK gives the rule's matching, so ECore's library and the test kit cannot disagree.
+- **`ModelTable.Rule(symbolSet, entity, identities, model)`**, checked as the schema checks a rule:
+  - `symbolSet`: 2 digits;
+  - `entity`: a 2, 4 or 6-digit prefix of digits 11 to 16;
+  - `identities`: a `Set<Character>` of standard identities `0` to `6` (digit 4), empty for any (AQB C), copied;
+  - `model`: by `Model3d.checkId`.
+
+  A three-argument constructor makes a rule for any identity.
+- **`ModelTable.modelId(rules, symbol)`:**
+  - the admin's rules first (AQA A), then the shipped `modelId(symbol)`;
+  - of the matching rules, the longest entity wins, then one with identities, then the first in the list;
+  - only APP-6D and APP-6E (by its first 20 digits) are read, and the context digit is not;
+  - it gives the rule's model whether or not a library has it.
+- **`Model3d.checkId(id)`**, new: the id rule `Model3d` already used, public for ECore's file names and the rules.
+- **`ModelLibrary`'s Javadoc** names the admin's models and rules, and `ids()`'s order. The methods are unchanged.
+- **The test kit:** `FakeModelLibrary.rules(List<ModelTable.Rule>)`; `forSymbol` reads them.
+- **The data model:** `model-table.schema.json`, the admin's `models.json` (AQE A):
+  - strict, `version` 1, at most 1 024 rules;
+  - the 256 KiB file limit (AQH A) is ECore's check;
+  - examples, two valid and five invalid.
+- **Tests:** `Sdk113ModelTableTest`, `FakeModelLibraryTest.anAdminsRulesAreReadBeforeTheShippedTable`, the model's `examples.test.mjs`.
+- **Docs:** `reference/models.md`, "An admin's models and table"; the model's "Changes in 1.13.0".
+
+### Left to their owners
+
+- **The CDA:** ECore's cache store (CR-0062 part 1: `data/cache/p-<plugin-id>/`, its own worker, the index rebuilt at the start, the limit kept, the 1 GiB reserve, the Monitor's line), done in C8; `cache()` has been abstract since then. `ModelJson.DATA_MODEL` to 1.13.0.
+- **The MCA:** the `@emc2/plugin-sdk` pins at 1.13.0 and the root lock; the tag `contracts-1.13.0`.
+- **The ACA:** the plugin cache in ADR-0024's and ADR-0068 point 1's lists; the admin's models folder in ADR-0067 (CR-0063).
+- **The CDA (CR-0063):** the folder's setting (default `settings/models/`), reading it at the start, the GLB reader's per-file limits for an admin's file (no count or total, AQF C), `models.json` with `model-table` in `ModelSchemas`' list, the library over the shipped and the admin's models with `ModelTable.modelId(rules, symbol)`, the Monitor's "3D models" line, ADR-0060's key test. **The MCA:** the new key in the release's `emcc.properties` and an empty `settings/models/`.
+- **PCA-fmv:** the tiles into the cache (its brief, then the build), on `^1.13.0`. **PCA-uav-simulation:** the two buttons' `label`s, on `^1.13.0`.
 
 ## Not in v1
 

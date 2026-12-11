@@ -17,7 +17,7 @@ class ManifestTest {
   @Test
   void itNeedsSdk140AndDeclaresItsConnectionsInsteadOfNetwork() {
     JsonObject manifest = Manifest.read();
-    assertThat(manifest.getString("sdkVersion")).isEqualTo("^1.9.0");
+    assertThat(manifest.getString("sdkVersion")).isEqualTo("^1.12.0");
     assertThat(manifest.get("network")).as("no listener any more").isNull();
     JsonArray connections = (JsonArray) manifest.get("connections");
     assertThat(connections.size()).isEqualTo(1);

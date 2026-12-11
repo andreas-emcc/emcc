@@ -1,6 +1,6 @@
 package dev.emcc.plugins.fmv.out.wms;
 
-import dev.emcc.plugins.fmv.out.geo.Sweref99Tm;
+import dev.emcc.plugins.fmv.out.geo.WebMercator;
 import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +36,7 @@ public final class WmsView {
   private double aimLon = Double.NaN;
   private double aimLat = Double.NaN;
   private int overCap;
+  private boolean outside;
 
   public WmsView(WmsGrid grid) {
     this.grid = grid;
@@ -66,6 +67,14 @@ public final class WmsView {
   }
 
   /**
+   * Whether the last plan's centre is beyond EPSG:3857's edge, 85.05112878° north or south (M11,
+   * function 47): nothing is fetched, and the WMS line says {@code not fetching (outside EPSG:3857)}.
+   */
+  public boolean outside() {
+    return outside;
+  }
+
+  /**
    * Plans the round about a view's centre.
    *
    * @param folder the link's imagery set, whose tiles need no WMS tile, or {@code null}
@@ -83,19 +92,32 @@ public final class WmsView {
   public Plan aim(double lonDeg, double latDeg, double aheadLon, double aheadLat, @Nullable ImagerySet folder, long budgetPixels) {
     aimLon = lonDeg;
     aimLat = latDeg;
+    outside = grid.webMercator() && !WebMercator.inside(latDeg);
+    WmsGrid round = outside ? grid : grid.at(latDeg); // EPSG:3857: the level of this round's latitude, one level a round (function 47, W6)
     double[] xy = new double[2];
-    grid.project(lonDeg, latDeg, xy);
+    round.project(lonDeg, latDeg, xy);
     double[] ahead = new double[2];
-    grid.project(aheadLon, aheadLat, ahead);
-    boolean metres = grid.crs() == ImagerySet.Crs.EPSG_3006;
-    double rx = metres ? RADIUS_METRES : RADIUS_METRES / (WmsGrid.METRES_PER_DEGREE * Math.max(0.01, Math.cos(Math.toRadians(latDeg))));
-    double ry = metres ? RADIUS_METRES : RADIUS_METRES / WmsGrid.METRES_PER_DEGREE;
+    round.project(aheadLon, aheadLat, ahead);
+    double cos = Math.max(0.01, Math.cos(Math.toRadians(latDeg)));
+    double rx = switch (round.crs()) {
+      case EPSG_3006 -> RADIUS_METRES;
+      case EPSG_4326 -> RADIUS_METRES / (WmsGrid.METRES_PER_DEGREE * cos);
+      case EPSG_3857 -> RADIUS_METRES / cos; // the projection's metres grow by 1 / cos φ on both axes
+    };
+    double ry = switch (round.crs()) {
+      case EPSG_3006 -> RADIUS_METRES;
+      case EPSG_4326 -> RADIUS_METRES / WmsGrid.METRES_PER_DEGREE;
+      case EPSG_3857 -> RADIUS_METRES / cos;
+    };
     Coverage coverage = new Coverage(folder, lonDeg, latDeg);
     record Near(WmsGrid.Tile tile, double d, double fromAhead) {}
     List<Near> near = new ArrayList<>();
-    for (int r = Math.max(0, grid.row(xy[1] - ry)); r <= grid.row(xy[1] + ry); r++) {
-      for (int c = Math.max(0, grid.column(xy[0] - rx)); c <= grid.column(xy[0] + rx); c++) {
-        WmsGrid.Tile t = grid.tile(c, r);
+    int last = round.count() - 1;
+    int r0 = outside ? 0 : Math.max(0, Math.min(round.row(xy[1] - ry), round.row(xy[1] + ry)));
+    int r1 = outside ? -1 : Math.min(last, Math.max(round.row(xy[1] - ry), round.row(xy[1] + ry))); // EPSG:3857's rows count downwards
+    for (int r = r0; r <= r1; r++) {
+      for (int c = Math.max(0, round.column(xy[0] - rx)); c <= Math.min(last, round.column(xy[0] + rx)); c++) {
+        WmsGrid.Tile t = round.tile(c, r);
         ImagerySet.TileSpec s = t.spec();
         double dx = Math.max(0, Math.max(s.minX() - xy[0], xy[0] - s.maxX())) / rx;
         double dy = Math.max(0, Math.max(s.minY() - xy[1], xy[1] - s.maxY())) / ry;
@@ -108,7 +130,7 @@ public final class WmsView {
       }
     }
     near.sort(Comparator.comparingDouble(Near::d).thenComparing(n -> n.tile().key())); // the cap keeps those nearest the view now
-    long each = (long) grid.tilePixels() * grid.tilePixels();
+    long each = (long) round.tilePixels() * round.tilePixels();
     List<Near> kept = new ArrayList<>();
     long pixels = 0;
     overCap = 0;
@@ -149,7 +171,7 @@ public final class WmsView {
   public List<WmsGrid.Tile> order(double aheadLon, double aheadLat) {
     double[] ahead = new double[2];
     grid.project(aheadLon, aheadLat, ahead);
-    double rx = grid.crs() == ImagerySet.Crs.EPSG_3006 ? 1 : 1 / Math.max(0.01, Math.cos(Math.toRadians(aheadLat))); // degrees of longitude are shorter
+    double rx = grid.crs().metres() ? 1 : 1 / Math.max(0.01, Math.cos(Math.toRadians(aheadLat))); // degrees of longitude are shorter
     List<WmsGrid.Tile> tiles = new ArrayList<>(wanted.values());
     tiles.sort(Comparator.comparingDouble((WmsGrid.Tile t) -> {
       ImagerySet.TileSpec s = t.spec();
@@ -166,6 +188,7 @@ public final class WmsView {
     wanted.clear();
     aimLon = Double.NaN;
     aimLat = Double.NaN;
+    outside = false;
     return all;
   }
 
@@ -224,12 +247,7 @@ public final class WmsView {
   }
 
   private static void toSet(ImagerySet set, double lonDeg, double latDeg, double[] out) {
-    if (set.crs() == ImagerySet.Crs.EPSG_3006) {
-      Sweref99Tm.forward(lonDeg, latDeg, out);
-    } else {
-      out[0] = lonDeg;
-      out[1] = latDeg;
-    }
+    set.crs().project(lonDeg, latDeg, out);
   }
 
   private static double distance(double lon1, double lat1, double lon2, double lat2) {

@@ -21,6 +21,8 @@ describe('sdkVersion matching', () => {
     expect(satisfies('^1.9.0', SDK_VERSION)).toBe(true);
     expect(satisfies('^1.10.0', SDK_VERSION)).toBe(true);
     expect(satisfies('^1.11.0', SDK_VERSION)).toBe(true);
+    expect(satisfies('^1.12.0', SDK_VERSION)).toBe(true);
+    expect(satisfies('^1.13.0', SDK_VERSION)).toBe(true);
     expect(satisfies('^0.1.0', SDK_VERSION)).toBe(false);
     expect(SHARED_LIBRARIES['@emc2/plugin-sdk']).toBe(SDK_VERSION);
   });

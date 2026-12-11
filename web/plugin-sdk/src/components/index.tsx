@@ -90,6 +90,13 @@ export interface ButtonProps {
   readonly expanded?: boolean;
   /** SDK 1.2.0: what the button opens (`aria-haspopup`), with `expanded`. */
   readonly hasPopup?: PopupKind;
+  /**
+   * SDK 1.13.0 (CR-0062 part 2, owner APR A): the button's accessible name (`aria-label`), when its
+   * visible text alone does not tell it from another, e.g. two "Use selection" buttons in one form.
+   * Start it with the visible text (WCAG 2.5.3, label in name): "Use selection as the platform".
+   * Without it the visible text is the name, as before.
+   */
+  readonly label?: string;
 }
 
 /** SDK 1.2.0: what a button opens, as `aria-haspopup` names it. */
@@ -105,6 +112,7 @@ export function Button(props: ButtonProps): ReactNode {
       autoFocus={props.autoFocus}
       aria-expanded={props.expanded}
       aria-haspopup={props.hasPopup}
+      aria-label={props.label}
       onClick={props.onClick}
     >
       {props.icon === undefined ? null : <Icon icon={props.icon} />}

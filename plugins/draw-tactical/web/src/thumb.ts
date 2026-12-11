@@ -47,6 +47,9 @@ export function samplePoints(entry: GraphicCatalogEntry): Position[] | null {
     }
     case 'area': {
       const n = clamp(Math.max(min, 4), min, max);
+      // An area of two points: a circle by its centre and a point on it (the first point is "the centre") is drawn through the middle and a point
+      // to the east, so that it is a circle in the picture; any other (two opposite corners, two sides' middles) through two opposite corners.
+      if (n === 2) return /cent(?:re|er)/i.test(entry.points[0] ?? '') ? [lonLat(0, 0), lonLat(0.5, 0)] : [lonLat(-1, -0.8), lonLat(1, 0.8)];
       if (n === 4) return [lonLat(-1, -0.8), lonLat(1, -0.8), lonLat(1, 0.8), lonLat(-1, 0.8)];
       return Array.from({ length: n }, (_, i) => {
         const a = (i / n) * Math.PI * 2 + Math.PI / n;

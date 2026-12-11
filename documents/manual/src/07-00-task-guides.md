@@ -16,4 +16,5 @@ The values in a guide are examples that work together. Change them when you know
 ## The guides
 
 - [Setting up a GMTI simulation](07-01-gmti-simulation.md): ground units that drive in a convoy, an aircraft that circles round them with a radar, and the radar's reports on the map.
-- [Setting up the UAV simulation](07-02-uav-simulation.md): a simulated camera on a moving track, with the photographs and the height data that its picture is drawn from, and its video in the FMV panel.
+- [Setting up the UAV simulation](07-02-uav-simulation.md): a simulated camera on a moving track, with the photographs and the height data that its picture is drawn from, its video in the FMV panel, and the other units drawn as 3D models in the picture, the four that come with emcc and models of your own.
+- [Setting up MAVLink and flying a mission](07-03-mavlink.md): a link to QGroundControl with a signing key, a vehicle in Simulation that you hand over to the station and fly, a mission that you plan and upload, its line on the map and the Vehicles panel, and the vehicle taken back.

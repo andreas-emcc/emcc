@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Notice, Select, TextField, type SelectOption, type SettingsFieldProps } from '@emc2/plugin-sdk';
 import { useStore, type Store } from './store.ts';
 
@@ -12,6 +12,8 @@ export const SOURCE_POLL_MILLISECONDS = 5000;
  */
 export const LAYER_LABEL = 'Layer';
 export const FORMAT_LABEL = 'Format';
+export const CACHE_SIZE_LABEL = 'Cache size';
+export const CACHE_UNIT_LABEL = 'Unit';
 
 /** The formats `fmv` reads (brief section 11 function 36). */
 export const READABLE_FORMATS = ['image/jpeg', 'image/png'] as const;
@@ -37,9 +39,15 @@ export interface WmsSource {
   /** Why the last Get layers gave none. */
   readonly capabilitiesReason: string | null;
   readonly tiles: {
-    readonly kept: number;
+    /** The block entries in fmv's plugin cache (M11, function 50). */
+    readonly blocks: number;
+    /** The plugin cache's bytes, as ECore counts them (function 50). */
     readonly bytes: number;
     readonly fetched: number;
+    /** The cache's size setting, in MB (M11, function 48). */
+    readonly limitMegabytes: number;
+    /** Why fetched tiles are not kept now, e.g. "the drive is nearly full" (function 50). */
+    readonly notKeeping: string | null;
   };
   /** Function 33's reason, while the source does not work. */
   readonly reason: { readonly text: string; readonly since: string } | null;
@@ -121,14 +129,16 @@ function offer(source: WmsSource | null) {
   return caps !== null && caps.url === source?.url ? caps : null;
 }
 
-/** The tile count and F3's reason, below the layer (function 36). */
+/** The tile count and F3's reason, below the layer (function 36; M11 function 50: "<size> MB of <limit> kept (<n> blocks)"). */
 function SourceState(props: { readonly source: WmsSource | null }) {
   const s = props.source;
   if (s === null) return null;
   const mb = (s.tiles.bytes / 1_048_576).toFixed(1);
+  const blocks = `${String(s.tiles.blocks)} ${s.tiles.blocks === 1 ? 'block' : 'blocks'}`;
+  const notKeeping = s.tiles.notKeeping === null ? '' : `; not keeping tiles (${s.tiles.notKeeping})`;
   return (
     <div className="fmv-wms-state">
-      <span>{`${String(s.tiles.kept)} tiles kept (${mb} MB), ${String(s.tiles.fetched)} fetched since start`}</span>
+      <span>{`${mb} MB of ${limitText(s.tiles.limitMegabytes)} kept (${blocks})${notKeeping}, ${String(s.tiles.fetched)} fetched since start`}</span>
       {s.reason !== null && (
         <Notice severity="warning">{`The WMS does not work: ${s.reason.text} (since ${s.reason.since.replace('T', ' ').replace('Z', ' UTC')})`}</Notice>
       )}
@@ -259,6 +269,94 @@ export function WmsFormatField(props: SettingsFieldProps & { readonly store: Sou
           onChange(v);
         }}
       />
+    </div>
+  );
+}
+
+/** 1 GB is 1 024 MB (function 48). */
+export const MB_PER_GB = 1024;
+
+/** The smallest cache, in MB (function 48). */
+export const MIN_CACHE_MB = 10;
+
+export type CacheUnit = 'MB' | 'GB';
+
+/** GB with at most two decimals, without trailing zeros: 1.5, 2, 1.46. */
+function gbText(megabytes: number): string {
+  return String(Math.round((megabytes / MB_PER_GB) * 100) / 100);
+}
+
+/**
+ * How a stored size opens (function 48): in GB when it is at least 1 024 MB and two decimals of GB
+ * give it back exactly (2 048 as 2 GB, 1 536 as 1.5 GB), else in MB (1 500 as 1 500 MB).
+ */
+export function openAs(megabytes: number): { readonly text: string; readonly unit: CacheUnit } {
+  if (megabytes >= MB_PER_GB && Math.round(Number(gbText(megabytes)) * MB_PER_GB) === megabytes) {
+    return { text: gbText(megabytes), unit: 'GB' };
+  }
+  return { text: String(megabytes), unit: 'MB' };
+}
+
+/** A limit as the field shows it: "250 MB", "2 GB" (the server's tile count says the same). */
+export function limitText(megabytes: number): string {
+  const o = openAs(megabytes);
+  return `${o.text} ${o.unit}`;
+}
+
+/**
+ * The whole MB an entry stores, or null when it is not one (function 48): in MB a whole number, in
+ * GB up to two decimals (a comma as well as a point), rounded to the nearest MB; at least 10 MB.
+ */
+export function storedMegabytes(text: string, unit: CacheUnit): number | null {
+  const t = text.trim().replace(',', '.');
+  const ok = unit === 'MB' ? /^\d+$/.test(t) : /^\d+(\.\d{1,2})?$/.test(t);
+  if (!ok) return null;
+  const mb = unit === 'MB' ? Number(t) : Math.round(Number(t) * MB_PER_GB);
+  return Number.isSafeInteger(mb) && mb >= MIN_CACHE_MB ? mb : null;
+}
+
+const UNITS: SelectOption<CacheUnit>[] = [
+  { value: 'MB', label: 'MB' },
+  { value: 'GB', label: 'GB' },
+];
+
+/**
+ * `wms.cacheMegabytes` (M11 function 48; the owner's APK B): a number and a selector of MB or GB,
+ * stored as whole MB, at least 10 and with no upper limit. Switching the unit converts the shown
+ * number, so the size stays as stored; an entry under 10 MB, or not a number, shows "At least 10 MB"
+ * and stores nothing. Shown whether or not the WMS fetches: the kept tiles are used either way.
+ */
+export function WmsCacheSizeField(props: SettingsFieldProps) {
+  const { value, onChange } = props;
+  const stored = typeof value === 'number' && Number.isSafeInteger(value) && value >= MIN_CACHE_MB ? value : 250;
+  const [entry, setEntry] = useState(() => openAs(stored));
+  const valid = storedMegabytes(entry.text, entry.unit) !== null;
+  return (
+    <div className="fmv-wms-field">
+      <div className="fmv-wms-row">
+        <TextField
+          label={CACHE_SIZE_LABEL}
+          hideLabel
+          inputMode={entry.unit === 'MB' ? 'numeric' : 'decimal'}
+          value={entry.text}
+          {...(valid ? {} : { error: `At least ${String(MIN_CACHE_MB)} MB` })}
+          onChange={(text) => {
+            setEntry({ ...entry, text });
+            const mb = storedMegabytes(text, entry.unit);
+            if (mb !== null) onChange(mb);
+          }}
+        />
+        <Select
+          label={CACHE_UNIT_LABEL}
+          hideLabel
+          value={entry.unit}
+          options={UNITS}
+          onChange={(unit) => {
+            const mb = storedMegabytes(entry.text, entry.unit);
+            setEntry({ unit, text: mb === null ? entry.text : unit === 'GB' ? gbText(mb) : String(mb) });
+          }}
+        />
+      </div>
     </div>
   );
 }

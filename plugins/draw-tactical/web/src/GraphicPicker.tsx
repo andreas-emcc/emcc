@@ -7,7 +7,7 @@
 // clicked shows as chosen.
 import { useMemo, useState } from 'react';
 import { TextField, TileGrid } from '@emc2/plugin-sdk';
-import type { GraphicCatalogEntry, Tile, TileGroup } from '@emc2/plugin-sdk';
+import type { FriendlyGraphicColour, GraphicCatalogEntry, Tile, TileGroup } from '@emc2/plugin-sdk';
 import type { GraphicsController } from './controller.ts';
 import { GraphicThumb } from './GraphicThumb.tsx';
 import { displayNames, folderGroups, keyOf, searchEntries, shortListOf } from './graphics.ts';
@@ -22,9 +22,11 @@ export function GraphicPicker(props: {
   readonly controller: GraphicsController;
   readonly catalogue: readonly GraphicCatalogEntry[];
   readonly chosen: GraphicCatalogEntry | null;
+  /** The friendly colour of the user's display settings: the tiles' pictures are drawn in it. */
+  readonly friendlyColour: FriendlyGraphicColour;
   readonly onChoose: (key: string) => void;
 }) {
-  const { controller, catalogue, chosen } = props;
+  const { controller, catalogue, chosen, friendlyColour } = props;
   const [query, setQuery] = useState('');
   const [openAll, setOpenAll] = useState(false);
   const [clicked, setClicked] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function GraphicPicker(props: {
       id: `${prefix}${keyOf(entry)}`,
       label: names.get(keyOf(entry)) ?? entry.name,
       title: [...entry.path, entry.name].join(' › '),
-      image: <GraphicThumb controller={controller} entry={entry} />,
+      image: <GraphicThumb controller={controller} entry={entry} colour={friendlyColour} />,
     });
     const shortGroups: readonly TileGroup[] = shortListOf(found).map((g) => ({ id: `${SHORT}${g.label}`, label: g.label, tiles: g.entries.map((e) => tileOf(SHORT, e)) }));
     // The folders start closed (SDK 1.8.0 part G): a user opens the folder they want instead of meeting hundreds of tiles.
@@ -50,7 +52,7 @@ export function GraphicPicker(props: {
       closed: !searching,
     }));
     return { short: shortGroups, all: allGroups };
-  }, [found, names, controller, searching]);
+  }, [found, names, controller, searching, friendlyColour]);
 
   // The chosen tile: the one the user clicked if it is still the chosen graphic, else the first tile of that graphic.
   const chosenKey = chosen === null ? null : keyOf(chosen);

@@ -8,7 +8,7 @@ The [Status](03-16-status.md) panel, from the help menu, is a short version of t
 
 ## What it shows
 
-- **Core:** nine cards with the state of the server's core: how long it has run, how many objects and layers it holds, how many browsers are connected, the memory and the threads, the compute threads, HTTPS and the OpenTelemetry export.
+- **Core:** eleven cards with the state of the server's core: how long it has run, how many objects and layers it holds, how many browsers are connected, the memory and the threads, the compute threads, HTTPS, the OpenTelemetry export where the picture is kept (and, with PostgreSQL, whether it can be saved) and the 3D models.
 - **TLS credentials:** the certificates that the server's links use, and when each expires, where there are any.
 - **Plugins:** one row for each plugin, with its state: **OK**, **Degraded** (it works with limits, and says why) or **Disabled** (it was refused at the start). A row that needs a look has the tag **Check**, and a plugin that has failed or is disabled has the tag **Problem**. The tab **Problems** lists them. Click a plugin's name to open more about it.
 - **Core workers:** the workers inside the server, with their queues and their failures.

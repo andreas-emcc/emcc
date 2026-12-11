@@ -90,13 +90,21 @@ class SettingsTemplateTest {
       }
     }
     for (Map.Entry<String, Class<?>> e : propertiesRecords().entrySet()) {
-      for (RecordComponent c : e.getValue().getRecordComponents()) {
-        if (!Map.class.isAssignableFrom(c.getType())) {
-          keys.add(e.getKey() + "." + kebab(c.getName()));
-        }
-      }
+      addComponents(keys, e.getKey(), e.getValue());
     }
     return keys;
+  }
+
+  /** A record's plain components as keys, and a nested record's parts below its own (e.g. emc2.picture.postgresql.host). */
+  static void addComponents(Set<String> keys, String prefix, Class<?> record) {
+    for (RecordComponent c : record.getRecordComponents()) {
+      String key = prefix + "." + kebab(c.getName());
+      if (c.getType().isRecord()) {
+        addComponents(keys, key, c.getType());
+      } else if (!Map.class.isAssignableFrom(c.getType())) {
+        keys.add(key);
+      }
+    }
   }
 
   /** Keys below a map: at least one template key starts with each, a record value's parts included. */

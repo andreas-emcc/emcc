@@ -1,6 +1,6 @@
 # ADR-0063: emcc as a Windows service
 
-- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification"). The owner chose procrun (2026-11-16, M9 plan Q1 A)
+- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification"). The owner chose procrun (2026-11-16, M9 plan Q1 A). **Point 5 amended in place by CR-0064** (for the owner's AQI and AQJ A, 2026-12-08; CQ1 to CQ4 A, the owner in the ACA's session; in effect when the owner approves CR-0064): the service account may also write `settings/credentials/`.
 - Date: 2026-11-16
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0016 (licences), ADR-0060 (settings and credentials files)
@@ -42,7 +42,7 @@ A product must start at boot, run with no user logged in, restart after a failur
    - **a stop that needs no console:** neither wrapper can rely on Ctrl+C reaching a service's process. The CDA gives the edge a stop entry point, which runs the same orderly shutdown as the dev profile's `ServerStopper` does today: a static stop method that procrun calls. It is reachable only from the server's own computer and only by the service, never as an endpoint for users.
 5. **The account:**
    - a virtual service account, `NT SERVICE\emcc`, with no password and no rights beyond what it needs;
-   - read access to the emcc folder, write access to `data/` and `logs/`, and read access to `settings/credentials/` (ADR-0060), set by the install script;
+   - read access to the emcc folder, write access to `data/` and `logs/`, and read and write access to `settings/credentials/` (ADR-0060; write from M11, for the certificate import, CR-0064), set by the install script;
    - an admin may choose another account.
 6. **Logs:** emcc's log stays `logs/emcc.log`. The wrapper's own log also goes to `logs/`.
 7. **Linux comes later:** a `systemd` unit with its own install script, in the milestone that brings the Linux release (M10: owner, 2026-11-16, M9 plan Q5 B). That is the Linux counterpart of the Windows scripts, not an exception to the cross-platform rule (`CLAUDE.md` section 4): a service is installed by each platform's own means.

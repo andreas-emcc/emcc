@@ -64,8 +64,8 @@ async function scenarioMenu(locked = false, running = false, permissions?: reado
 
 /** Opens the Scenario button's menu. */
 async function openMenu(): Promise<void> {
-  fireEvent.click(screen.getByRole('button', { name: 'Scenario' }));
-  await screen.findByRole('menu', { name: 'Scenario' });
+  fireEvent.click(screen.getByRole('button', { name: 'Simulation' }));
+  await screen.findByRole('menu', { name: 'Simulation' });
 }
 
 function scenarioFile(more: { readonly [key: string]: JsonValue } = {}): File {
@@ -75,7 +75,7 @@ function scenarioFile(more: { readonly [key: string]: JsonValue } = {}): File {
 
 async function upload(file: File): Promise<void> {
   await act(async () => {
-    fireEvent.change(screen.getByLabelText('Scenario file'), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText('Simulation file'), { target: { files: [file] } });
     await new Promise((r) => setTimeout(r, 0));
   });
 }
@@ -106,26 +106,57 @@ describe('the scenario file (criterion 46)', () => {
 });
 
 describe('"Export scenario" (criterion 46)', () => {
-  it('saves <name>.emcc-scenario.json with the layers, every object and the simulator\'s own part, the Mission included', async () => {
+  it('saves <name>.emcc-simulation.json with the layers, every object and the simulator\'s own part, the Mission included', async () => {
     await scenarioMenu();
     await openMenu();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Export scenario…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export simulation…' }));
     expect(screen.queryByRole('menu')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Scenario name'), { target: { value: 'Exercise' } });
+    fireEvent.change(screen.getByLabelText('Simulation name'), { target: { value: 'Exercise' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Export' }));
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(downloads).toEqual(['Exercise.emcc-scenario.json']);
+    expect(downloads).toEqual(['Exercise.emcc-simulation.json']); // from M11 (owner, APS A)
     const file = JSON.parse(await (blobs[0] ?? new Blob()).text()) as Scenario;
     expect(file.format).toBe(FORMAT);
-    expect(file.version).toBe(1);
+    expect(file.version).toBe(2); // from M11 (function 55)
+    expect(file).not.toHaveProperty('cameras'); // no uav-simulation here
+    expect(await screen.findByText('Exported without cameras: uav-simulation is not installed')).toBeDefined();
     expect(file.name).toBe('Exercise');
     expect(file.layers.map((l) => l.id)).toEqual([SIM_LAYER]);
     expect(file.objects).toHaveLength(5);
     expect(file.objects.find((o) => o.id === TRACK_1)?.relations).toHaveLength(2);
     expect(file.objects[0]).not.toHaveProperty('version');
     expect(file.simulator.sensors[0]?.settings['mission']).toBe('ATO-2611-BRAVO');
+  });
+});
+
+describe('"Simulation" for a scenario (from M11; owner, APS A)', () => {
+  it('names the button, the menu, the dialog and the name field Simulation, and the file <name>.emcc-simulation.json', async () => {
+    await scenarioMenu();
+    expect(screen.getByRole('button', { name: 'Simulation' })).toBeDefined();
+    await openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export simulation…' }));
+    expect(screen.getByRole('alertdialog', { name: 'Export simulation' })).toBeDefined();
+    expect(screen.getByLabelText<HTMLInputElement>('Simulation name').value).toBe('Simulation');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(downloads).toEqual(['Simulation.emcc-simulation.json']);
+  });
+
+  it('still imports an older .emcc-scenario.json', async () => {
+    const rig = await scenarioMenu();
+    await upload(scenarioFile({ version: 1 }));
+    expect(screen.getByRole('alertdialog', { name: 'Import Exercise' })).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Import'), { target: { value: 'merge' } });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    });
+    await waitFor(() => {
+      expect(rig.server.posts('scenario-state')).toHaveLength(1);
+    });
   });
 });
 
@@ -156,7 +187,7 @@ describe('"Import scenario" (criterion 46)', () => {
     const posted = rig.server.posts('scenario-state')[0]?.body as { readonly mode: string; readonly sensors: readonly { readonly platform: string }[] };
     expect(posted.mode).toBe('new');
     expect(posted.sensors[0]?.platform).toBe(newTrack1);
-    expect(await screen.findByText(/Imported: 6 layers and objects created, 6 deleted/)).toBeDefined();
+    expect(await screen.findByText('Done: 6 created, 6 deleted')).toBeDefined();
   });
 
   it('merge keeps what is there, and imports as merged', async () => {
@@ -196,10 +227,10 @@ describe('"Import scenario" (criterion 46)', () => {
     expect(await screen.findByText('Track 3: generic sensors come later; not loaded')).toBeDefined();
   });
 
-  it('refuses a version 2 file and a simulator part over 1 MiB before anything changes', async () => {
+  it('refuses a version 3 file and a simulator part over 1 MiB before anything changes', async () => {
     const rig = await scenarioMenu();
-    await upload(scenarioFile({ version: 2 }));
-    expect(screen.getByText(/version 2, made by a newer emcc/)).toBeDefined();
+    await upload(scenarioFile({ version: 3 }));
+    expect(screen.getByText(/version 3, made by a newer emcc/)).toBeDefined();
     await upload(scenarioFile({ simulator: { outputs: ['x'.repeat(1024 * 1024)], sensors: [] } }));
     expect(screen.getByText(/larger than 1 MiB/)).toBeDefined();
     expect(rig.ctx.submitted).toEqual([]);
@@ -220,9 +251,9 @@ describe('"Import scenario" (criterion 46)', () => {
   it('is greyed with its reason while the simulation runs', async () => {
     await scenarioMenu(false, true);
     await openMenu();
-    expect(await screen.findByText('Pause or reset the simulation before importing a scenario')).toBeDefined();
-    expect(screen.getByRole('menuitem', { name: 'Import scenario…' })).toHaveProperty('disabled', true);
-    expect(screen.getByRole('menuitem', { name: 'Export scenario…' })).toHaveProperty('disabled', false);
+    expect(await screen.findByText('Pause or reset the simulation before importing one')).toBeDefined();
+    expect(screen.getByRole('menuitem', { name: 'Import simulation…' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('menuitem', { name: 'Export simulation…' })).toHaveProperty('disabled', false);
   });
 });
 
@@ -240,27 +271,27 @@ describe('the Scenario button (function 48, criterion 71; SDK 1.6.0 part F)', ()
     render(<Routes />);
     await screen.findByText('No routes in Simulation yet.');
     expect(screen.queryByRole('button', { name: /scenario/i })).toBeNull();
-    expect(screen.queryByLabelText('Scenario file')).toBeNull();
+    expect(screen.queryByLabelText('Simulation file')).toBeNull();
   });
 
   it('greys Import with its reason for a user who may not change or run the simulation; Export stays', async () => {
     await scenarioMenu(false, false, [VIEW, EDIT]);
     await openMenu();
-    expect(screen.getByRole('menuitem', { name: 'Import scenario…' })).toHaveProperty('disabled', true);
-    expect(screen.getByText('Importing a scenario needs the rights to change and to run the simulation')).toBeDefined();
-    expect(screen.getByRole('menuitem', { name: 'Export scenario…' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('menuitem', { name: 'Import simulation…' })).toHaveProperty('disabled', true);
+    expect(screen.getByText('Importing a simulation needs the rights to change and to run it')).toBeDefined();
+    expect(screen.getByRole('menuitem', { name: 'Export simulation…' })).toHaveProperty('disabled', false);
   });
 
   it('Import opens the file chooser and closes the menu; a refused file is told in the menu, opened again', async () => {
     await scenarioMenu();
     await openMenu();
-    const input = screen.getByLabelText<HTMLInputElement>('Scenario file');
+    const input = screen.getByLabelText<HTMLInputElement>('Simulation file');
     const chooser = vi.spyOn(input, 'click').mockImplementation(() => undefined);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Import scenario…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import simulation…' }));
     expect(chooser).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
-    await upload(scenarioFile({ version: 2 }));
-    expect(screen.getByRole('menu', { name: 'Scenario' })).toBeDefined();
-    expect(screen.getByText(/version 2, made by a newer emcc/)).toBeDefined();
+    await upload(scenarioFile({ version: 3 }));
+    expect(screen.getByRole('menu', { name: 'Simulation' })).toBeDefined();
+    expect(screen.getByText(/version 3, made by a newer emcc/)).toBeDefined();
   });
 });

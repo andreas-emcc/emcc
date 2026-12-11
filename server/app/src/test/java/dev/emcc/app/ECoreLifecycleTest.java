@@ -3,6 +3,7 @@ package dev.emcc.app;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.emcc.ecore.ECore;
+import dev.emcc.ecore.plugin.model3d.ModelFolder;
 import dev.emcc.ecore.runtime.OwnerLimits;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,6 +37,27 @@ class ECoreLifecycleTest {
 
   private static SpringApplicationBuilder app() {
     return new SpringApplicationBuilder(Emc2Application.class);
+  }
+
+  @Test
+  void theModelsFolderIsSettingsModelsUnlessSet() {
+    assertThat(ECoreLifecycle.modelsFolder(" ")).isEqualTo(new ModelFolder.Choice(Path.of("settings/models"), false));
+    assertThat(ECoreLifecycle.modelsFolder(" /srv/emcc/models ")).isEqualTo(
+        new ModelFolder.Choice(Path.of("/srv/emcc/models"), true));
+  }
+
+  @Test
+  void theCachesDevelopmentFreeBytesNeedTheDevProfile() {
+    assertThat(ECoreLifecycle.devCacheFreeBytes("", false)).isNull();
+    assertThat(ECoreLifecycle.devCacheFreeBytes(" ", true)).isNull();
+    assertThat(ECoreLifecycle.devCacheFreeBytes(" 1000 ", true)).isEqualTo(1000L);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> ECoreLifecycle.devCacheFreeBytes("1000", false))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("emc2.dev.cache-free-bytes is a development aid and needs the profile 'dev'; remove it from the settings.");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> ECoreLifecycle.devCacheFreeBytes("1 GiB", true))
+        .isInstanceOf(IllegalStateException.class).hasMessage("emc2.dev.cache-free-bytes is not a whole number: 1 GiB");
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> ECoreLifecycle.devCacheFreeBytes("-1", true))
+        .isInstanceOf(IllegalStateException.class).hasMessage("emc2.dev.cache-free-bytes must not be negative: -1");
   }
 
   @Test

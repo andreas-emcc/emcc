@@ -44,6 +44,16 @@
     "allows": "Start and stop simulated cameras.",
     "without": "the cameras cannot be started or stopped."
   },
+  "plugin.mavlink.view": {
+    "title": "MAVLink: view",
+    "allows": "See the Vehicles panel in the Simulation workspace, with the MAVLink links, their vehicles and whether each is handed over. A user needs Simulation: view as well, because the panel is in that workspace.",
+    "without": "the Vehicles panel is not shown, and the server refuses to list the vehicles (403)."
+  },
+  "plugin.mavlink.control": {
+    "title": "MAVLink: control",
+    "allows": "Hand a simulated vehicle over to its MAVLink controller (a ground control station) and take it back. A user needs Simulation: view as well, because the vehicles are in that workspace.",
+    "without": "the server refuses to hand over or take back a vehicle (403)."
+  },
   "plugin.terrain.use": {
     "title": "Terrain: use",
     "allows": "See the Terrain panel and use range and bearing, viewsheds and height maps.",
