@@ -28,10 +28,12 @@ ChannelRef ch = context.channels().offer(
         .can(ChannelCapability.DELETE)
         .kinds(Set.of(ChannelKind.GROUND_TRUTH, ChannelKind.SENSOR_REPORTS))
         .fieldSet("cot.unit"),
-    linkWorker, LinkMsg.FromChannel::new);      // each ChannelItem, as a message
+    linkWorker, TransportMsg.FromChannel::new);      // each ChannelItem, as a message
 // ... when the link goes:
 ch.withdraw();
 ```
+
+`TransportMsg` is the message type of the template's link worker (`plugins/_template/server/…/transport/TransportMsg.java`); `FromChannel` (and below `Pose`) are records you add to it.
 
 - **The link-name rule:** `link` names the channel within the plugin: lowercase words joined by hyphens, starting with a letter, at most 64 characters, unique among the plugin's channels. A sender keeps a channel by its `ChannelId` (`<plugin-id>/<link>`). **Two choices:** the link's name (a rename gives a new channel, and senders show the old one as missing), or a name from the link's stable item id, such as `"out-" + id` (an item id may start with a digit, so it needs the prefix), which keeps the channel through a rename. The display name (`name`) is the link's name either way.
 - `name` is the display name (1 to 128 characters); `outputType` what it sends, e.g. `cot` (lowercase words joined by hyphens).
@@ -51,7 +53,7 @@ A plugin that needs data the SDK's items do not carry declares its own **channel
 ChannelRef ch = context.channels().offer(
     ChannelSpec.of("uav-north", "UAV North (out)", "stanag-4609")
         .declaredKinds(Set.of("fmv.camera-pose")).kinds(Set.of()),
-    linkWorker, LinkMsg.FromChannel::new, LinkMsg.Pose::new);   // toMessage, toDeclared
+    linkWorker, TransportMsg.FromChannel::new, TransportMsg.Pose::new);   // toMessage, toDeclared
 
 // A sender:
 if (info.takesDeclared("fmv.camera-pose")) {

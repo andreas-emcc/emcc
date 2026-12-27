@@ -106,7 +106,8 @@ class LiveTimesTest {
         "{\"type\":\"time\",\"time\":{\"interval\":{\"from\":\"2026-11-06T09:00:00Z\"}}}",
         "{\"type\":\"time\",\"time\":{\"interval\":{\"from\":\"2026-11-06T08:00:00Z\",\"to\":\"2026-11-06T09:00:00Z\",\"step\":1}}}")) {
       session.receive(bad);
-      assertThat(browser.next("error").get("message").asString()).as(bad).startsWith("time not taken: ");
+      assertThat(browser.next("error").get("message").asString()).as(bad).startsWith("time not taken: ")
+          .as("the session's own text, never the parser's quoting the input (FORM-40)").doesNotContain("2026-13", "parsed");
     }
     assertThat(told.drain()).as("nothing told").isEmpty();
   }

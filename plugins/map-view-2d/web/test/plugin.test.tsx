@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '@emc2/plugin-sdk';
-import { fieldHint, fieldWidth, formSections, HINT_MAX, itemName, itemWords, MAP_VIEW, PLUGIN_ICONS, pluginIcon, settingsHintsProblem, SYMBOLS } from '@emc2/plugin-sdk';
+import { fieldHint, fieldWidth, formSections, HINT_MAX, itemName, itemWords, MAP_VIEW, PLUGIN_ICONS, pluginIcon, positionOf, positionShape, positionValue, settingsHintsProblem, settingsTextProblem, SYMBOLS } from '@emc2/plugin-sdk';
 import type { SettingsSchema } from '@emc2/plugin-sdk';
 import { createFakeContext } from '@emc2/plugin-sdk/testing';
 import manifest from '../../plugin.json' with { type: 'json' };
 import pkg from '../package.json' with { type: 'json' };
+import { readSettings } from '../src/core/settings.ts';
 import plugin from '../src/index.tsx';
 
 /** The settings as the shell passes them in SDK v0: the default of every setting. */
@@ -38,8 +39,8 @@ describe('map-view-2d web part', () => {
     expect(manifest).not.toHaveProperty('requires');
   });
 
-  it('T-204 (SDK 1.8.0 part D; owner UZ A): the settings hints pass the SDK check; the form has the groups, hints and units; the projections list is named by its code; the icon is MapPin; it needs SDK 1.9.0 (the friendly graphic colour, the newest API it reads)', () => {
-    expect(manifest.sdkVersion).toBe('^1.9.0');
+  it('T-204 (SDK 1.8.0 part D; owner UZ A): the settings hints pass the SDK check; the form has the groups, hints and units; the projections list is named by its code; the icon is MapPin; it needs SDK 1.14.0 (the position field, the newest API it uses)', () => {
+    expect(manifest.sdkVersion).toBe('^1.14.0');
     expect(manifest.icon).toBe('MapPin');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();
@@ -72,6 +73,32 @@ describe('map-view-2d web part', () => {
       return unit === undefined ? [] : [[name, unit]];
     }));
     expect(units).toEqual({ textThreshold: 'symbols', updateCadenceMs: 'ms', softwareBudget: 'objects', hardwareBudget: 'objects', highestDim: '%', zoomToWidthMetres: 'm' });
+  });
+
+  it('M12 function 48, criterion 113 (ADR-0075): initialCenter is a position field; its shape, default and every stored M11 value are unchanged', () => {
+    const schema = manifest.settings.properties.initialCenter as unknown as SettingsSchema;
+    // The mark sits beside the hint, and nothing else of the schema moved: the array of two numbers, longitude first, with no ranges.
+    expect((schema as { 'x-emc2'?: unknown })['x-emc2']).toEqual({ kind: 'position', hint: 'Where the map starts: longitude, latitude (WGS84)' });
+    expect({ type: schema.type, items: schema.items, minItems: schema.minItems, maxItems: schema.maxItems, default: schema.default }).toEqual({
+      type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, default: [15, 62],
+    });
+    for (const key of ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']) expect(schema, key).not.toHaveProperty(key);
+    expect(settingsHintsProblem(manifest.settings as unknown as SettingsSchema)).toBeNull();
+    expect(settingsTextProblem(manifest.settings)).toBeNull();
+    // The helpers: the shape, longitude first at a point where latitude differs from longitude, the ranges kept where the schema gives none.
+    expect(positionShape(schema)).toBe('array');
+    expect(positionOf(schema, [15, 62])).toEqual({ position: [15, 62], height: null });
+    expect(positionOf(schema, [62, 95])).toBeNull();
+    expect(positionOf(schema, [181, 0])).toBeNull();
+    expect(positionValue(schema, 17.31, 62.39, 100)).toEqual([17.31, 62.39]);
+    // A value stored under M11 (any [longitude, latitude] in range, in any hemisphere) still loads as it was, and what the field writes loads the same.
+    for (const stored of [[15, 62], [17.31, 62.39], [-122.4, 37.8], [151.2, -33.9], [0, 0], [180, -90], [-180, 90]] as const) {
+      expect(positionOf(schema, stored)?.position, String(stored)).toEqual(stored);
+      const { settings, problems } = readSettings({ initialCenter: [...stored] });
+      expect(problems, String(stored)).toEqual([]);
+      expect(settings.initialCenter, String(stored)).toEqual(stored);
+      expect(readSettings({ initialCenter: positionValue(schema, stored[0], stored[1]) }).settings.initialCenter, String(stored)).toEqual(stored);
+    }
   });
 
   it('declares a default for every setting', () => {

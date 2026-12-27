@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { direct, inverse } from '../../lib/geodesy.mjs';
+import { pageQuiet, serverQuiet } from '../../lib/barrier';
 import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
 import { bottomPanel, mapCentre, pixelsAround, positionAt, userPause, withM0, type LonLat, type Point } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
@@ -266,7 +267,7 @@ test('a new ground radar, its labels, the live preview and the colours in the br
       await expect.poll(() => count(page, towards(P, 70, px(shorterKm)), 10, blue), { timeout: AT_ONCE_MS, message: 'the preview arc at the typed range' }).toBeGreaterThan(2);
       await expect.poll(() => count(page, towards(P, 70, px(maxKm)), 10, blue), { timeout: AT_ONCE_MS, message: 'the saved arc gone from the preview' }).toBeLessThanOrEqual(1);
       await field('Max range (km)').fill('x');
-      await page.waitForTimeout(1_000); // an invalid field keeps the last valid drawing; a fixed wait, the drawing staying is the check
+      await pageQuiet(page, 1_000, { marker: false }); // an invalid field keeps the last valid drawing: the wait, then the page's own tasks (TEST-5)
       expect(await count(page, towards(P, 70, px(shorterKm)), 10, blue), 'an invalid field keeps the preview').toBeGreaterThan(2);
       expect(posts.length, 'nothing sent while editing').toBe(sentBefore);
       expect((await sensorOf(server, track.entityId)).settings.maxRange, 'the saved range unchanged').toBe(Math.round(maxKm * KM));
@@ -379,11 +380,19 @@ test('dwells drawn in Simulation (simulator functions 43, 46 and 47; criteria 63
 
       // Paused: they stay; with nothing new the endpoint answers 304.
       await simulator(server, '/routes/pause', {});
-      await page.waitForTimeout(2_500); // the last tick's dwells in
-      const paused = await simulator(server, '/sensors/dwells');
+      // The last tick's dwells in: the endpoint has nothing newer (polled). Then, after the old wait and every change
+      // the store had applied, still nothing newer (TEST-5).
+      let paused = await simulator(server, '/sensors/dwells');
+      await expect.poll(async () => {
+        const status = (await call(server, `/sensors/dwells?since=${paused.seq}`)).status;
+        if (status !== 304) paused = await simulator(server, '/sensors/dwells');
+        return status;
+      }, { timeout: 15_000, message: 'the last tick\'s dwells in' }).toBe(304);
+      await serverQuiet(all, 2_500);
       expect((await call(server, `/sensors/dwells?since=${paused.seq}`)).status, 'nothing new while paused: 304').toBe(304);
       const drawn = await inBand(magenta);
-      await page.waitForTimeout(4_000); // more than a revisit; the dwells staying is the check
+      await serverQuiet(all, 4_000); // more than a revisit, then every change the store had applied (TEST-5); the dwells staying is the check
+      await pageQuiet(page, 0, { marker: false });
       expect(await inBand(magenta), 'still drawn while paused').toBeGreaterThan(Math.max(30, drawn / 2));
 
       // Criterion 70: the display switches (the user's, PUT /api/display): Dwell areas hides the dwells, the coverage stays.

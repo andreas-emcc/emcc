@@ -178,6 +178,35 @@ class StreamHubTest {
     assertThat(hub.stats().getFirst().bytesIn()).isEqualTo((fit + 1) * Streams.MAX_CHUNK);
   }
 
+  /** The review's KOD-5: a chunk the rate drops mid-picture is a cut; viewers and the start buffer wait for a start point. */
+  @Test
+  void aChunkTheRateDropsMakesViewersAndTheStartBufferWaitForTheNextStartPoint() {
+    StreamHub hub = hub(new StreamLimits(64L << 20, 64L << 20, 8, 32)); // no viewer's or buffer's own loss here
+    StreamRef s = hub.member("fmv").open(spec("link-1"));
+    s.header(b("H"));
+    Bytes chunk = Bytes.of(new byte[Streams.MAX_CHUNK]);
+    long fit = Streams.MAX_RATE / 8 / Streams.MAX_CHUNK;
+    assertThat(s.write(chunk, true)).isEqualTo(SendResult.ACCEPTED);
+    StreamHub.Viewer v = joined(hub.join("fmv", "link-1", VIEWER));
+    for (int i = 1; i < fit; i++) {
+      assertThat(s.write(chunk, false)).isEqualTo(SendResult.ACCEPTED);
+    }
+    int before = v.queuedNow().size();
+    assertThat(before).as("the header and every chunk").isEqualTo(1 + (int) fit);
+    assertThat(s.write(chunk, false)).isEqualTo(SendResult.DROPPED);
+    assertThat(hub.stats().getFirst().startBufferBytes()).as("the start buffer has a hole: emptied").isZero();
+
+    now.addAndGet(TimeUnit.SECONDS.toNanos(1));
+    assertThat(s.write(b("c"), false)).isEqualTo(SendResult.ACCEPTED);
+    assertThat(v.queuedNow()).as("the rest of the cut picture is not sent").hasSize(before);
+    StreamHub.Viewer late = joined(hub.join("fmv", "link-1", VIEWER));
+    assertThat(queued(late)).as("nothing whole to start from").isEmpty();
+
+    s.write(b("B"), true);
+    assertThat(queued(v).subList(before, before + 2)).as("on at the start point, header first").containsExactly("H", "B");
+    assertThat(queued(late)).containsExactly("H", "B");
+  }
+
   @Test
   void writesAndHeadersAreChecked() {
     StreamHub hub = hub(StreamLimits.DEFAULT);

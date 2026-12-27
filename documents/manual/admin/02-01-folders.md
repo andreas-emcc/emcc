@@ -13,7 +13,7 @@ These are the parts that matter to an administrator.
 | `LICENSE`, `THIRD-PARTY-NOTICES.txt` | emcc's licence, and the licences and copyright texts of everything the release includes. The server serves the notices at `/licences`, and the help menu opens them |
 | `settings/emcc.properties` | The installation's settings, with a comment on every setting. See [emcc.properties](03-01-emcc-properties.md) |
 | `settings/credentials/` | One file for each secret: the login's client secret, the HTTPS certificate's password, the TLS credentials. See [The credentials folder](03-02-credentials.md) |
-| `settings/terrain/` | Height data for the terrain tools and the simulated cameras. See [Every file](03-00-settings-files.md#every-file) |
+| `settings/terrain/` | Height data for the Terrain plugin, which gives it to the terrain tools and to the simulated cameras. See [Every file](03-00-settings-files.md#every-file) |
 | `settings/models/` | 3D models for the simulated cameras, one file for each model, and the rules from symbols to models. Read once at the start. See [3D models for the simulated camera](02-08-models.md) |
 | `settings/imagery/` | Photographs for the simulated cameras: one subfolder for each set. See [Every file](03-00-settings-files.md#every-file) |
 | `plugins/` | The installed plugins, one folder each. See [Plugins from others](02-06-plugins.md) |

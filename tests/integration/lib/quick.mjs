@@ -39,6 +39,7 @@ const PLUGIN_AREA = /^@plugin-([a-z0-9-]+)$/;
 /** Fixtures and the spec files that use them (spec files relative to specs/). */
 export const FIXTURES = {
   'plugins/ita-limits': ['flows/m1-settings.spec.ts', 'harness/log-check.spec.ts', 'limits/caps.spec.ts', 'limits/sdk-version.spec.ts', 'limits/watchdog.spec.ts'],
+  'plugins/ita-settings-hook': ['release/upgrade-check.spec.ts'],
   'plugins/ita-listener': ['tak/listener.spec.ts'],
   'plugins/ita-stream': ['flows/m8-streams.spec.ts', 'keycloak/streams.spec.ts', 'live/streams.spec.ts'],
   'plugins/ita-probe': [

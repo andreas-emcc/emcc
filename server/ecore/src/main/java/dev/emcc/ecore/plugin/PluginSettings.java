@@ -2,6 +2,7 @@ package dev.emcc.ecore.plugin;
 
 import dev.emcc.ecore.json.ModelJson;
 import dev.emcc.ecore.json.Problem;
+import dev.emcc.ecore.persistence.ConfigStore;
 import dev.emcc.ecore.persistence.Configuration;
 import dev.emcc.ecore.runtime.WorkerHandle;
 import dev.emcc.ecore.runtime.WorkerRuntime;
@@ -78,14 +79,17 @@ public final class PluginSettings {
 
   private static final class Registered {
     final @Nullable SettingsSchema schema;
+    /** CR-0069 part 4: the plugin's manifest version, stored with its settings. */
+    final String version;
     /** The values as stored: the settings view, the export and the import. */
     volatile JsonObject current;
     /** CR-0065 part 1: what the plugin and the browsers get, {@link #current} with the schema's defaults filled in. */
     volatile JsonObject effective;
     final List<Subscription<?>> subscriptions = new CopyOnWriteArrayList<>();
 
-    Registered(@Nullable SettingsSchema schema, JsonObject current, JsonObject effective) {
+    Registered(@Nullable SettingsSchema schema, String version, JsonObject current, JsonObject effective) {
       this.schema = schema;
+      this.version = version;
       this.current = current;
       this.effective = effective;
     }
@@ -102,26 +106,61 @@ public final class PluginSettings {
     this.json = json;
   }
 
-  /** At start, before the plugin runs: its current settings are the stored ones if they are valid. */
-  void register(PluginManifest manifest, @Nullable SettingsSchema schema) {
+  /**
+   * CR-0069 part 4: the stored settings and the version that stored them, if the plugin's settings hook is due at this
+   * start ({@link SettingsHook#due}); null otherwise.
+   */
+  SettingsHook.@Nullable Due due(PluginManifest manifest) {
+    ConfigStore.Config c = configuration.current();
+    JsonObject stored = c.pluginSettings().get(manifest.id());
+    String storedVersion = c.pluginSettingsVersions().get(manifest.id());
+    return stored != null && SettingsHook.due(stored, storedVersion, manifest.version())
+        ? new SettingsHook.Due(stored, storedVersion) : null;
+  }
+
+  /**
+   * At start, before the plugin's {@code init}: its current settings are the stored ones, or its settings hook's result
+   * (CR-0069 part 4), if they are valid.
+   *
+   * @param hook what came of the plugin's settings hook
+   * @return the plugin's ECore status detail when the hook failed (it is DEGRADED until an admin saves its settings), else
+   *     null
+   */
+  @Nullable String register(PluginManifest manifest, @Nullable SettingsSchema schema, SettingsHook.Outcome hook) {
     String id = manifest.id();
-    JsonObject stored = configuration.current().pluginSettings().get(id);
+    String version = manifest.version();
+    ConfigStore.Config config = configuration.current();
+    JsonObject stored = config.pluginSettings().get(id);
+    String storedVersion = config.pluginSettingsVersions().get(id);
     JsonObject current = null;
     boolean store = false;
+    String keptVersion = version;
+    String degraded = null;
     if (stored != null) {
-      SettingsItemIds.Filled filled = fillAtLoad(id, schema, stored);
-      HiddenSettings.Dropped shown = dropHidden(schema, filled.values());
-      List<Problem> problems = problems(schema, shown.values());
-      if (problems.isEmpty()) {
-        current = shown.values();
-        store = filled.changed() || shown.changed();
-        if (shown.changed()) {
+      Start start = start(id, schema, stored, hook, json);
+      Loaded loaded = start.loaded();
+      if (start.hookFailure() != null) {
+        LOG.error("settings hook of {} failed: {}", id, start.hookFailure());
+        degraded = "settings hook failed: " + start.hookFailure() + "; started with its "
+            + (loaded.problems().isEmpty() ? "stored" : "default") + " settings";
+      }
+      if (loaded.problems().isEmpty()) {
+        current = loaded.values();
+        if (start.upgraded()) {
+          store = true;
+          LOG.info("settings of {} upgraded from {} to {}", id, storedVersion == null ? "an earlier release" : storedVersion,
+              version);
+        } else if (start.hookFailure() == null) { // the new version with them; as it was if the start did not reach the hook
+          keptVersion = hook instanceof SettingsHook.NotReached ? storedVersion : version;
+          store = loaded.changed() || !Objects.equals(keptVersion, storedVersion);
+        } // a failed hook: the stored values and version stay in the file, so a later release can try again
+        if (!loaded.droppedHidden().isEmpty()) {
           LOG.info("Plugin {}'s stored settings held values of fields that their form hides; ECore dropped them: {}", id,
-              shown.dropped());
+              loaded.droppedHidden());
         }
       } else {
         LOG.error("The stored settings of plugin {} do not match its settings schema; it gets its defaults until they "
-            + "are configured again: {}", id, problems);
+            + "are configured again: {}", id, loaded.problems());
       }
     }
     if (current == null) {
@@ -131,15 +170,52 @@ public final class PluginSettings {
     }
     if (store) {
       JsonObject values = current;
+      String storing = keptVersion;
       try {
-        configuration.change(c -> c.withPluginSettings(id, values), next -> {});
-        LOG.info("ECore stored plugin {}'s settings with the item ids it gave or without the hidden values it dropped", id);
+        configuration.change(c -> c.withPluginSettings(id, values, storing), next -> {});
+        LOG.info("ECore stored plugin {}'s settings{}", id, Objects.equals(storing, storedVersion)
+            ? " with the item ids it gave or without the hidden values it dropped" : " with its version " + storing);
       } catch (RuntimeException e) { // never stops the start: the change lasts until a restart, as before part F
-        LOG.warn("ECore gave ids to the items of plugin {}'s settings lists or dropped hidden values, but could not store "
-            + "them; the change lasts until a restart", id, e);
+        LOG.warn("ECore changed plugin {}'s settings at its start (item ids, hidden values, the hook's result or its "
+            + "version), but could not store them; the change lasts until a restart", id, e);
       }
     }
-    plugins.put(id, new Registered(schema, current, withDefaults(id, schema, current)));
+    plugins.put(id, new Registered(schema, version, current, withDefaults(id, schema, current)));
+    return degraded;
+  }
+
+  /**
+   * What a start takes of a plugin's stored settings (CR-0069 part 4): the hook's result when it passes, else the stored
+   * values ({@link #load} each), with the hook's failure if there was one.
+   *
+   * @param upgraded whether {@link #loaded} is the hook's result
+   * @param hookFailure why the hook failed (it threw, returned null, ran past its budget, or its result fails the schema)
+   */
+  public record Start(Loaded loaded, boolean upgraded, @Nullable String hookFailure) {}
+
+  /**
+   * The start's decision on a plugin's stored settings and its hook's outcome, as a pure function: the start ({@link
+   * #register}) and the upgrade tool's dry run (CR-0069 part 5) both use it.
+   */
+  public static Start start(String id, @Nullable SettingsSchema schema, JsonObject stored, SettingsHook.Outcome hook,
+      ModelJson json) {
+    String failure = null;
+    if (hook instanceof SettingsHook.Upgraded upgraded) {
+      Loaded loaded = load(id, schema, upgraded.values(), json);
+      if (loaded.problems().isEmpty()) {
+        return new Start(loaded, true, null);
+      }
+      failure = "its result does not match the settings schema: " + Problem.summary(loaded.problems());
+    } else if (hook instanceof SettingsHook.Failed failed) {
+      failure = failed.reason();
+    }
+    return new Start(load(id, schema, stored, json), false, failure);
+  }
+
+  /** CR-0069 part 4: the manifest version of a started plugin, which ECore stores with its settings; null if unknown. */
+  public @Nullable String version(String pluginId) {
+    Registered r = plugins.get(pluginId);
+    return r == null ? null : r.version;
   }
 
   /**
@@ -161,6 +237,25 @@ public final class PluginSettings {
       return values;
     }
     return filled.values();
+  }
+
+  /**
+   * A plugin's stored settings as ECore takes them at start: the values after the items got their ids and hidden values
+   * were dropped, whether that changed them, which hidden values were dropped, and the problems that make the plugin fall
+   * back to its defaults (none if the values are taken).
+   */
+  public record Loaded(JsonObject values, boolean changed, List<String> droppedHidden, List<Problem> problems) {}
+
+  /**
+   * The start-time check of a plugin's stored settings (or its hook's result) against its manifest's schema, as a pure
+   * function, through {@link #start}: the start ({@link #register}) and the upgrade tool's dry run (ADR-0076 point 2)
+   * both use it, so the dry run reports exactly the plugins whose settings the start would replace by their defaults.
+   */
+  public static Loaded load(String id, @Nullable SettingsSchema schema, JsonObject stored, ModelJson json) {
+    SettingsItemIds.Filled filled = fillAtLoad(id, schema, stored);
+    HiddenSettings.Dropped shown = dropHidden(schema, filled.values());
+    List<Problem> problems = problems(schema, shown.values(), json);
+    return new Loaded(shown.values(), filled.changed() || shown.changed(), shown.dropped(), problems);
   }
 
   /** CR-0047 F2 at load: missing ids filled in, repeated ones renewed (and logged). */
@@ -233,7 +328,7 @@ public final class PluginSettings {
       return new Change.Refused(problems);
     }
     JsonObject effective = withDefaults(pluginId, r.schema, accepted);
-    configuration.change(c -> c.withPluginSettings(pluginId, accepted), stored -> r.set(accepted, effective));
+    configuration.change(c -> c.withPluginSettings(pluginId, accepted, r.version), stored -> r.set(accepted, effective));
     LOG.info("User {} changed the settings of plugin {}", user.id(), pluginId);
     r.subscriptions.forEach(Subscription::changed);
     listeners.forEach(l -> l.accept(pluginId, r.effective));
@@ -345,6 +440,10 @@ public final class PluginSettings {
   }
 
   private List<Problem> problems(@Nullable SettingsSchema schema, JsonObject values) {
+    return problems(schema, values, json);
+  }
+
+  private static List<Problem> problems(@Nullable SettingsSchema schema, JsonObject values, ModelJson json) {
     if (schema == null) {
       return values.isEmpty() ? List.of() : List.of(new Problem("", "the plugin has no settings"));
     }

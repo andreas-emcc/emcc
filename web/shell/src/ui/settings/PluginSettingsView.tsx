@@ -2,8 +2,9 @@
  * A plugin's entry in the Settings list (ADR-0031 point 2): its settings as a form generated from
  * the settings schema it declares, a self-contained panel that could be shown elsewhere too; then
  * the fields it declares, read-only (SDK 1.2.0, {@link DeclaredFieldList}).
- * The schema and the values come from `GET /api/settings/plugins/{id}`; later values from the live
- * picture's `settings` messages, so a change made in another browser shows here as well. A
+ * The schema and the stored values come from `GET /api/settings/plugins/{id}`, read again at each of the live
+ * picture's `settings` messages, so a change made in another browser shows here as well (those messages carry the
+ * schema's defaults filled in, CR-0065 part 1; the form shows what is stored). A
  * plugin's own settings panel (SDK 1.3.0, `ctx.ui.setSettingsPanel`; T-073) is shown instead of the
  * form; when it has failed, the form is back below a note (owner, 2026-10-30). The panel itself
  * lives in `SettingsPanels.tsx`, so it outlives this view. M10: the plugin's state stands first while its server
@@ -94,20 +95,31 @@ export function PluginSettingsView({ pluginId, services, panel, store, computeTh
 
 function PluginSettings({ pluginId, services, drawn }: { readonly pluginId: string; readonly services: ViewServices; readonly drawn: DrawnFields | undefined }) {
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
+  /** A re-read after a settings message failed while the form was shown: the values may be old (the review's F2). */
+  const [stale, setStale] = useState<string | null>(null);
   useEffect(() => {
     let open = true;
-    let fromSocket: JsonObject | null = null;
-    const off = services.shared.onSettings(pluginId, (values) => {
-      fromSocket = values;
-      setLoaded((l) => (l.kind === 'form' ? { ...l, values } : l));
-    });
-    void services.api.plugin(pluginId).then((answer) => {
-      if (!open) return;
-      if (!answer.ok) setLoaded({ kind: 'failed', message: answer.message });
-      else if (answer.value.schema === null) setLoaded({ kind: 'none' });
-      // A message that came while the answer was on its way is newer than the answer.
-      else setLoaded({ kind: 'form', schema: answer.value.schema as SettingsSchema, values: fromSocket ?? answer.value.values });
-    });
+    let asked = 0; // only the newest answer counts
+    // The form shows the stored values (CR-0065 part 1 point 3): absent stays absent, so it says "the plugin's
+    // default". The live settings messages carry the values the plugin gets, the schema's defaults filled in, so
+    // a message only tells that they changed: the stored ones are read again.
+    const read = () => {
+      const mine = ++asked;
+      void services.api.plugin(pluginId).then((answer) => {
+        if (!open || mine !== asked) return;
+        if (!answer.ok) {
+          // Not shown yet: the failure is the view (the review's F1); shown: it keeps the values and says so
+          setLoaded((l) => (l.kind === 'loading' ? { kind: 'failed', message: answer.message } : l));
+          setStale(answer.message);
+          return;
+        }
+        setStale(null);
+        if (answer.value.schema === null) setLoaded({ kind: 'none' });
+        else setLoaded({ kind: 'form', schema: answer.value.schema as SettingsSchema, values: answer.value.values });
+      });
+    };
+    const off = services.shared.onSettings(pluginId, read);
+    read();
     return () => {
       open = false;
       off();
@@ -125,6 +137,11 @@ function PluginSettings({ pluginId, services, drawn }: { readonly pluginId: stri
     case 'form':
       return (
         <>
+          {stale !== null && (
+            <p role="alert" className="settings-refused">
+              {`These settings changed on the server, but they could not be read again: ${stale} Reload the page before you save.`}
+            </p>
+          )}
           <p className="muted">The server checks the values when you save them; the plugin gets them at once.</p>
           <PluginForm pluginId={pluginId} schema={loaded.schema} values={loaded.values} services={services} save={save} drawn={drawn} />
         </>
@@ -170,15 +187,16 @@ function PluginForm({ pluginId, schema, values, services, save, drawn }: {
   const layers = services.layers === undefined ? {} : { layers: services.layers.known };
   const creator = services.layers?.creator === undefined ? {} : { creator: services.layers.creator };
   const drawnFields = drawn === undefined ? {} : { drawn };
+  const positionServices = services.positions === undefined ? {} : { positions: services.positions };
   return (
     <>
       {plainField !== null && (
         <SettingsForm draftKey={`plugin/${pluginId}`} field={plainField} current={plainValues} drafts={services.drafts} save={savePlain} {...credentials}
-          {...layers} {...creator} {...drawnFields} />
+          {...layers} {...creator} {...drawnFields} {...positionServices} />
       )}
       {listSchemas.map(([key, list, field]) => (
         <ItemList key={key} entryKey={`plugin/${pluginId}`} name={key} list={list} field={field}
-          values={values} drafts={services.drafts} save={save} {...layers} {...creator} {...credentials} {...drawnFields} />
+          values={values} drafts={services.drafts} save={save} {...layers} {...creator} {...credentials} {...drawnFields} {...positionServices} />
       ))}
     </>
   );

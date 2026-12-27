@@ -8,7 +8,7 @@ import type {
   ChangeEvent, ChangeOutcome, ChangeRejection, ChangeRequestContent, FriendlyGraphicColour, GraphicCatalogEntry, Geometry, Layer, MapObject, MapObjectContent, MapView, MilSymbol,
   ModifierName, Overlay, PanelHandle, PluginContext, Position, SymbolService, Unsubscribe, Uuid, WorkspaceInfo,
 } from '@emc2/plugin-sdk';
-import { checkAmplifiers, draftsOf, LIST_AMPLIFIERS, mergeModifiers } from './amplifiers.ts';
+import { checkAmplifiers, draftsOf, LIST_AMPLIFIERS, mergeModifiers, missingText, REQUIRED_PROBLEM } from './amplifiers.ts';
 import type { AmplifierDrafts, AmplifierResult } from './amplifiers.ts';
 import {
   coreOf, geometryFor, isGraphicObject, newGraphicContent, normalizeText, reshapedGeometry, sameJson, symbolWith, withGeometry, withLayer, withName, withSymbol,
@@ -96,6 +96,8 @@ export interface GraphicsState {
   readonly tool: boolean;
   /** Why the tool cannot start now (no graphic chosen, an amplifier missing), or null. */
   readonly toolTitle: string | null;
+  /** The same reason as `toolTitle`, as the visible text beside the Place button (M12, owner ATF A). */
+  readonly toolReason: string | null;
   readonly catalogue: CatalogueState;
   /** The chosen graphic, or null. */
   readonly entry: GraphicCatalogEntry | null;
@@ -106,6 +108,10 @@ export interface GraphicsState {
   /** The input for the chosen graphic's amplifiers, and what is wrong with it. */
   readonly drafts: AmplifierDrafts;
   readonly amplifiers: AmplifierResult | null;
+  /** The amplifiers the user has tried (left empty, or Place pressed): an empty required one is marked as an error only then (owner AUJ A). */
+  readonly tried: ReadonlySet<ModifierName>;
+  /** The Place button can be pressed: the tool runs, or can start, or only the amplifiers stand in its way (pressing it marks the empty required ones). */
+  readonly canPress: boolean;
   /** The name (`properties.name`) new graphics get. */
   readonly name: string;
   readonly settings: GraphicSettings;
@@ -154,6 +160,7 @@ export class GraphicsController {
   private echelon = NO_ECHELON;
   private name = '';
   private drafts: AmplifierDrafts = {};
+  private tried: ReadonlySet<ModifierName> = new Set();
   private readonly catalogues = new Map<GraphicStandard, readonly GraphicCatalogEntry[]>();
   private readonly catalogueLoads = new Set<GraphicStandard>();
   private readonly catalogueErrors = new Map<GraphicStandard, string>();
@@ -354,6 +361,7 @@ export class GraphicsController {
   private afterCatalogue(): void {
     if (this.entryKey !== null && entryByKey(this.catalogueState(this.standard).entries, this.entryKey) === undefined && this.catalogueState(this.standard).status === 'ready') {
       this.entryKey = null;
+      this.tried = new Set();
       this.endTool();
       this.tool = false;
     }
@@ -365,6 +373,7 @@ export class GraphicsController {
     const entries = this.catalogues.get(this.standard);
     if (this.entryKey !== null && (entries === undefined || entryByKey(entries, this.entryKey) === undefined)) {
       this.entryKey = null;
+      this.tried = new Set();
       if (this.tool) {
         this.endTool();
         this.tool = false;
@@ -387,6 +396,7 @@ export class GraphicsController {
     const entry = entryByKey(this.catalogueState(this.standard).entries, key);
     if (key !== null && entry === undefined) return;
     this.entryKey = key;
+    this.tried = new Set(); // another graphic starts unmarked again
     if (this.tool) {
       if (entry === undefined) {
         this.endTool();
@@ -413,6 +423,23 @@ export class GraphicsController {
     this.refresh();
   }
 
+  /** An amplifier was left empty: from now on an empty required one is marked as an error. */
+  markTried(name: ModifierName): void {
+    if (this.tried.has(name)) return;
+    this.tried = new Set([...this.tried, name]);
+    this.refresh();
+  }
+
+  /** Place was pressed while a required amplifier is empty: they are all marked. */
+  private markMissing(): void {
+    const entry = entryByKey(this.catalogueState(this.standard).entries, this.entryKey);
+    if (entry === undefined) return;
+    const empty = (Object.entries(checkAmplifiers(entry, this.drafts).problems) as [ModifierName, string][]).filter(([, p]) => p === REQUIRED_PROBLEM).map(([n]) => n);
+    if (empty.every((n) => this.tried.has(n))) return;
+    this.tried = new Set([...this.tried, ...empty]);
+    this.refresh();
+  }
+
   /** The input of one amplifier of the next graphic: a text, or the rows of a list. */
   setDraft(name: ModifierName, value: string | readonly string[]): void {
     this.drafts = { ...this.drafts, [name]: value };
@@ -427,7 +454,10 @@ export class GraphicsController {
     this.pendingTool = null;
     if (on === this.tool) return;
     if (on && !this.current.canDraw) return;
-    if (on && this.current.toolTitle !== null) return;
+    if (on && this.current.toolTitle !== null) {
+      this.markMissing(); // Place was pressed but cannot start: show what is missing in the fields
+      return;
+    }
     this.endTool();
     this.tool = on;
     this.refresh();
@@ -1055,8 +1085,12 @@ export class GraphicsController {
     const entry = entryByKey(catalogue.entries, this.entryKey) ?? null;
     const amplifiers = entry === null ? null : checkAmplifiers(entry, this.drafts);
     let toolTitle: string | null = null;
-    if (entry === null) toolTitle = 'Choose a graphic first';
-    else if (amplifiers !== null && !amplifiers.ok) toolTitle = `Fill in the amplifiers first: ${Object.entries(amplifiers.problems).map(([n, p]) => `${n} (${p})`).join(', ')}`;
+    let toolReason: string | null = null;
+    if (entry === null) toolTitle = toolReason = 'Choose a graphic first';
+    else if (amplifiers !== null && !amplifiers.ok) {
+      toolTitle = `Fill in the amplifiers first: ${Object.entries(amplifiers.problems).map(([n, p]) => `${n} (${p})`).join(', ')}`;
+      toolReason = missingText(amplifiers.problems);
+    }
     const id = this.editId;
     const shown = id === null ? null : this.editorObject(id);
     const shownStandard = shown === null ? null : this.standardOf(shown);
@@ -1085,6 +1119,7 @@ export class GraphicsController {
       canDraw: this.canEdit && activeLayer !== null && lockedTitle === null,
       tool: this.tool,
       toolTitle,
+      toolReason,
       catalogue,
       entry,
       next: { standardIdentity: this.identity, status: this.status, echelon: this.echelon },
@@ -1092,6 +1127,8 @@ export class GraphicsController {
       echelons: this.echelons,
       drafts: this.drafts,
       amplifiers,
+      tried: this.tried,
+      canPress: this.tool || (this.canEdit && activeLayer !== null && lockedTitle === null && (toolTitle === null || entry !== null)),
       name: this.name,
       settings: this.settings,
       friendlyColour: this.friendlyColour(),
@@ -1158,6 +1195,7 @@ export class GraphicsController {
   private afterCreate(usedName: string): void {
     if (this.name === usedName && normalizeText(usedName, MAX_NAME_LENGTH) !== undefined) this.name = '';
     this.drafts = Object.fromEntries(Object.entries(this.drafts).filter(([name]) => (LIST_AMPLIFIERS as readonly string[]).includes(name)));
+    this.tried = new Set();
     this.refresh();
   }
 

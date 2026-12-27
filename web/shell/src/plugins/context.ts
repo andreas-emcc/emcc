@@ -30,6 +30,8 @@ import { webBase, type WebPlugin } from './plan.ts';
 import type { ServiceRegistry } from './services.ts';
 import type { SharedState } from './shared.ts';
 import { userDocumentsOf } from './userDocuments.ts';
+import type { LayerFileDialogs } from '../layerfiles/dialogs.ts';
+import type { WindowHost } from '../windows/host.ts';
 
 const NO_PALETTES: readonly SymbolPalette[] = Object.freeze([]);
 
@@ -74,6 +76,10 @@ export interface ContextEnvironment {
   readonly workspace: WorkspaceSource;
   /** SDK 1.4.0 part 5: the user's display settings, `ctx.display` (none in some tests). */
   readonly display?: ReadonlyState<DisplaySettings>;
+  /** SDK 1.14.0: the shell's windows (`ctx.windows`, `windows/host.ts`); none in some tests. */
+  readonly windows?: WindowHost;
+  /** SDK 1.14.0: the shell's layer file dialogs (`ctx.ui.openLayerExport`, `openLayerImport`; ADR-0074); without them the two calls are absent. */
+  readonly layerFiles?: LayerFileDialogs;
 }
 
 /** What `ctx.workspace` needs of the shell's switch. */
@@ -334,6 +340,8 @@ export function createPluginContext(plugin: WebPlugin, env: ContextEnvironment):
         env.store.setMapView(id, view);
         track(() => { env.store.setMapView(id, null); });
       },
+      // SDK 1.14.0 (CR-0068 part 3, ADR-0074 point 10): the shell's layer file dialogs, where the shell has them
+      ...(env.layerFiles === undefined ? {} : layerFileCalls(env.layerFiles, () => env.workspace.current.id, ignored)),
     },
     notify(notification) {
       if (ignored('a notification')) return;
@@ -427,6 +435,10 @@ export function createPluginContext(plugin: WebPlugin, env: ContextEnvironment):
         return track(theme.onChange(guarded('theme', listener)));
       },
     },
+    // SDK 1.14.0 (CR-0068 part 1, ADR-0072): the plugin's window views, windows by key, and its channel
+    ...(env.windows === undefined ? {} : {
+      windows: env.windows.forPlugin(id, { track, ignored, run: (what, code) => { guarded<null>(what, () => { code(); })(null); } }),
+    }),
   };
 
   return {
@@ -439,6 +451,25 @@ export function createPluginContext(plugin: WebPlugin, env: ContextEnvironment):
     },
     get fenced() {
       return fencedReason !== null;
+    },
+  };
+}
+
+/**
+ * SDK 1.14.0 (CR-0068 part 3): `ctx.ui.openLayerExport(layerId)` and `ctx.ui.openLayerImport()`. Both return at once;
+ * the dialogs check the rights with the server. The import goes into the workspace shown when it is opened (ADR-0074
+ * point 7). A disabled plugin's calls are ignored.
+ */
+function layerFileCalls(dialogs: LayerFileDialogs, workspace: () => string, ignored: (what: string) => boolean) {
+  return {
+    openLayerExport(layerId: string) {
+      if (ignored('the export of a layer')) return;
+      if (typeof layerId !== 'string' || layerId === '') throw new TypeError(`openLayerExport needs a layer id, not ${text(layerId)}`);
+      dialogs.openExport(layerId);
+    },
+    openLayerImport() {
+      if (ignored('the import of a layer')) return;
+      dialogs.openImport(workspace());
     },
   };
 }

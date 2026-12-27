@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../../fixtures';
+import { pageQuiet } from '../../lib/barrier';
 import { expectStatus, openStatus, withM0 } from '../../lib/m0';
 
 // The help menu of M9 RC2 (owner ACQ, 2026-11-18) in a developer run, on the run's shared server (no release, so no
@@ -52,7 +53,7 @@ test('a developer run: GET /api/health\'s version is "dev" with the SDK, manual,
   await manual.click({ force: true });
   await adminManual.click({ force: true });
   await licences.click({ force: true });
-  await page.waitForTimeout(500);
+  await pageQuiet(page, 500, { marker: false }); // the wait, then the page's own tasks (TEST-5)
   expect(opened, 'no new tab').toBe(false);
 
   // Escape closes it.

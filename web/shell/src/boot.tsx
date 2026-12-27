@@ -6,7 +6,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  EVERY_WORKSPACE, MAP_VIEW, SYMBOLS, type DataType, type DeclaredField, type FieldSet, type SecurityLabel, type ServiceKey, type User, type WorkspaceInfo,
+  EVERY_WORKSPACE, MAP_VIEW, SYMBOLS, type DataType, type DeclaredField, type FieldSet, type SecurityLabel, type ServiceKey, type WorkspaceInfo,
 } from '@emc2/plugin-sdk';
 import { createActions } from './actions/actions.ts';
 import type { ClassificationOrders } from './layers/classification.ts';
@@ -38,12 +38,19 @@ import { lookOrBuiltIn, ShellTheme } from './ui/theme.ts';
 import { ShellStore, type LoginInfo } from './ui/store.ts';
 import { routeFromHash, shownTab, workspaceOfTab } from './ui/tabs.ts';
 import { WorkspaceSwitch } from './workspaces/switch.ts';
+import { webUser, type ConfigUser } from './user.ts';
+
+export { webUser } from './user.ts';
+import { LayerFilesApi } from './layerfiles/api.ts';
+import { LayerFileDialogs } from './layerfiles/dialogs.ts';
+import { WindowHost, type WindowHostOptions } from './windows/host.ts';
+import { positionServices } from './ui/settings/positionServices.ts';
 
 /** `GET /api/config` (server/app ConfigController). */
 interface ClientConfig {
   readonly defaultLabel: SecurityLabel;
   readonly loginMode: LoginInfo['mode'];
-  readonly user: (NonNullable<LoginInfo['user']> & { readonly permissions?: readonly string[]; readonly noLogin?: boolean }) | null;
+  readonly user: ConfigUser;
   readonly dataTypes?: readonly DataType[];
   /** Each policy's classifications, lowest first (Settings › Layers). */
   readonly classificationOrders?: ClassificationOrders;
@@ -63,19 +70,6 @@ interface ClientConfig {
   readonly labelDefinitions?: LabelDefinitions;
 }
 
-/** The user as web parts see it (`ctx.user`): in the no-login mode, the local user has every permission. */
-export function webUser(info: ClientConfig['user']): User {
-  const permissions: ReadonlySet<string> = new Set(info?.permissions ?? []);
-  const noLogin = info?.noLogin ?? false;
-  return Object.freeze({
-    id: info?.id ?? '',
-    name: info?.name ?? '',
-    permissions,
-    noLogin,
-    has: (permission: string) => noLogin || permissions.has(permission),
-  });
-}
-
 export interface BootOptions {
   readonly rootElement: HTMLElement;
   /** False on the Vite dev server: it bundles its own React, so plugin web parts cannot share it. */
@@ -87,6 +81,8 @@ export interface BootOptions {
   /** How often the login session is kept alive and renewed (`GET /api/session`); 60 s. */
   readonly keepAliveMs?: number;
   readonly loadStyle?: LoaderOptions['loadStyle'];
+  /** SDK 1.14.0: the browser's window.open, channels and storage, for the shell's windows (tests pass fakes). */
+  readonly windows?: Omit<WindowHostOptions, 'current'>;
 }
 
 export interface Shell {
@@ -167,6 +163,7 @@ export function boot(options: BootOptions): Shell {
     store, user: () => user, orders: () => classificationOrders, current: (id) => actions.layers.layer(id), connection,
     workspaces: () => store.getView().workspaces,
   });
+  const layerFiles = new LayerFileDialogs();
   const services: ViewServices = {
     api: new SettingsApi(options.fetch), shared, drafts: new Drafts(), monitor: new MonitorApi(options.fetch), setups, display: () => display,
     actions: { ...actions, mapView: () => service(MAP_VIEW) },
@@ -174,7 +171,12 @@ export function boot(options: BootOptions): Shell {
       user: () => user, layers: actions.layers, label: () => defaultLabel, orders: () => classificationOrders, connection,
     }) },
     labeling,
+    // M12 C5 (ADR-0075): what the settings form's position fields reach; "Pick on map" through the store
+    positions: positionServices(store, connection, service),
+    layerFiles: { dialogs: layerFiles, api: new LayerFilesApi(options.fetch) }, // SDK 1.14.0 (ADR-0074)
   };
+  const windows = new WindowHost({ current: null, ...(options.windows ?? {}) });
+  window.addEventListener('pagehide', () => { windows.close(); });
   createRoot(options.rootElement).render(
     <StrictMode>
       <App store={store} services={services} />
@@ -268,6 +270,8 @@ export function boot(options: BootOptions): Shell {
         classifications: deepFreeze(classificationOrders), // SDK 1.5.0 part 4 (A3)
         symbolPalettes: symbolPalettesOf(plugins), // SDK 1.6.0 part G
         actions: { registry: actions.registry, menu: actions.menu }, theme, workspace: workspaces,
+        windows, // SDK 1.14.0: the main page opens windows; it shows none (current null)
+        layerFiles, // SDK 1.14.0 (ADR-0074): the layer file dialogs
       },
       live: (registry) => {
         pluginServices = registry;

@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequest, Geometry } from '@emc2/plugin-sdk';
 import { createFakeSymbolService } from '@emc2/plugin-sdk/testing';
-import { DEFAULT_LABEL, chooseGraphic, clickTool, finishDrawing, inputOf, openBrowser, selectOf, settle, showGraphicsPanel, toolButton } from './harness.tsx';
+import { DEFAULT_LABEL, chooseGraphic, clickTool, finishDrawing, inputOf, openBrowser, selectOf, pressPlaceThatCannotStart, settle, showGraphicsPanel, toolButton } from './harness.tsx';
 import { AXIS_SIDC, BOUNDARY_SIDC, FAN_SIDC, FakeServer, PHASE_LINE_SIDC, layer } from './fakeServer.ts';
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -219,15 +219,15 @@ describe('criteria 4 and 5: a range fan and the amplifiers', () => {
     const browser = await pending;
     const panel = await showGraphicsPanel(browser);
     await chooseGraphic('Weapon/Sensor Range fan, Sector');
-    expect(toolButton().disabled).toBe(true);
+    await pressPlaceThatCannotStart(browser);
     expect(toolButton().title).toMatch(/distances/);
     expect(screen.getAllByText(/\(required\)/).length).toBeGreaterThanOrEqual(2);
 
-    fireEvent.change(inputOf(panel, 'AM Distances (metres) (required) 1'), { target: { value: '5000' } });
-    expect(toolButton().disabled).toBe(true); // the azimuths are still missing
-    fireEvent.change(inputOf(panel, 'AN Azimuths (degrees) (required) 1'), { target: { value: '30' } });
-    fireEvent.click(buttonNamed('Add value to AN Azimuths (degrees) (required)'));
-    fireEvent.change(inputOf(panel, 'AN Azimuths (degrees) (required) 2'), { target: { value: '120.5' } });
+    fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: '5000' } });
+    await pressPlaceThatCannotStart(browser); // the azimuths are still missing
+    fireEvent.change(inputOf(panel, 'Azimuth 1'), { target: { value: '30' } });
+    fireEvent.click(buttonNamed('Add azimuth'));
+    fireEvent.change(inputOf(panel, 'Azimuth 2'), { target: { value: '120.5' } });
     expect(toolButton().disabled).toBe(false);
     await clickTool();
 
@@ -246,7 +246,7 @@ describe('criteria 4 and 5: a range fan and the amplifiers', () => {
     });
     // The numbers stay for the next fan, and the tool waits for its next point.
     expect(browser.map.runningInteraction).toBe('pickPoint');
-    expect(inputOf(panel, 'AM Distances (metres) (required) 1').value).toBe('5000');
+    expect(inputOf(panel, 'Distance 1').value).toBe('5000');
   });
 
   it('shows a field for each allowed amplifier, with the APP-6 letter and name', async () => {
@@ -266,13 +266,13 @@ describe('criteria 4 and 5: a range fan and the amplifiers', () => {
     const browser = await pending;
     const panel = await showGraphicsPanel(browser);
     await chooseGraphic('Weapon/Sensor Range fan, Sector');
-    fireEvent.change(inputOf(panel, 'AM Distances (metres) (required) 1'), { target: { value: '-1' } });
-    fireEvent.change(inputOf(panel, 'AN Azimuths (degrees) (required) 1'), { target: { value: '400' } });
-    expect(toolButton().disabled).toBe(true);
-    expect(within(panel.container).getByText(/Each value must be from 0 to 20 000 000 metres/)).toBeTruthy();
-    expect(within(panel.container).getByText(/Each value must be from 0 to 360 degrees/)).toBeTruthy();
-    fireEvent.change(inputOf(panel, 'AM Distances (metres) (required) 1'), { target: { value: '1000' } });
-    fireEvent.change(inputOf(panel, 'AN Azimuths (degrees) (required) 1'), { target: { value: '360' } }); // 360 is allowed
+    fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: '-1' } });
+    fireEvent.change(inputOf(panel, 'Azimuth 1'), { target: { value: '400' } });
+    await pressPlaceThatCannotStart(browser);
+    expect(within(panel.container).getAllByText(/Each value must be from 0 to 20 000 000 metres/)).toHaveLength(3); // under the field, and in the reason beside the button, at the top and in the foot (M12)
+    expect(within(panel.container).getAllByText(/Each value must be from 0 to 360 degrees/)).toHaveLength(3);
+    fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: '1000' } });
+    fireEvent.change(inputOf(panel, 'Azimuth 1'), { target: { value: '360' } }); // 360 is allowed
     expect(toolButton().disabled).toBe(false);
     expect(created(server)).toHaveLength(0);
   });
@@ -297,8 +297,8 @@ describe('criterion 6: cancel', () => {
     const browser = await pending;
     const panel = await showGraphicsPanel(browser);
     await chooseGraphic('Weapon/Sensor Range fan, Sector');
-    fireEvent.change(inputOf(panel, 'AM Distances (metres) (required) 1'), { target: { value: '1000' } });
-    fireEvent.change(inputOf(panel, 'AN Azimuths (degrees) (required) 1'), { target: { value: '30' } });
+    fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: '1000' } });
+    fireEvent.change(inputOf(panel, 'Azimuth 1'), { target: { value: '30' } });
     await clickTool();
     act(() => {
       browser.map.rightClick();

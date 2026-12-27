@@ -25,6 +25,10 @@ export interface PanelState extends LayerState {
   readonly noEditHint: string;
   /** Whether `object-list` is there, so a double-click (or Enter) opens a layer's objects (brief, function 12). */
   readonly canOpenObjects: boolean;
+  /** Whether the shell has the export dialog, so each own row gets "More actions" with "Export layer…" (brief, function 25). */
+  readonly canExport: boolean;
+  /** "Import layer…": shown in View only, while the shell has the import dialog; enabled with `layers.edit` and `objects.edit` (brief, function 26). */
+  readonly importLayer: 'hidden' | 'disabled' | 'enabled';
 }
 
 /** The lock's title without the permission to change the layer (brief, function 22). */
@@ -40,6 +44,9 @@ export const NO_EDIT_HINT = 'You may not change layers';
 export function noEditHint(workspace: WorkspaceInfo): string {
   return workspace.id === VIEW_WORKSPACE ? NO_EDIT_HINT : `${NO_EDIT_HINT} in ${workspace.name}`;
 }
+
+/** The import button's title without `layers.edit` and `objects.edit` (brief, function 26, E4). */
+export const NO_IMPORT_HINT = 'You may not import layers';
 
 /** The status detail when `object-list` is not there: not installed, failed or disabled (a `uses` key, CR-0011; brief, function 12). */
 export const NO_OBJECT_LIST = 'object-list not available: double-click opens nothing';
@@ -90,6 +97,7 @@ export class LayerPanelController {
     this.current = {
       ...EMPTY_STATE, mapView: 'waiting', activeLayer: null, hidden: new Set(), reference: null, pending: new Set(),
       canEdit: this.mayEdit(workspace), noEditHint: noEditHint(workspace), canOpenObjects: false,
+      canExport: this.ctx.ui.openLayerExport !== undefined, importLayer: this.importState(workspace),
     };
     // Subscribed at once, not when the panel is shown, so no snapshot is missed. Layers and the
     // server's object counts only, no objects (brief, function 11). Without `workspaces` it
@@ -125,6 +133,16 @@ export class LayerPanelController {
   /** The workspace shown. */
   private workspace(): WorkspaceInfo {
     return this.ctx.workspace.current;
+  }
+
+  /**
+   * "Import layer…" (brief, function 26): in View only in M12 (E3), and only while the shell has the
+   * dialog (optional until the 1.14.0 freeze); it creates a layer and its objects, so it needs both
+   * `layers.edit` and `objects.edit` (E4). The shell and ECore check them again.
+   */
+  private importState(workspace: WorkspaceInfo): PanelState['importLayer'] {
+    if (workspace.id !== VIEW_WORKSPACE || this.ctx.ui.openLayerImport === undefined) return 'hidden';
+    return this.ctx.user.has(PERMISSIONS.layersEdit) && this.ctx.user.has(PERMISSIONS.objectsEdit) ? 'enabled' : 'disabled';
   }
 
   /** Whether the user may change the layers of a workspace (ADR-0022; ADR-0039 point 7). */
@@ -311,6 +329,33 @@ export class LayerPanelController {
     return this.once(UPDATE, what, () => this.submit(changeRequests.updateLayer(layer, contentOf(layer, { locked })), what));
   }
 
+  /**
+   * Opens the shell's export dialog for one of the workspace's own layers (brief, function 25):
+   * for everyone who sees it, a locked layer too. The dialog checks, counts and saves; the panel
+   * sends nothing.
+   */
+  exportLayer(layerId: Uuid): void {
+    if (this.layer(layerId) === undefined) return;
+    try {
+      this.ctx.ui.openLayerExport?.(layerId);
+    } catch (error) {
+      this.reportUnexpected('open the export of the layer', error);
+    }
+  }
+
+  /**
+   * Opens the shell's import dialog for the workspace shown (brief, function 26). The imported layer
+   * and its objects arrive later as ordinary change events; the active layer does not change.
+   */
+  importLayer(): void {
+    if (this.current.importLayer !== 'enabled') return;
+    try {
+      this.ctx.ui.openLayerImport?.();
+    } catch (error) {
+      this.reportUnexpected('open the import of a layer', error);
+    }
+  }
+
   /** Deletes an empty layer (brief, function 7). The panel asks for confirmation before calling this. */
   remove(layerId: Uuid): Promise<void> {
     const layer = this.layer(layerId);
@@ -417,6 +462,8 @@ export class LayerPanelController {
       canEdit: this.mayEdit(workspace),
       noEditHint: noEditHint(workspace),
       canOpenObjects: this.objectList !== null,
+      canExport: this.ctx.ui.openLayerExport !== undefined,
+      importLayer: this.importState(workspace),
       mapView: this.mapStatus,
       activeLayer: map?.activeLayer.value ?? null,
       hidden: new Set(map === null ? [] : all.filter((l) => !map.isLayerVisible(l.id)).map((l) => l.id)),

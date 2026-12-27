@@ -2,7 +2,9 @@ package dev.emcc.app;
 
 import dev.emcc.ecore.ECore;
 import dev.emcc.ecore.ECoreConfig;
+import dev.emcc.ecore.history.ThinningSettings;
 import dev.emcc.ecore.persistence.PictureStoreChoice;
+import dev.emcc.ecore.persistence.ReleaseMarker;
 import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.plugin.ComputeHub;
 import dev.emcc.ecore.plugin.ConversionLimits;
@@ -19,6 +21,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.TreeMap;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -39,7 +42,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @EnableConfigurationProperties({ListenerProperties.class, TlsProperties.class, ClassificationProperties.class, LabelingProperties.class,
-    HttpProperties.class, KeyProperties.class, PictureProperties.class})
+    HttpProperties.class, KeyProperties.class, PictureProperties.class, HistoryProperties.class, LayerFileProperties.class})
 class ECoreLifecycle implements SmartLifecycle {
 
   private static final Logger LOG = LoggerFactory.getLogger(ECoreLifecycle.class);
@@ -72,6 +75,7 @@ class ECoreLifecycle implements SmartLifecycle {
       @Value("${emc2.conversions.ffmpeg:}") String conversionFfmpeg,
       @Value("${emc2.conversions.max-pixels}") long conversionMaxPixels,
       @Value("${emc2.conversions.restart-seconds}") int conversionRestartSeconds,
+      @Value("${emc2.conversions.openh264}") boolean conversionOpenh264,
       @Value("${emc2.compute.max-threads:}") String computeMaxThreads,
       @Value("${emc2.telemetry.otlp.endpoint:}") String otlpEndpoint,
       @Value("${emc2.telemetry.otlp.interval:30s}") String otlpInterval,
@@ -83,7 +87,9 @@ class ECoreLifecycle implements SmartLifecycle {
       ClassificationProperties classifications,
       HttpProperties http,
       KeyProperties keys,
-      PictureProperties picture) {
+      PictureProperties picture,
+      HistoryProperties history,
+      LayerFileProperties layerFiles) {
     if (connectionTasks < 1) {
       throw new IllegalStateException("emc2.connections.max-per-plugin must be at least 1: " + connectionTasks);
     }
@@ -100,7 +106,7 @@ class ECoreLifecycle implements SmartLifecycle {
     try { // SDK 1.8.0 (CR-0044 E2, T-211): empty ffmpeg is the release's tools/ffmpeg/
       conversions = new ConversionLimits(conversionsMax, conversionInputQueue,
           conversionFfmpeg.isBlank() ? ConversionLimits.DEFAULT.ffmpeg() : Path.of(conversionFfmpeg.strip()), conversionMaxPixels,
-          conversionRestartSeconds);
+          conversionRestartSeconds, conversionOpenh264);
     } catch (IllegalArgumentException e) {
       throw new IllegalStateException("emc2.conversions.*: " + e.getMessage(), e);
     }
@@ -115,6 +121,7 @@ class ECoreLifecycle implements SmartLifecycle {
     }
     OtlpExport.Settings otlp = otlp(otlpEndpoint, otlpInterval, release); // M10 C6: a wrong value stops the start
     PictureStoreChoice pictureChoice = picture.choice(); // ADR-0068: a wrong value stops the start
+    ThinningSettings thinning = thinning(history, pictureChoice); // ADR-0073: with PostgreSQL, a wrong value stops the start
     Long devCacheFreeBytes = devCacheFreeBytes(cacheFreeBytes, environment.matchesProfiles(LoginConfiguration.DEV_PROFILE));
     ListenerConfig listenerConfig = listeners.toConfig(tls.credentials(), LOG::warn) // a missing key or file stops the start
         .withMaxTasksPerPlugin(connectionTasks).withHttpTokens(http.tokens()) // a wrong token stops the start
@@ -141,7 +148,32 @@ class ECoreLifecycle implements SmartLifecycle {
         .otlp(otlp) // M10 C6
         .picture(pictureChoice) // ADR-0068 (M11 C1)
         .cacheFreeBytes(devCacheFreeBytes) // M11 C8: development only
-        .models(modelsFolder(modelsDirectory))); // CR-0063
+        .models(modelsFolder(modelsDirectory)) // CR-0063
+        .release(release(release)) // ADR-0076 (M12 C6): data/release.json
+        .thinning(thinning) // ADR-0073 (M12 C2)
+        .layerFiles(layerFiles.limits())); // ADR-0074 (M12 C4): a wrong value stops the start
+  }
+
+  /**
+   * ADR-0073 point 1 (M12 C2): {@code emc2.history.thinning.*} count only with the picture in PostgreSQL. With the file
+   * store they are not checked, and the log says that they are ignored when an admin set one.
+   */
+  static ThinningSettings thinning(HistoryProperties history, PictureStoreChoice picture) {
+    ZoneId zone = ZoneId.systemDefault();
+    if (picture.database() != null) {
+      return history.settings(zone);
+    }
+    if (history.anySet()) {
+      LOG.info("emc2.history.thinning.* is ignored: the picture is kept in files, which keep no history to thin out");
+    }
+    return ThinningSettings.defaults(zone);
+  }
+
+  /** ADR-0076 (M12 C6): the release that starts, from {@code version.properties} ("dev" without it), for the marker. */
+  static ReleaseMarker.Release release(ReleaseInfo release) {
+    Object name = release.version().get("name");
+    Object date = release.version().get("date");
+    return new ReleaseMarker.Release(name == null ? "unknown" : name.toString(), date == null ? null : date.toString());
   }
 
   /** CR-0063: {@code emc2.models.directory}; empty is {@value #DEFAULT_MODELS}, where a missing folder is no problem. */

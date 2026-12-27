@@ -69,6 +69,32 @@ class SettingsTemplateTest {
     }
   }
 
+  /**
+   * The review's DOK-1: every permission a plugin of the repository declares is given to a group of the demo realm in the
+   * release's emcc.properties, else with a login nobody can use it.
+   */
+  @Test
+  void everyPluginPermissionIsMappedInTheReleaseTemplate() throws IOException {
+    String template = Files.readString(TEMPLATE.resolve("emcc.properties"), StandardCharsets.UTF_8);
+    Pattern list = Pattern.compile("\"permissions\"\\s*:\\s*\\[([^\\]]*)\\]");
+    Pattern name = Pattern.compile("\"([a-z][a-z0-9.\\-]*)\"");
+    List<String> missing = new ArrayList<>();
+    try (Stream<Path> plugins = Files.list(Path.of("../../plugins"))) {
+      for (Path manifest : plugins.map(p -> p.resolve("plugin.json")).filter(Files::isRegularFile).toList()) {
+        Matcher m = list.matcher(Files.readString(manifest, StandardCharsets.UTF_8));
+        if (m.find()) {
+          Matcher n = name.matcher(m.group(1));
+          while (n.find()) {
+            if (!template.contains("\nemc2.login.oidc.permissions[" + n.group(1) + "]=")) {
+              missing.add(manifest.getParent().getFileName() + ": " + n.group(1));
+            }
+          }
+        }
+      }
+    }
+    assertThat(missing).as("plugin permissions not mapped in %s", TEMPLATE.resolve("emcc.properties")).isEmpty();
+  }
+
   /** Keys named exactly: {@code @Value} keys, the bundled keys, and records' plain components. */
   static Set<String> boundKeys() throws IOException {
     Set<String> keys = new TreeSet<>();

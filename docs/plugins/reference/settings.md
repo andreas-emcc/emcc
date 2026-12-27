@@ -8,7 +8,7 @@ A plugin's settings are one JSON object, declared as a JSON Schema in the manife
 
 | Call | What it gives |
 |---|---|
-| `settings()` | The **current** settings as a `JsonObject`: the configured values, validated, with the schema's defaults for what is not configured. An immutable snapshot; call it again for the values valid now. |
+| `settings()` | The **current** settings as a `JsonObject`: the configured values, validated, with the schema's defaults for what is not configured (filled in as "Defaults for absent settings" below says). An immutable snapshot; call it again for the values valid now. |
 | `subscribeSettings(target, toMessage)` | After each accepted change, the complete new settings to the worker `target`, converted by `toMessage` (pure and non-blocking, run in that worker). Always delivered, whatever the mailbox's overflow policy; when several are undelivered, only the latest is kept. Returns a `Cancellable`. |
 
 **A hidden field comes without its value** (from M11, owner ALR A): ECore drops the value of a field its form hides (`x-emc2.visibleWhen` false, [manifest.md](manifest.md#hint-visiblewhen)) at the start, at every save and at a settings import, before it checks the rest, so the plugin gets the field as if it were never set. A value needed in some cases only is required for those cases by the schema's own `if`/`then`. A field greyed by `enabledWhen` keeps its value.
@@ -83,7 +83,8 @@ const off = ctx.ui.setSettingsPanel({ component: MySettingsPanel });   // off() 
 ```
 
 - A second call replaces the first. The shell shows the panel only to users with `settings.admin`, in its own frame, and keeps it mounted while the page lives, so unsaved values survive switching entries.
-- The panel gets `SettingsPanelProps`: `values` (the saved settings), `save(values)` and `markUnsaved(unsaved)`.
+- The panel gets `SettingsPanelProps`: `values` (the saved settings, with the schema's defaults filled in), `save(values)` and `markUnsaved(unsaved)`.
+- **`values` carry the schema's defaults** for absent settings, as `ctx.settings` does ("Defaults for absent settings" below; owner AVQ A). **Never save them back whole:** a panel that did would store copies of the defaults, so the setting would no longer follow the plugin's default after an update, and the shell's form would show it as set. Save what the admin changed in the panel; leave out a setting the admin did not touch whose value equals its schema default. Giving panels the stored values themselves is proposed for M13.
 - `save` saves the **whole** settings. ECore validates them and checks `settings.admin`; the answer is `{ ok: true, values }` or `{ ok: false, problems }`, each problem a `path` (a JSON Pointer) and a `problem` text, to show at its field. `save` rejects only on a transport failure or a refused permission.
 - Another admin's save arrives as new `values`, also while the panel has unsaved changes. Then do as the form does: keep the edits, say that someone else changed the settings, and offer "Take their values".
 - Data from the plugin's own server part comes from its own endpoints under `ctx.serverBase`, which require `settings.admin` ([connections.md](connections.md)).
@@ -105,14 +106,42 @@ A string setting with `"x-emc2": { "kind": "tls-credential" }` (without `enum` o
 
 ## Rules
 
+- **Defaults for absent settings** (CR-0065 part 1, owner ARI A and ARJ A; ECore from M11, in the Javadoc and JSDoc from SDK 1.14.0): ECore gives a plugin's current settings, in `settings()`, `subscribeSettings`, `ctx.settings`, `onSettingsChange` and the shell's resolved fades and line colours, as the stored values with each absent property that has a `default` in the schema given that default:
+  - in the settings object and, at any depth, in every object present and every object item of an array;
+  - only a property's own `default`: an absent object without one stays absent, and nothing inside it is filled;
+  - not a field that the form hides (`x-emc2.visibleWhen`), which stays dropped (M11's C5), and nothing inside a field with a `$ref`;
+  - if the filled values do not match the schema, the plugin gets the stored values unfilled, and ECore logs a warning naming the paths.
+
+  The stored values, the settings view (`GET /api/settings/plugins/{id}`, so the form still says "the plugin's default"), the export and `PUT`'s answer stay as stored. So "Use the default" in the form gives the plugin its schema's default, a stepped fade included. The test kits give what a test passes, unfilled: a test that wants ECore's view passes the filled values.
 - Every setting has a `default`, so the plugin works with its defaults alone. Two kinds may have none, since a manifest cannot know them: a picked layer (absent means none picked) and a link's highest classification (absent means the server's default label).
 - Every setting has a `title` and a `description`, and every group a `description` (the texts rule; [ADR-0060](../../adr/0060-settings-and-credentials-files.md)).
 - Never put a secret in the settings: they reach every browser. Name a TLS credential instead.
 - A host, port, path or URL a plugin connects to or reads comes from its settings, which only an admin sets, never from a browser request, a message or an object's data ([ADR-0030](../../adr/0030-offline-first-configurable-hosts.md)).
 - Apply a change without a restart: `subscribeSettings` on the server, `onSettingsChange` in the browser.
 - Validate a value where you read it and report a bad one in the plugin's status ([monitor.md](monitor.md)). Ignore the value of a field its condition hides: the form keeps it, and validation does not change.
-- Use an own settings panel only when the form cannot do the job; it saves the whole settings. For one field the form cannot draw, draw that field instead (`x-emc2.field`).
+- Use an own settings panel only when the form cannot do the job; it saves the whole settings, never the filled defaults back ("The plugin's own settings panel" above). For one field the form cannot draw, draw that field instead (`x-emc2.field`).
 - An endpoint behind a drawn field calls out only with the saved settings, never with a host from its request; so does one behind a panel, by the same rule ([ADR-0030](../../adr/0030-offline-first-configurable-hosts.md)).
+
+### Across releases
+
+SDK 1.14.0 (CR-0069, owner AVG A; [ADR-0076](../../adr/0076-upgrading-an-installed-release.md) point 4).
+- **The rule:** a release keeps the previous release's stored settings valid. It adds only optional keys with defaults and never tightens a stored shape: no key renamed or newly required, no nested object closed, no enum or range narrowed. ECore checks the stored settings against the new manifest at the start; on a mismatch the plugin gets **all** its defaults, and the upgrade tool's dry run stops.
+- **The hook,** for a release that must change a shape: the entry class implements `dev.emcc.sdk.SettingsUpgrade` beside `Plugin`:
+
+  ```java
+  public final class AcmePlugin implements Plugin, SettingsUpgrade {
+    @Override
+    public JsonObject upgradeSettings(JsonObject stored, @Nullable String storedVersion) {
+      return storedVersion != null && AcmeVersions.atLeast(storedVersion, "2.0.0") ? stored : AcmeLinks.renameHostToAddress(stored);
+    }
+  }
+  ```
+
+  - **When:** ECore keeps the plugin's version beside its stored settings, and calls the hook once at the start, **before `init`** and before its check, when the plugin has stored settings and that version differs from the manifest's or is absent (`storedVersion` `null`: stored before 1.14.0's ECore, so at the first M12 start).
+  - **How:** on the plugin host's thread that calls `init`, within its 5 s budget. A **pure function**: no I/O, no threads, no locks, no SDK service; it gets no context.
+  - **Its result:** values that pass the schema are stored with the new version. **A failure** (it throws, returns `null`, runs past the budget, or the values fail) keeps the stored values and version, the plugin starts as without a hook, ECore logs the reason, and the plugin is DEGRADED with `settings hook failed: <reason>` until an admin saves its settings. The upgrade tool's dry run stops on it.
+  - **Not called** for an admin's save or a settings import.
+- **Tests** (test kit): `SettingsUpgrades.run(entry, stored, storedVersion)` runs the hook as ECore does (an entry without it gives `stored`); `SettingsUpgrades.problem(pluginJson, values)` checks values against the manifest's settings schema (`PayloadCheck`'s subset; ECore checks the whole schema). The template's `PreviousReleaseSettingsTest` loads `previous-release-settings.json` through both: refresh it at each release.
 
 ## Testing
 

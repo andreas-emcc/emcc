@@ -278,7 +278,6 @@ test('criteria 38 to 40: both fades are the model\'s form, their defaults, with 
     [{ on: false }, true], [{ on: false, stepPercent: 5 }, true], [{ on: false, fromSeconds: -1 }, false], [{ on: true }, false], [{}, false],
     [{ fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }, false],
   ];
-  const whole = (value) => ['fromSeconds', 'stepPercent', 'invisibleAtSeconds'].every((field) => Object.hasOwn(value, field));
   for (const key of ['detectionFade', 'dwellAreaFade']) {
     const setting = manifest.settings.properties[key];
     assert.deepEqual(setting.default, DEFAULT_FADES[key], `${key}: the detections from 10 s, 5 % steps, 0 at 100 s (TA A); the dwell areas from 5 s, 0 at 15 s`);
@@ -293,8 +292,9 @@ test('criteria 38 to 40: both fades are the model\'s form, their defaults, with 
     assert.equal(setting.properties.on['x-emc2'], undefined);
     for (const [value, valid] of values) {
       assert.equal(validate({ links: [], [key]: value }), valid, `${key} ${JSON.stringify(value)}: ${JSON.stringify(validate.errors)}`);
-      // The model's form asks for all four. A fade stored off without them is "not of that form", which gives no steps, as off does.
-      assert.equal(modelForm(value), valid && whole(value), `the model's $defs/steppedFade on ${JSON.stringify(value)}`);
+      // The model's form has the same rule from data model 1.14.0 (CR-0065 part 2, owner ARI A): "on" always, the three only
+      // while it is on. So an off fade without its fields is the model's form, and the two schemas agree on every value.
+      assert.equal(modelForm(value), valid, `the model's $defs/steppedFade agrees on ${JSON.stringify(value)}`);
     }
   }
 });

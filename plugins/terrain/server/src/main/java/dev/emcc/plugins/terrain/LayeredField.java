@@ -21,8 +21,20 @@ final class LayeredField implements HeightField {
    * @param field the source's heights, {@link Double#NaN} outside it
    * @param spacingMetres its ground spacing, which orders the sources
    * @param box the source's box in degrees {@code {west, south, east, north}}, or {@code null} for no quick test
+   * @param remote whether the source is the WMS: on a tie of spacing (within 1 %) a local file comes first (function 16)
    */
-  record Layer(HeightField field, double spacingMetres, double @Nullable [] box) {}
+  record Layer(HeightField field, double spacingMetres, double @Nullable [] box, boolean remote) {
+
+    /** A local source: a DTED level or a GeoTIFF file. */
+    Layer(HeightField field, double spacingMetres, double @Nullable [] box) {
+      this(field, spacingMetres, box, false);
+    }
+
+    /** What orders the sources: the spacing, a WMS level counting as a hundredth coarser, so that on a tie the local file is first. */
+    double order() {
+      return remote ? spacingMetres * 1.01 : spacingMetres;
+    }
+  }
 
   /** A source is coarser than the raster when it is more than this much coarser than the spacing the raster was planned at. */
   private static final double COARSER = 1.05;
@@ -30,6 +42,7 @@ final class LayeredField implements HeightField {
   private final Layer[] layers;
   private final boolean[] coarse;
   private boolean usedCoarser;
+  private double finestUsed = Double.NaN;
 
   /**
    * @param layers the sources, in any order: they are ordered finest first
@@ -37,7 +50,7 @@ final class LayeredField implements HeightField {
    */
   LayeredField(List<Layer> layers, double planned) {
     List<Layer> sorted = new ArrayList<>(layers);
-    sorted.sort(Comparator.comparingDouble(Layer::spacingMetres));
+    sorted.sort(Comparator.comparingDouble(Layer::order));
     this.layers = sorted.toArray(new Layer[0]);
     this.coarse = new boolean[this.layers.length];
     for (int i = 0; i < this.layers.length; i++) {
@@ -58,6 +71,9 @@ final class LayeredField implements HeightField {
         if (coarse[i]) {
           usedCoarser = true;
         }
+        if (Double.isNaN(finestUsed) || layer.spacingMetres() < finestUsed) {
+          finestUsed = layer.spacingMetres();
+        }
         return h;
       }
     }
@@ -67,6 +83,11 @@ final class LayeredField implements HeightField {
   @Override
   public boolean usedCoarser() {
     return usedCoarser;
+  }
+
+  @Override
+  public double finestUsedMetres() {
+    return finestUsed;
   }
 
   private static boolean inside(double lon, double west, double east) {

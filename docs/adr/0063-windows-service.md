@@ -1,6 +1,6 @@
 # ADR-0063: emcc as a Windows service
 
-- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification"). The owner chose procrun (2026-11-16, M9 plan Q1 A). **Point 5 amended in place by CR-0064** (for the owner's AQI and AQJ A, 2026-12-08; CQ1 to CQ4 A, the owner in the ACA's session; in effect when the owner approves CR-0064): the service account may also write `settings/credentials/`.
+- Status: Accepted (owner, YK A, 2026-11-16, through the MCA; proposed by the ACA the same day; M9, "productification"). The owner chose procrun (2026-11-16, M9 plan Q1 A). **Point 5 amended in place by CR-0064** (for the owner's AQI and AQJ A, 2026-12-08; CQ1 to CQ4 A, the owner in the ACA's session; in effect when the owner approves CR-0064): the service account may also write `settings/credentials/`. **Point 7 amended in place** (owner, 2026-12-12, N1 in the ACA's session): Linux's `systemd` unit comes in M12.
 - Date: 2026-11-16
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0016 (licences), ADR-0060 (settings and credentials files)
@@ -45,7 +45,7 @@ A product must start at boot, run with no user logged in, restart after a failur
    - read access to the emcc folder, write access to `data/` and `logs/`, and read and write access to `settings/credentials/` (ADR-0060; write from M11, for the certificate import, CR-0064), set by the install script;
    - an admin may choose another account.
 6. **Logs:** emcc's log stays `logs/emcc.log`. The wrapper's own log also goes to `logs/`.
-7. **Linux comes later:** a `systemd` unit with its own install script, in the milestone that brings the Linux release (M10: owner, 2026-11-16, M9 plan Q5 B). That is the Linux counterpart of the Windows scripts, not an exception to the cross-platform rule (`CLAUDE.md` section 4): a service is installed by each platform's own means.
+7. **Linux comes later:** a `systemd` unit with its own install script, in the milestone that brings the Linux release (M10: owner, 2026-11-16, M9 plan Q5 B; **amended in place: M12**, owner 2026-12-12, assumption N1 in the ACA's session). That is the Linux counterpart of the Windows scripts, not an exception to the cross-platform rule (`CLAUDE.md` section 4): a service is installed by each platform's own means. **In M12** (`m12-plan.md` point 13): `service/service-install.sh` and `service-uninstall.sh`, run as root; a system account `emcc` with the rights of point 5 (the folder read-only; writes in `data/`, `logs/` and `settings/credentials/`, files 0600); restart on failure and systemd's hardening options; a port below 1024 only with `CAP_NET_BIND_SERVICE`; a stop is SIGTERM, the same orderly shutdown as Ctrl+C (point 4); the uninstall keeps `data/`, `logs/` and `settings/`, and the install refuses when a unit `emcc` exists.
 
 ## Alternatives considered
 - **WinSW** (MIT): see the context. Its readable XML file was its strength; the owner chose procrun (Q1 A).

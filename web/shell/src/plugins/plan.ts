@@ -140,6 +140,27 @@ export function foreignKey(plugin: Pick<WebPlugin, 'id' | 'provides'>): string |
 
 const compareIds = (a: WebPlugin, b: WebPlugin) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/**
+ * SDK 1.14.0 (ADR-0072 point 1): the plugins a window page of `pluginId` loads: it, the plugins it
+ * depends on, and the providers of the keys it `requires`, each with theirs in turn. The keys it only
+ * `uses` are left out: those parts are not loaded, so getting one rejects at once (CR-0068 part 1).
+ * The entries keep the list's order; {@link planLoad} orders and checks them as in the main page.
+ */
+export function windowEntries(entries: readonly PluginEntry[], pluginId: string): PluginEntry[] {
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  const wanted = new Set<string>();
+  const add = (id: string) => {
+    const entry = byId.get(id);
+    if (entry === undefined || wanted.has(id)) return;
+    wanted.add(id);
+    entry.dependsOn.forEach(add);
+    for (const key of entry.requires) {
+      entries.filter((p) => p.active && p.provides.includes(key)).forEach((p) => { add(p.id); });
+    }
+  };
+  add(pluginId);
+  return entries.filter((e) => wanted.has(e.id));
+}
 export function planLoad(entries: readonly PluginEntry[]): LoadPlan {
   const refused: Refusal[] = [];
   const candidates = new Map<string, WebPlugin>();

@@ -151,9 +151,11 @@ ComputeRef<Pose> render = context.compute().start(
     ComputeSpec.of("camera-north", Pose.class)
         .inbox(16, Overflow.coalesceByKey())        // the newest pose per camera
         .restart(Restart.onFailure(Backoff.exponential(Duration.ofSeconds(1), Duration.ofSeconds(60)))),
-    () -> new Renderer(linkWorker), linkWorker, LinkMsg.Compute::new);
+    () -> new Renderer(linkWorker), linkWorker, TransportMsg.Compute::new);
 render.post(pose);
 ```
+
+`TransportMsg` is the message type of the template's link worker (`plugins/_template/server/…/transport/TransportMsg.java`); `Compute` and `Picture` are records you add to it.
 
 | `ComputeSpec` | Default | Limits |
 |---|---|---|
@@ -165,15 +167,15 @@ render.post(pose);
 
 ```java
 final class Renderer implements ComputeTask<Pose> {
-  private final WorkerRef<LinkMsg> link;
-  Renderer(WorkerRef<LinkMsg> link) { this.link = link; }
+  private final WorkerRef<TransportMsg> link;
+  Renderer(WorkerRef<TransportMsg> link) { this.link = link; }
 
   @Override
   public void run(ComputeContext<Pose> task) {
     for (Pose p; (p = task.take()) != null; ) {
       if (task.stopping()) break;
       Bytes picture = Bytes.of(render(p));      // CPU only, on data the task owns
-      task.send(link, new LinkMsg.Picture(p.time(), picture));
+      task.send(link, new TransportMsg.Picture(p.time(), picture));
       task.count("rendered", 1);
     }
   }

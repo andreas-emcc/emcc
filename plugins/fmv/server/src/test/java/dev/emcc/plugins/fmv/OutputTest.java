@@ -14,7 +14,6 @@ import dev.emcc.sdk.channel.ChannelInfo;
 import dev.emcc.sdk.channel.ChannelState;
 import dev.emcc.sdk.channel.DeclaredItem;
 import dev.emcc.sdk.compute.ComputeEvent;
-import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.stream.ConversionEvent;
@@ -57,7 +56,6 @@ class OutputTest {
   static final UUID SECOND_CAMERA = UUID.fromString("0193a1f2-7c4e-7d10-9a3b-2f6e8c1d4b58");
   static final SecurityLabel UNCLASSIFIED = SecurityLabel.of("NATO", "UNCLASSIFIED");
 
-  @TempDir Path terrain;
   @TempDir Path imagery;
 
   FakePluginContext ctx;
@@ -65,9 +63,8 @@ class OutputTest {
   long sequence;
 
   void start(int computeThreads) {
-    ctx = Manifest.context().compute(computeThreads).folder("terrain", terrain).folder("imagery", imagery).build();
-    JsonObject kind = (JsonObject) ((JsonArray) Manifest.read().get("channelKinds")).get(0);
-    ctx.channels().declare("fmv.camera-pose", kind.getObject("payload"));
+    ctx = Manifest.context().compute(computeThreads).folder("imagery", imagery).build();
+    Manifest.declareKinds(ctx); // camera-pose and vehicle-video, as ECore declares them
     plugin = new FmvPlugin(ctx::clock);
     plugin.init(ctx);
     plugin.start();
@@ -106,6 +103,11 @@ class OutputTest {
   /** The link's channel as its senders see it. */
   ChannelInfo channel(String link) {
     return ctx.channels().offered().stream().filter(c -> c.id().equals(new ChannelId("fmv", "out-" + link))).findFirst().orElseThrow();
+  }
+
+  /** The output links' channels, {@code out-<id>}: not {@code vehicle-video} (M12's F5), which is offered at the start. */
+  List<ChannelInfo> outChannels() {
+    return ctx.channels().offered().stream().filter(c -> c.id().link().startsWith("out-")).toList();
   }
 
   @AfterEach
@@ -163,7 +165,7 @@ class OutputTest {
   void criterion23TheChannelTakesTheDeclaredPoseOnlyAndARenameKeepsItsId() {
     start(8);
     useLinks(out(LINK, "UAV North", ""));
-    ChannelInfo offered = ctx.channels().offered().getFirst();
+    ChannelInfo offered = outChannels().getFirst();
     assertThat(offered.id()).isEqualTo(new ChannelId("fmv", "out-" + LINK));
     assertThat(offered.name()).isEqualTo("UAV North");
     assertThat(offered.declaredKinds()).containsExactly("fmv.camera-pose");
@@ -171,24 +173,24 @@ class OutputTest {
     assertThat(offered.takesDeclared("fmv.camera-pose")).isTrue();
 
     useLinks(out(LINK, "UAV North 2", ""));
-    assertThat(ctx.channels().offered()).singleElement().satisfies(c -> {
+    assertThat(outChannels()).singleElement().satisfies(c -> {
       assertThat(c.id()).isEqualTo(new ChannelId("fmv", "out-" + LINK));
       assertThat(c.name()).isEqualTo("UAV North 2");
     });
 
     useLinks(out(LINK, "UAV North 2", ",\"enabled\":false"));
-    assertThat(ctx.channels().offered()).isEmpty();
+    assertThat(outChannels()).isEmpty();
     assertThat(status()).contains("UAV North 2: Disabled"); // no task: the state only (M10)
 
     useLinks();
-    assertThat(ctx.channels().offered()).isEmpty();
+    assertThat(outChannels()).isEmpty();
   }
 
   @Test
   void anInputLinkOffersNoChannelAndTheInputWorkerLeavesOutputLinksAlone() {
     start(8);
     useLinks(out(LINK, "UAV North", ""), "{\"name\":\"In 1\",\"port\":9,\"enabled\":false}");
-    assertThat(ctx.channels().offered()).extracting(ChannelInfo::name).containsExactly("UAV North");
+    assertThat(outChannels()).extracting(ChannelInfo::name).containsExactly("UAV North");
     assertThat(status()).contains("In 1: ").contains("UAV North: No destination").doesNotContain("is named or identified twice");
   }
 
@@ -324,19 +326,28 @@ class OutputTest {
     assertThat(status()).contains("Encoder failed, started again after 60 s (encoder stalled)");
     assertThat(channel(LINK).state()).isEqualTo(ChannelState.NOT_SENDING);
 
+    // each pose waited for (the task really runs): it takes no frame after the test moved the clock on,
+    // so none is late for the test's own sake (the whole suite under load, 2026-12-12 and 13)
     while (encoders(LINK).size() < 2 && Duration.between(failed, ctx.clock()).toSeconds() < 70) {
       ctx.advance(Duration.ofMillis(500));
       send(LINK, CAMERA, UNCLASSIFIED);
+      ctx.computeTask(task).awaitIdle();
     }
     assertThat(encoders(LINK)).hasSize(2);
     assertThat(Duration.between(failed, ctx.clock())).isBetween(Conversions.RETRY_AFTER, Conversions.RETRY_AFTER.plusSeconds(1));
     assertThat(ctx.computeTask(task).restarts()).isZero(); // the same task, its transport stream going on
-    ctx.advance(Duration.ofMillis(40));
-    send(LINK, CAMERA, UNCLASSIFIED);
-    ctx.computeTask(task).awaitIdle();
+    FakeEncoder second = encoder(LINK);
     var t = ctx.computeTask(task);
-    assertThat(encoder(LINK).pictures()).as("rendered %d, late %d, no encoder %d, dropped %d, encoder %s", t.counter("rendered"), t.counter("late"),
-        t.counter("no encoder"), t.counter("encoder dropped"), encoder(LINK)).isNotEmpty();
+    long noEncoder = t.counter("no encoder");
+    for (int i = 0; i < 3 && second.pictures().isEmpty(); i++) { // the next pose reaches the new encoder (a spare two)
+      ctx.advance(Duration.ofMillis(40));
+      send(LINK, CAMERA, UNCLASSIFIED);
+      ctx.computeTask(task).awaitIdle();
+      ctx.runUntilIdle();
+    }
+    assertThat(second.pictures()).as("rendered %d, late %d, no encoder %d, dropped %d, encoders %s", t.counter("rendered"), t.counter("late"),
+        t.counter("no encoder"), t.counter("encoder dropped"), encoders(LINK)).isNotEmpty();
+    assertThat(t.counter("no encoder")).as("no pose after the new encoder is without it").isEqualTo(noEncoder);
     assertThat(status()).contains("Rendering Hawk 1");
   }
 
@@ -541,7 +552,8 @@ class OutputTest {
         } catch (SocketTimeoutException e) {
           throw new AssertionError("got " + datagrams + " datagrams and " + klv.size() + " KLV sets", e);
         }
-        assertThat(p.getLength()).isEqualTo(TsMuxer.DATAGRAM);
+        // a muxed datagram, or the sender's PCR packet (FW-6) should the machine hold the test 70 ms
+        assertThat(p.getLength()).isIn(TsMuxer.DATAGRAM, TsReader.PACKET);
         reader.feed(buffer, 0, p.getLength(), sink);
         datagrams++;
       }
@@ -577,7 +589,9 @@ class OutputTest {
         send(LINK, CAMERA, UNCLASSIFIED);
         ctx.computeTask(task).awaitIdle();
         var p = new DatagramPacket(new byte[65_536], 65_536);
-        receiver.receive(p); // the first datagram arrives on this machine
+        do { // the first muxed datagram arrives on this machine; a PCR packet (FW-6) of the link before may come first
+          receiver.receive(p);
+        } while (p.getLength() == TsReader.PACKET);
         assertThat(p.getLength()).isEqualTo(TsMuxer.DATAGRAM);
         assertThat(status()).contains("UAV North [out, udp 127.0.0.1:" + port + " (no address set)]: Rendering Hawk 1 640×360 25 to 127.0.0.1:" + port + " (no address set)");
         assertThat(channel(LINK).state()).isEqualTo(ChannelState.READY);
@@ -596,14 +610,13 @@ class OutputTest {
   }
 
   @Test
-  void ImageryAndTerrainAreReadOnlyThroughTheDeclaredFolders() {
+  void imageryIsReadOnlyThroughTheDeclaredFolderAndNoTerrainFolderIsRead() {
     start(8);
     useLinks(out(LINK, "UAV North", to(freePort())));
     send(LINK, CAMERA, UNCLASSIFIED);
     ctx.computeTask("render-" + LINK).awaitIdle();
     ctx.runUntilIdle();
-    assertThat(ctx.folders().calls()).isNotEmpty().allSatisfy(c -> assertThat(c.folder()).isIn("terrain", "imagery"));
-    assertThat(ctx.folders().calls()).anySatisfy(c -> assertThat(c.path()).isEqualTo("e017"));
+    assertThat(ctx.folders().calls()).isNotEmpty().allSatisfy(c -> assertThat(c.folder()).isEqualTo("imagery")); // the ground is terrain.heights' (M12), no folder's
     assertThat(ctx.computeTask("render-" + LINK).counter("no imagery")).isEqualTo(1); // an empty imagery folder: grey, counted
     assertThat(ctx.computeTask("render-" + LINK).counter("part without imagery")).isZero(); // none of the ground had imagery (M11 F1)
   }
@@ -848,7 +861,7 @@ class OutputTest {
     start(8);
     useLinks(out(LINK, "UAV North", to(freePort()) + ",\"degraded\":{\"enabled\":true,\"haze\":150}"));
     assertThat(status()).contains("link UAV North: haze is 0.0 to 100.0");
-    assertThat(ctx.channels().offered()).isEmpty();
+    assertThat(outChannels()).isEmpty();
   }
 
   @Test
@@ -1041,27 +1054,6 @@ class OutputTest {
     ctx.runUntilIdle();
     ctx.advance(Duration.ofSeconds(5));
     send(LINK, CAMERA, UNCLASSIFIED);
-  }
-
-  @Test
-  void ajgA1AHeightCellThatCameIsReadAndOneWhoseFileWentLeavesTheTask() throws Exception {
-    imagerySet("sundsvall", "Sundsvall", 8, 64); // 17.26 to 17.34° E: where the camera looks, 1.4 to 2 km east
-    start(8);
-    useLinks(out(LINK, "UAV North", to(freePort())));
-    String task = "render-" + LINK;
-    send(LINK, CAMERA, UNCLASSIFIED);
-    byte[] flat = pictureOnce(task, "tiles decoded", 64);
-
-    java.nio.file.Files.createDirectories(terrain.resolve("e017"));
-    java.nio.file.Files.write(terrain.resolve("e017/n62.dt0"), dev.emcc.plugins.fmv.out.terrain.DtedFiles.cell(17, 62, 121, (i, j) -> 600)); // 600 m hills
-    idleAndBack();
-    byte[] hills = pictureOnce(task, "cells parsed", 1);
-    assertThat(hills).as("the cell that came is read and drawn").isNotEqualTo(flat);
-
-    java.nio.file.Files.delete(terrain.resolve("e017/n62.dt0"));
-    idleAndBack();
-    assertThat(pictureOnce(task, "cells dropped", 1)).as("the cell whose file went is dropped: flat ground again").isEqualTo(flat);
-    assertThat(ctx.computeTask(task).counter("tiles decoded")).as("the imagery stayed throughout").isEqualTo(64);
   }
 
   /** {@code OutputWorker.IDLE}: the owner's 60 s. */

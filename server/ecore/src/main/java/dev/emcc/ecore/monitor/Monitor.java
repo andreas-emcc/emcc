@@ -1,5 +1,6 @@
 package dev.emcc.ecore.monitor;
 
+import dev.emcc.ecore.history.HistoryStatus;
 import dev.emcc.ecore.live.LiveGateway;
 import dev.emcc.ecore.persistence.PictureHealth;
 import dev.emcc.ecore.plugin.model3d.ModelFolder;
@@ -48,6 +49,7 @@ public final class Monitor implements AutoCloseable {
   private volatile Supplier<MonitorSnapshot.Telemetry> telemetry = () -> MonitorSnapshot.Telemetry.OFF;
   private volatile Supplier<PictureHealth> picture = () -> PictureHealth.always("files");
   private volatile ModelFolder.Report models = ModelFolder.EMPTY;
+  private volatile Supplier<HistoryStatus> history = () -> HistoryStatus.NO_HISTORY;
 
   public Monitor(WorkerRuntime runtime, PluginHost plugins, LiveGateway live, StoreCounts counts, Clock clock, Instant startedAt,
       Supplier<String> state, Allocation allocation) {
@@ -69,6 +71,11 @@ public final class Monitor implements AutoCloseable {
   /** M11 C4: where the picture store's health comes from (the persistence worker's board). */
   public void picture(Supplier<PictureHealth> source) {
     picture = Objects.requireNonNull(source, "source");
+  }
+
+  /** ADR-0073 point 11 (M12 C2): where thinning's state comes from (the history worker's board), with PostgreSQL. */
+  public void history(Supplier<HistoryStatus> source) {
+    history = Objects.requireNonNull(source, "source");
   }
 
   /** CR-0063: the 3D models library's report, fixed at the start. */
@@ -112,8 +119,9 @@ public final class Monitor implements AutoCloseable {
     StoreCounts.Counts c = counts.current();
     return new MonitorSnapshot(now.toEpochMilli(), new MonitorSnapshot.Core(state.get(),
         Math.max(0, Duration.between(startedAt, now).toSeconds()), jvm(), live.openSessions(), c.layers(), c.objects(),
-        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now), telemetry.get(), MonitorSnapshot.Picture.of(picture.get()), models),
-        pluginViews, core);
+        c.sequenceNo(), new MonitorSnapshot.Compute(plugins.computeHub().cap(), plugins.computeHub().held()), tls(now), telemetry.get(), MonitorSnapshot.Picture.of(picture.get()), models, history.get(),
+        plugins.conversions().converter()),
+        pluginViews, core, plugins.serverServiceStatuses());
   }
 
   /** The TLS credentials, each read once (the first Monitor request may read the files). */

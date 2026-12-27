@@ -18,6 +18,7 @@ import type { CredentialNames } from './credentials.ts';
 import type { Answer } from './api.ts';
 import type { Drafts } from './drafts.ts';
 import type { DrawnFields } from './form-context.ts';
+import type { PositionServices } from './position.ts';
 import { SettingsForm } from './SettingsForm.tsx';
 import { asObject, cellText, itemDraftKey, itemsOf, newItem } from './items.ts';
 import { emptyOf, labelOf, type Field, type Json, type JsonObject } from './schema.ts';
@@ -43,9 +44,11 @@ export interface ItemListProps {
   readonly credentials?: CredentialNames;
   /** SDK 1.10.0: the fields the plugin draws, in the items' form too. */
   readonly drawn?: DrawnFields;
+  /** M12 C5 (ADR-0075): what the items' position fields reach (`mavlink`'s vehicles' home). */
+  readonly positions?: PositionServices;
 }
 
-export function ItemList({ entryKey, name, list, field, values, drafts, save, layers, creator, credentials, drawn }: ItemListProps) {
+export function ItemList({ entryKey, name, list, field, values, drafts, save, layers, creator, credentials, drawn, positions }: ItemListProps) {
   const items = useMemo(() => itemsOf(values, name), [values, name]);
   const rows = items.map((item, i) => itemId(list, item) ?? `@${String(i)}`);
   const words = itemWords(list);
@@ -217,6 +220,7 @@ export function ItemList({ entryKey, name, list, field, values, drafts, save, la
                 draftKey={keyOf(selected)}
                 field={field}
                 {...(drawn === undefined ? {} : { drawn })}
+                {...(positions === undefined ? {} : { positions })}
                 current={(shownItem ?? {}) as JsonObject}
                 drafts={drafts}
                 at={`/${name}/${String(isNew ? items.length : index)}`}

@@ -1,4 +1,6 @@
 import type { MapView } from '@emc2/plugin-sdk';
+import type { LayerFilesApi } from '../layerfiles/api.ts';
+import type { LayerFileDialogs } from '../layerfiles/dialogs.ts';
 import type { ShellActions } from '../actions/actions.ts';
 import type { DisplayState } from '../display/state.ts';
 import type { LayerChanger } from '../layers/changer.ts';
@@ -10,6 +12,7 @@ import type { MonitorApi } from './monitor/api.ts';
 import type { SettingsApi } from './settings/api.ts';
 import type { Drafts } from './settings/drafts.ts';
 import type { LabelingSource } from './settings/labeling/LabelingEntry.tsx';
+import type { PositionServices } from './settings/position.ts';
 
 /** What the views besides View (Settings, Monitor, the plugin tabs) need besides the shell's view. */
 export interface ViewServices {
@@ -28,4 +31,8 @@ export interface ViewServices {
   readonly layers?: { readonly known: KnownLayers; readonly changer: LayerChanger; readonly creator?: LayerCreator };
   /** Settings › Labeling (T-170): the classifications and the label form, and the live notice; tests of other parts go without. */
   readonly labeling?: LabelingSource;
+  /** M12 C5 (ADR-0075): what the settings form's position fields reach; tests of other parts go without. */
+  readonly positions?: PositionServices;
+  /** SDK 1.14.0 (ADR-0074): the layer file dialogs and their server calls; tests of other parts go without. */
+  readonly layerFiles?: { readonly dialogs: LayerFileDialogs; readonly api: LayerFilesApi };
 }

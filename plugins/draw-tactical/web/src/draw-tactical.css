@@ -66,9 +66,11 @@
   font-size: var(--emc2-size-text-small);
 }
 
+/* A row has no visible label (the legend names the list; the field's label is for screen readers), so its
+   input is at the top and the remove button sits beside the input, not beside a fault line under it. */
 .draw-tactical-list-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--emc2-space-gap);
 }
 

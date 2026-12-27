@@ -48,11 +48,13 @@ if (video.write(Bytes.of(datagram), isRandomAccess(datagram)) == SendResult.DROP
 
 ```java
 ConversionRef mpeg2 = context.conversions().start(
-    ConversionSpec.mpeg2ToH264(video).bitrate(6_000_000).keyframeSeconds(0.5), self, LinkMsg.Conversion::new);
+    ConversionSpec.mpeg2ToH264(video).bitrate(6_000_000).keyframeSeconds(0.5), self, TransportMsg.Conversion::new);
 task.post(new LinkInbox.Convert(mpeg2));                 // the task writes the datagrams to it
 // in the task:
 if (mpeg2.write(Bytes.of(datagram)) == SendResult.DROPPED) { task.count("conversion dropped", 1); }
 ```
+
+`TransportMsg` is the message type of the template's link worker (`plugins/_template/server/…/transport/TransportMsg.java`); `Conversion` (and below `Encoder`) are records you add to it.
 
 - `ConversionSpec`: `kind` (`MPEG2_TS_TO_H264_TS`), `target` (a `StreamRef`), `bitrate` (`MIN_BITRATE` 500 000 to `MAX_BITRATE` 20 000 000 bit/s, default 4 000 000), `keyframeSeconds` (0.5 to 10, default 1); the keyframes are the output's start points.
 - `start` throws `IllegalStateException` when the target is closed, is already the target of a conversion that has not ended, or its last conversion failed less than `RETRY_AFTER` (1 min) ago.
@@ -68,7 +70,7 @@ if (mpeg2.write(Bytes.of(datagram)) == SendResult.DROPPED) { task.count("convers
 
 ```java
 EncoderRef encoder = context.conversions().encode(EncoderSpec.of("uav-north", 1280, 720, 25),
-    render, LinkItem.Encoded::new, self, LinkMsg.Encoder::new);   // render: a ComputeRef<LinkItem>
+    render, LinkItem.Encoded::new, self, TransportMsg.Encoder::new);   // render: a ComputeRef<LinkItem>
 render.post(new LinkItem.Start(encoder));
 // in the compute task, for each picture:
 if (encoder.write(new RawPicture(now, Bytes.of(i420))) == SendResult.DROPPED) { task.count("frames dropped", 1); }

@@ -3,6 +3,7 @@ package dev.emcc.app;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
@@ -66,9 +67,15 @@ class LoginRenewal {
   private final ObjectProvider<OAuth2AuthorizedClientManager> clients;
   private final ObjectProvider<OAuth2AuthorizedClientRepository> authorizedClients;
   private final LoginSessions loginSessions;
+  /**
+   * What the expiry and the pause after an outage are judged by (the review's TEST-6): a {@link Clock} bean if there is
+   * one (the tests'), else the system's; the refresh token provider takes the same ({@link OidcConfiguration}).
+   */
+  private final Clock clock;
 
   LoginRenewal(ObjectProvider<OAuth2AuthorizedClientManager> clients, ObjectProvider<OAuth2AuthorizedClientRepository> authorizedClients,
-      LoginSessions loginSessions) {
+      LoginSessions loginSessions, ObjectProvider<Clock> clocks) {
+    this.clock = clocks.getIfAvailable(Clock::systemUTC);
     this.clients = clients;
     this.authorizedClients = authorizedClients;
     this.loginSessions = loginSessions;
@@ -79,10 +86,10 @@ class LoginRenewal {
     OAuth2AuthorizedClient client =
         authorizedClients.getObject().loadAuthorizedClient(login.getAuthorizedClientRegistrationId(), login, request);
     if (client == null) {
-      return end(request, "the login has no tokens");
+      return end(request, login, "the login has no tokens");
     }
     Instant expiresAt = client.getAccessToken().getExpiresAt();
-    if (expiresAt != null && expiresAt.isAfter(Instant.now())) {
+    if (expiresAt != null && expiresAt.isAfter(clock.instant())) {
       return new Result(Outcome.VALID, expiresAt);
     }
     return renew(request, response, login);
@@ -92,11 +99,11 @@ class LoginRenewal {
   Result renew(HttpServletRequest request, HttpServletResponse response, OAuth2AuthenticationToken login) {
     HttpSession session = request.getSession(false);
     if (session == null) {
-      return end(request, "the login session has ended already");
+      return end(request, login, "the login session has ended already");
     }
     OAuth2AuthorizedClient client;
     synchronized (WebUtils.getSessionMutex(session)) {
-      if (session.getAttribute(OUTAGE_UNTIL) instanceof Instant until && Instant.now().isBefore(until)) {
+      if (session.getAttribute(OUTAGE_UNTIL) instanceof Instant until && clock.instant().isBefore(until)) {
         return new Result(Outcome.OUTAGE, null);
       }
       try {
@@ -107,28 +114,28 @@ class LoginRenewal {
             .build());
       } catch (OAuth2AuthorizationException e) {
         if (REFUSED.contains(e.getError().getErrorCode())) {
-          return end(request, "the IAM refused to renew the login (" + e.getError().getErrorCode() + ")");
+          return end(request, login, "the IAM refused to renew the login (" + e.getError().getErrorCode() + ")");
         }
         LOG.warn("Could not renew a login, the IAM did not answer properly; trying again later: {}", e.getMessage());
         return outage(session);
       } catch (RuntimeException e) {
         if (request.getSession(false) == null) { // invalidated meanwhile, e.g. by a logout in another tab
-          return end(request, "the login session ended while it was renewed");
+          return end(request, login, "the login session ended while it was renewed");
         }
         LOG.warn("Could not renew a login, the IAM cannot be reached; trying again later: {}", e.toString());
         return outage(session);
       }
     }
     Instant expiresAt = client == null ? null : client.getAccessToken().getExpiresAt();
-    if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
-      return end(request, "the login expired and cannot be renewed");
+    if (expiresAt == null || !expiresAt.isAfter(clock.instant())) {
+      return end(request, login, "the login expired and cannot be renewed");
     }
     return new Result(Outcome.VALID, expiresAt);
   }
 
   private Result outage(HttpSession session) {
     try {
-      session.setAttribute(OUTAGE_UNTIL, Instant.now().plus(outagePause));
+      session.setAttribute(OUTAGE_UNTIL, clock.instant().plus(outagePause));
     } catch (IllegalStateException ended) {
       // invalidated meanwhile: nothing to remember
     }
@@ -139,8 +146,8 @@ class LoginRenewal {
    * Ends the login session: its live picture first (with 4401, before Tomcat's 1008), then the
    * session. The request goes on without login.
    */
-  private Result end(HttpServletRequest request, String why) {
-    LOG.info("Ending a login session: {}", why);
+  private Result end(HttpServletRequest request, OAuth2AuthenticationToken login, String why) {
+    LoginLog.ended(request, login, why);
     HttpSession session = request.getSession(false);
     if (session != null) {
       try {

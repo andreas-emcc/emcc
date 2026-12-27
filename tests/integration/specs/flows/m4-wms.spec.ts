@@ -1,5 +1,6 @@
 // Quick run: @plugin-basemap-wms @plugin-map-view-2d @settings
 import { expect, test, type Page } from '@playwright/test';
+import { pageQuiet } from '../../lib/barrier';
 import { colourAround, mapCentre, mapPane, openMapControls, switchProjection, withM0, expectStatus } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
 import { GETMAP_PARAMETERS, startWmsDouble, WMS_COLOURS } from '../../lib/wms-double.mjs';
@@ -271,7 +272,7 @@ test('basemap-wms\' own settings panel: a server saved first ("Save the server t
       const before = double.getMaps().length;
       await choose(page, id);
       await drawn(page, WMS_COLOURS['ita:land'], 'Land drawn on top');
-      await page.waitForTimeout(1_500); // no further image may follow for this view: a fixed wait, the count is the check
+      await pageQuiet(page, 1_500, { marker: false }); // no further image may follow for this view: the wait, then the page's own tasks (TEST-5)
       const got = double.getMaps().slice(before);
       expect(got.length, 'one image for the view').toBe(1);
       expect(got[0].params.get('LAYERS'), 'the new order, bottom first').toBe('ita:roads,ita:land');

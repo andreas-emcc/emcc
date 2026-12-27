@@ -31,7 +31,7 @@ class FolderDefaultTest {
   Path folder;
 
   private FakePluginContext start(JsonObject settings, Path resolved) throws Exception {
-    FakePluginContext ctx = FakePluginContext.builder(Manifest.id()).settings(settings).folder("heights", resolved).build();
+    FakePluginContext ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings).folder("heights", resolved).build();
     Plugin plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(ctx);
     plugin.start();
@@ -54,7 +54,7 @@ class FolderDefaultTest {
 
   @Test
   void theManifestNeedsTheSdkThatResolvesTheMarkerAndGivesTheIcon() {
-    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.10.0");
+    assertThat(Manifest.read().getString("sdkVersion")).isEqualTo("^1.14.0");
   }
 
   @Test
@@ -67,7 +67,7 @@ class FolderDefaultTest {
     assertThat(status.getString("state")).isEqualTo("ready");
     assertThat(status.getNumber("cells").longValueExact()).isEqualTo(2);
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.OK);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 2 cells (level 2: 0, level 1: 2, level 0: 0)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 2 cells (level 2: 0, level 1: 2, level 0: 0)");
   }
 
   @Test
@@ -75,7 +75,7 @@ class FolderDefaultTest {
     // owner, SC A (2026-11-12): the release ships an empty settings/terrain/, which must not make the plugin DEGRADED
     FakePluginContext ctx = start(Manifest.settingDefaults(), Files.createDirectories(folder.resolve("settings").resolve("terrain")));
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.OK);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0)");
   }
 
   @Test
@@ -87,7 +87,7 @@ class FolderDefaultTest {
     FakePluginContext ctx = start(outside, missing);
 
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.DEGRADED);
-    assertThat(ctx.effectiveStatus().detail()).startsWith("Height folder not readable: ").contains("does not exist or cannot be read");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).startsWith("Height folder not readable: ").contains("does not exist or cannot be read");
     JsonObject status = status(ctx);
     assertThat(status.getString("state")).isEqualTo("notReadable");
     assertThat(status.getString("reason")).contains("does not exist or cannot be read");
@@ -98,6 +98,6 @@ class FolderDefaultTest {
     DtedFiles.write(folder, 0, 18, 59, (i, j) -> 10);
     JsonObject absolute = Manifest.settingDefaults().with("heightDataFolder", JsonString.of(folder.toAbsolutePath().toString()));
     FakePluginContext ctx = start(absolute, folder);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
   }
 }

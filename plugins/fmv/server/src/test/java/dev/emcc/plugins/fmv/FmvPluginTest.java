@@ -18,6 +18,7 @@ class FmvPluginTest {
   void startLikeThePluginHost() throws Exception {
     // As the host does it: the entry class from plugin.json, the setting defaults, init, then start.
     context = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).build();
+    Manifest.declareKinds(context); // the manifest's channel kinds, as the host declares them
     plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(context);
     plugin.start();

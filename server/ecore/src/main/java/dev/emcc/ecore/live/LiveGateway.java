@@ -100,6 +100,8 @@ public final class LiveGateway {
   private final WorkerRuntime runtime;
   private final WorkerHandle<StoreMsg> objectStore;
   private final ModelJson json;
+  /** Change events' JSON, made once for all sessions (ARK-2). */
+  private final EventTexts texts;
   private final Clock clock;
   private final Limits limits;
   /** Who may see which workspace's layers and objects (ADR-0039 point 7). */
@@ -154,6 +156,7 @@ public final class LiveGateway {
     this.runtime = runtime;
     this.objectStore = objectStore;
     this.json = json;
+    this.texts = new EventTexts(json);
     this.clock = clock;
     this.owner = runtime.owner(OWNER);
     this.hub = owner.spawn(WorkerOptions.<LiveMsg.Hub>of("hub", () -> new Hub(runtime, this::workerDead, () -> atWelcome.get()))
@@ -253,7 +256,7 @@ public final class LiveGateway {
     WorkerHandle<LiveMsg.Session> session = owner.spawn(
         WorkerOptions.<LiveMsg.Session>of(name,
                 () -> new SessionWorker(name, user, json, runtime, objectStore, fill, writer, clock, limits.perMessage(),
-                    limits.maxBudget(), limits.maxHeld(), inbound, workspaces, time -> told.changed(key, time)))
+                    limits.maxBudget(), limits.maxHeld(), inbound, workspaces, time -> told.changed(key, time), texts))
             .mailbox(10_000, Overflow.DROP_NEWEST));
     writer.send(new LiveMsg.Writer.Text("{\"type\":\"welcome\",\"protocol\":" + PROTOCOL + ",\"session\":\"" + key + "\"}"));
     runtime.deliverAlways(hub, () -> new LiveMsg.Hub.Register(session, writer, user.id())); // the hub sends the notices

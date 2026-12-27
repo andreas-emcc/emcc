@@ -8,13 +8,15 @@ This chapter is for the administrator. For the whole job in order, see the guide
 |---|---|
 | An output link with a port, and an address if the video is to go to another computer | Without a port the link sends nothing, and says *No destination* |
 | An imagery set (photographs) that covers where the camera looks | The ground is plain grey |
-| Height data (DTED) that covers it | The ground is flat at sea level |
-| The converter `tools/ffmpeg/ffmpeg.exe` of the release | The camera says *No encoder installed*. Only Windows has the encoder that emcc uses |
+| Height data that covers it, in the Terrain plugin | The ground is flat at sea level |
+| The converter `tools/ffmpeg/ffmpeg.exe` of the release. On Linux the converter and Cisco's library `libopenh264.so.8`, which you install yourself | The camera says *No encoder installed*. Windows has the encoder that emcc uses; on Linux it is Cisco's, see [Java and ffmpeg](../admin/02-04-java-ffmpeg.md#on-linux-cisco-s-openh264) |
 | An input link on the same address and port, if emcc is to show the video | The video is sent, and emcc does not show it |
 
-emcc comes with none of the images. The release has the two folders, `settings/imagery` and `settings/terrain`, both empty but for a short readme, and the cameras read them by themselves. You bring both, your own photographs and your own height data. See below.
+emcc comes with none of the images. The release has the folder `settings/imagery`, empty but for a short readme, and the cameras read it by themselves. You bring your own photographs, and your own height data for the Terrain plugin. See below.
 
-![The FMV page in Settings: compute threads, the folders and the WMS](images/settings-fmv-folders.png "The top of the FMV page in Settings: the compute threads, the imagery and terrain folders, and the WMS imagery.")
+![The FMV page in Settings: compute threads, the folders and the WMS](images/settings-fmv-folders.png "The top of the FMV page in Settings: the compute threads, the imagery folder, Videos on a wall, and the WMS imagery.")
+
+The page has one setting that is not about cameras, **Videos on a wall**: the most videos that [the wall](03-19-fmv.md#the-wall) plays at once, 1 to 4, 4 by default. Each playing video holds one of the six connections that a browser keeps to emcc, shared by all its windows and tabs and by the video windows that are popped out, so a wall of 4 leaves two for the map and one video window. The limit is the same for all users. A wall that holds more videos than a lowered limit is cut to the first ones at once, and is not filled again when you raise the limit.
 
 ## An output link
 
@@ -93,6 +95,39 @@ The four last fields are used only when Add bit errors is on. **Use the default*
 
 A change to a link starts the picture of its camera again, and the video has a short gap.
 
+## Vehicle video
+
+A [MAVLink](05-26-mavlink.md) vehicle's camera gets its video link **without an output link of yours**. The MAVLink plugin announces the vehicle to the FMV plugin, and FMV runs the link. You set up nothing for it and it is in no settings. This section is for what an administrator may need to know: what the link is, when it is refused, and when you still make an output link yourself.
+
+**What it is.** A link like an output link of the direction **out**, mode **udp**, with the defaults of the form, sending to **`127.0.0.1`** and the port of the vehicle's Video address. It sends to this computer only: its address cannot be set, and a vehicle whose Video address names another computer is not announced. The link has the release limit of the server's default label, and it draws within the limit of cameras at once, like any output link. It is the output **`<vehicle name> (vehicle)`** in the Cameras panel's list; a camera that uses it is still made by hand (see [The camera](05-26-mavlink.md#the-camera)).
+
+**When it is there.** The link is made by the first announcement of a vehicle whose camera is on. It is kept while the announcements come: MAVLink repeats each one every 5 seconds. It stops when the camera goes off, the Video address no longer names a port on this computer, or the vehicle, its link or the plugin is removed or disabled, and it stops in any case 30 seconds after the last announcement. A new port moves it, and a new name renames it. After a restart of the server it is made again by the next announcement, within seconds, and it is not in the export of the settings or in an upgrade.
+
+**The states** are those of the group **Vehicle video** in the FMV panel, in the Monitor's line for FMV and in the plugin's status, `<vehicle name> (vehicle): <state>`. The panel shows its group only while at least one link is set up in **Settings › FMV**; with none, look in the Monitor or the plugin's status:
+
+| State | Meaning |
+|---|---|
+| *Rendering …* | A camera on the vehicle sends poses to the link, and it draws and sends |
+| *Waiting for a pose* | The link is there, and no camera uses it as its output |
+| *refused (port 5600 in use by Out to QGC)* | An enabled output link of the same server sends to that port on this computer (with no address, `127.0.0.1` or `localhost`), or an earlier vehicle link has it. **The first link keeps the port, and an output link of an administrator always comes first** |
+| *refused (more than 8 vehicle links)* | At most 8 vehicle links run at once, in the order the vehicles' first announcements came. The others wait and are made when a place is free |
+| *Stopped*, with the reason | The link cannot draw: *No encoder installed (…)*, *Waiting for a conversion slot*, *Above release limit* and the other states of an output link in [The Monitor](#the-monitor) below |
+
+**A refusal is a fault.** The FMV plugin is **Degraded** for as long as a vehicle link is refused, and the Monitor says which. The link is made as soon as the reason goes. The same holds for *Stopped* with an encoder that is not there. **At most 64 vehicles** are kept in the FMV plugin, refused ones included; announcements for more are dropped, and the status says *Vehicle video: items for more than 64 vehicles dropped*, with the number.
+
+**When you still make an output link.** The vehicle's link sends to this computer only. For a ground control station **on another computer**, make an output link that sends to the station's address and port, as described above, and choose it as the camera's Output. The vehicle's own link then has no camera and says *Waiting for a pose*. If the station is on this computer, make **no** output link to the same port: it would take the port and the vehicle's link would be refused.
+
+**The Monitor** shows the link's compute task like that of an output link, with the text `[vehicle to 127.0.0.1:5600, announced by mavlink]` in its status line, and its name `render-vehicle-<id>`.
+
+*Tried* on a development build of M12, no login, with an ffmpeg that has the encoder (`emc2.conversions.ffmpeg`) and an input link on port 5600:
+
+- a vehicle with the camera on and the Video address `5600` made a link, *Waiting for a pose*, and the Cameras panel offered **Hawk 1 (vehicle)**; a Controlled camera on the vehicle's track with that output made it *Rendering Hawk 1 1280×720 25 to 127.0.0.1:5600*, the input link said *Receiving H.264* and Live, and the Monitor's compute task had the text above;
+- an output link **Out to QGC**, direction out, port 5600, made the row *refused (port 5600 in use by Out to QGC)* and FMV **Degraded**; taking that link out made the row *Rendering* again;
+- a Video address of `mpegts://192.168.1.20:5600` made no link, and the vehicle's detail in the Monitor said *not announced (another host: 192.168.1.20)*; `udp://127.0.0.1:5700` made a link to port 5700;
+- after a restart of the server with no converter, the row said *Stopped*, *No encoder installed (no converter: tools\ffmpeg\ffmpeg.exe is not there)*, and FMV was **Degraded**.
+
+*Not tried:* more than 8 vehicle links or 64 vehicles, the 30 seconds without an announcement, a station on another computer, QGroundControl, a login, and Linux.
+
 ## Imagery
 
 The pictures are drawn from **orthophotos**: aerial photographs with known corners. They are kept in the **imagery folder**, `settings/imagery` by default. The setting **Imagery folder**, at the top of the FMV page, can name another folder; it is read only, and nothing outside it is read. The release has the folder, empty but for a short `readme.txt`: you put one subfolder in it for each set.
@@ -133,9 +168,9 @@ A set that is refused does not stop the plugin. The Monitor and the log name it 
 
 ## Terrain
 
-The heights are **DTED** files, levels 0, 1 and 2, in the **terrain folder**: `settings/terrain` by default, which is the folder that the [Terrain](05-20-terrain.md) panel reads too. The setting **Terrain folder** can name another. The files have the paths `e<longitude>/n<latitude>.dt<level>`, for example `e017/n62.dt2`, and the highest level of a cell is used.
+The camera takes the heights of the ground from the **Terrain** plugin. FMV has no height setting and no height folder of its own: the camera asks Terrain, which answers from the same sources as its viewshed, DTED files and GeoTIFF files in `settings/terrain` and, if the administrator has set it up, a WMS that serves heights. See [Terrain](05-20-terrain.md) for the files and the Administrators Manual's [Terrain heights from a WMS](../admin/02-10-terrain-wms.md#the-ground-of-the-simulated-cameras) for the rest. An FMV setting called Terrain folder, which M11 had, is gone; a value that it had stored is not read.
 
-You supply the DTED files and put them into that folder; [Terrain](05-20-terrain.md) says how. Without height data the ground is flat at sea level, and a camera over hills sees them flat.
+You supply the heights to Terrain, not to FMV. When they are in, a camera uses them without any other step. A camera that has just started draws flat ground for a moment, until the first tiles of heights have come from Terrain, and then the relief fills in. Without any height data, or without the Terrain plugin, the ground is flat at sea level, and a camera over hills sees them flat. The FMV line in the Monitor says which of the two it is: *Ground: from terrain*, or *Ground: no height service*.
 
 ## WMS imagery
 
@@ -191,8 +226,10 @@ The [Monitor workspace](06-00-monitor.md) shows the output link in the part for 
 ![The Monitor's part for FMV with an output link](images/monitor-fmv-camera.png "The Monitor's part for FMV: the output link in the table of connection tasks and channels, the folders, the encoder and the compute task.")
 
 - **The line for the plugin**, in the list of plugins, is short: it names each link and the state it is in, for example *Camera in: Receiving H.264; Camera out: Rendering Route 1-1 1280×720 25 to 127.0.0.1:47621*. For an output link the state is one of *No destination*, *Waiting for a pose*, *Rendering …*, *Above release limit*, *No render thread*, *Waiting for a conversion slot*, *No encoder installed*, *Encoder failed, started again after 60 s* or *Disabled*. The numbers are further down, in the **details** of the link's tasks: see Compute threads below.
+- **A vehicle link** (see [Vehicle video](#vehicle-video)) has its line in the plugin's line too, `<vehicle name> (vehicle): <state>`, and its own compute task.
 - **Output channels.** The link's output with what it takes, `fmv.camera-pose`, and how many poses it received and handled.
-- **Local folders.** The imagery folder and the terrain folder, with their paths and whether they are readable.
+- **Local folders.** The imagery folder, with its path and whether it is readable.
+- **The ground.** The last part of the line for the plugin, *Ground: from terrain*, *Ground: waiting for heights* or *Ground: no height service*, and the detail *ground* of the camera's compute task: the finest spacing of the heights it holds, the tiles held and the asks a minute.
 - **Conversions.** The encoder of the link, its state and how much it has taken in and put out.
 - **Compute threads.** The compute task of the link, for example `render-<id>`, with its busy share and, as a detail, the **render time**: the median of the last ten seconds. A render time above the time between two frames means that the camera cannot keep up. The task's **counters and details** hold what the long line for the link used to say: for the last minute the poses, the frames and the datagrams, and the things that went wrong (late poses, no imagery and so on); the imagery set in use, with its source and licence; the models drawn, and the time they took, when the camera shows 3D models; and the WMS: where it fetches from, or that it does not, the tiles kept, fetched, taken from the cache, failed and waiting, and the last failure.
 
@@ -203,8 +240,10 @@ The [Monitor workspace](06-00-monitor.md) shows the output link in the part for 
 | The link says *No destination* | It has no port, or, for multicast, no group, interface and port. Fill them in. Without an address, udp sends to this computer |
 | The camera's picture is grey and the Monitor counts *no imagery* | No set covers where the camera looks. Check the corners in `imagery.json`, and that the folder is the one in **Imagery folder** |
 | The log says an imagery set is refused | The message says why: no `source`, no `licence`, a tile of the wrong size or a file that is not a picture. Correct the file, and stop and start the camera |
-| The ground is flat | No DTED cell covers the camera. Put the cell in the terrain folder |
+| The ground is flat | No height data covers the camera, or the Terrain plugin is not running. The FMV line in the Monitor says *Ground: no height service* in the second case. Put the data where Terrain reads it, see [Terrain](05-20-terrain.md) |
 | The WMS says *not fetching* and names a reason | The server's address is not valid, or Fetch from a WMS is off |
 | The WMS counts failures | The server cannot be reached, or does not know the layer or the CRS. The kept tiles are used meanwhile |
+| A vehicle's row in the FMV panel (or its line in the Monitor) says *Refused*, *port … in use by …*, and FMV is Degraded | An output link of yours sends to the same port on this computer. Switch it off, or give it another port, or take it out: the vehicle's link is then made. See [Vehicle video](#vehicle-video) |
+| A vehicle's row says *Waiting for a pose* | No camera uses the vehicle's output. Make one on the vehicle's track, choose the vehicle's own output, for example **Hawk 1 (vehicle)**, as its Output and start it |
 | The input link in the Monitor says *Address already in use* | Another program on the computer has the port. Choose another port for both links |
 | The camera never reaches 25 frames a second | The render time is above 40 milliseconds. Use a lower frame rate or frame size, nearest sampling, or fewer cameras |

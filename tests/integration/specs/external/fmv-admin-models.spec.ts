@@ -11,7 +11,7 @@ import { withM0 } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
 import { root } from '../../lib/server.mjs';
 import { freeUdpPort } from '../../lib/udp-peer.mjs';
-import { fmvSettings, json, type State } from '../../lib/uav';
+import { fmvSettings, json, type State, terrainGround } from '../../lib/uav';
 
 // The admin's 3D models folder (M11 T1; C9, CR-0063, ADR-0067 point 10), read once at ECore's start:
 //   - with the files written into settings/models/ and a restart, the Monitor's 3D models list the admin's tank.glb
@@ -113,7 +113,8 @@ test('the admin\'s 3D models folder (C9, CR-0063): after a restart the Monitor l
       const imagery = testInfo.outputPath('imagery');
       mkdirSync(imagery, { recursive: true });
       const outPort = await freeUdpPort();
-      const values = await fmvSettings(server, (v) => ({ ...v, imageryFolder: imagery, terrainFolder: DTED, links: [{ name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort }] }));
+      await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
+      const values = await fmvSettings(server, (v) => ({ ...v, imageryFolder: imagery, links: [{ name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort }] }));
       const outLink = (values.links as State[]).find((l) => l.name === OUT_LINK)!;
 
       const layer = createLayer('ITA ships', { workspace: 'simulator.simulation' });

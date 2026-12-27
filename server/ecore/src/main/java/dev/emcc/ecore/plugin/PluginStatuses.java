@@ -21,6 +21,8 @@ public final class PluginStatuses implements RuntimeListener {
 
   private final Map<String, PluginStatus> own = new ConcurrentHashMap<>();
   private final Map<String, PluginStatus> ecore = new ConcurrentHashMap<>();
+  /** CR-0069 part 4: a failed settings hook, until an admin saves the plugin's settings. */
+  private final Map<String, PluginStatus> settingsHook = new ConcurrentHashMap<>();
   private final Set<String> plugins = ConcurrentHashMap.newKeySet();
 
   /** Starts tracking a plugin; worker events of other owners (ECore's own) are ignored. */
@@ -30,7 +32,7 @@ public final class PluginStatuses implements RuntimeListener {
 
   /** The effective status of a plugin; {@code OK} for an unknown one. */
   public PluginStatus of(String pluginId) {
-    return own.getOrDefault(pluginId, OK).worse(ecore.getOrDefault(pluginId, OK));
+    return own.getOrDefault(pluginId, OK).worse(ecore.getOrDefault(pluginId, OK)).worse(settingsHook.getOrDefault(pluginId, OK));
   }
 
   /** Sets the plugin's own status. */
@@ -44,6 +46,19 @@ public final class PluginStatuses implements RuntimeListener {
       return;
     }
     ecore.merge(pluginId, new PluginStatus(state, truncate(detail)), PluginStatus::worse);
+  }
+
+  /**
+   * CR-0069 part 4: the plugin's settings hook failed at its start, so it is DEGRADED with {@code detail} until an admin
+   * saves its settings ({@link #settingsSaved}).
+   */
+  void settingsHookFailed(String pluginId, String detail) {
+    settingsHook.put(pluginId, new PluginStatus(PluginState.DEGRADED, truncate(detail)));
+  }
+
+  /** CR-0069 part 4: an admin saved the plugin's settings (or imported some): a failed settings hook no longer shows. */
+  void settingsSaved(String pluginId) {
+    settingsHook.remove(pluginId);
   }
 
   private static String truncate(String detail) {
@@ -64,5 +79,21 @@ public final class PluginStatuses implements RuntimeListener {
   public void workerFailed(WorkerInfo worker, Throwable error) {
     setByEcore(worker.owner(), PluginState.DEGRADED,
         "worker " + worker.name() + " could not be restarted: " + error);
+    also.workerFailed(worker, error);
   }
+
+  @Override
+  public void workerRestarted(WorkerInfo worker, long restarts) {
+    also.workerRestarted(worker, restarts);
+  }
+
+  /**
+   * SDK 1.14.0: the plugin host's server services hear of restarts and failed restarts too (ADR-0071,
+   * SQ2 A). The runtime is made before the plugin host, with this as its listener, so the host joins here.
+   */
+  void also(RuntimeListener listener) {
+    also = listener;
+  }
+
+  private volatile RuntimeListener also = RuntimeListener.NONE;
 }

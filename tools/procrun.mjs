@@ -5,6 +5,7 @@
 // ships against PRUNSRV_SHA256 below.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pauseWhenClicked } from './bat-click.mjs';
 import { BUILD_DIR, sha256 } from './ffmpeg-build.mjs';
 
 export const PROCRUN_VERSION = '1.6.1';
@@ -18,6 +19,8 @@ export const DEFAULT_PROCRUN_DIR = join(BUILD_DIR, 'procrun', PROCRUN_VERSION);
 /** The service's name, and the virtual account it runs as (ADR-0063 points 1 and 5). */
 export const SERVICE = 'emcc';
 export const ACCOUNT = `NT SERVICE\\${SERVICE}`;
+/** The service's JVM options (DRIFT-3): no secret and no login, only the end on OutOfMemoryError. */
+export const JVM_OPTIONS = '--JvmOptions=-XX:+ExitOnOutOfMemoryError';
 /** procrun's settings for the CDA's entry (server/README.md, "The Windows service's entry"; M9 C4). */
 export const STOP_TIMEOUT_S = 60;
 
@@ -52,7 +55,7 @@ const crlf = (lines) => lines.join('\r\n');
 /** service-install.bat: the whole service definition in one readable, commented file (ADR-0063 point 2). */
 export function installScript() {
   const prunsrv = '"%EMCC%\\service\\prunsrv.exe"';
-  return crlf([
+  return crlf(pauseWhenClicked([
     '@echo off',
     `rem Installs emcc as the Windows service "${SERVICE}" (ADR-0063). Run it as administrator, in the unpacked emcc folder.`,
     'rem The service:',
@@ -78,6 +81,8 @@ export function installScript() {
     'if not exist "%JVM%" (echo There is no "%JVM%". EMCC_JAVA_HOME must name a Java 25 or later, or be unset to use the runtime folder.& exit /b 1)',
     // The login: as start.bat without arguments, the settings decide; the service has no -standalone and no command line,
     // and an admin's environment does not reach it, so the settings must name the login and the secret must be in its file.
+    // UX-2 (M12, AVB): the same hint as start.bat's.
+    'if exist settings\\emcc.properties.txt echo Found settings\\emcc.properties.txt: Windows hides the .txt ending. Rename it to emcc.properties, or the service does not read it.',
     'findstr /r /c:"^emc2.login.mode=none" settings\\emcc.properties >nul 2>&1 && goto loginok',
     'findstr /r /c:"^emc2.login.oidc.issuer-uri=." settings\\emcc.properties >nul 2>&1 || (echo settings\\emcc.properties sets no login. Set emc2.login.oidc.issuer-uri there, or emc2.login.mode=none for no login on this computer only, then install again.& exit /b 1)',
     'findstr /r /c:"^emc2.login.oidc.client-secret=." settings\\credentials\\login.properties >nul 2>&1 || (echo No client secret: put emc2.login.oidc.client-secret in settings\\credentials\\login.properties. The service does not see environment variables set here.& exit /b 1)',
@@ -91,6 +96,8 @@ export function installScript() {
     '  --Classpath="%EMCC%\\app\\emc2-app.jar;%EMCC%\\app\\emcc-service.jar" ^',
     '  --StartMode=jvm --StartClass=dev.emcc.service.Service --StartMethod=start --StartPath="%EMCC%" ^',
     `  --StopMode=jvm --StopClass=dev.emcc.service.Service --StopMethod=stop --StopPath="%EMCC%" --StopTimeout=${STOP_TIMEOUT_S} ^`,
+    // DRIFT-3 (M12, AVB): out of memory, the JVM ends, so Windows' restart after a failure (below) starts it again.
+    `  ${JVM_OPTIONS} ^`,
     '  --LogPath="%EMCC%\\logs" --LogPrefix=procrun --LogLevel=Info --StdError=auto',
     `if errorlevel 1 (echo procrun could not install the service.& exit /b 1)`,
     // Delayed start, the virtual account (no password) and the restart policy: Windows' own service settings.
@@ -110,12 +117,12 @@ export function installScript() {
     'echo The service was not installed.',
     'exit /b 1',
     '',
-  ]);
+  ], { always: true }));
 }
 
 /** service-uninstall.bat: stops the service (the orderly shutdown), takes back the account's rights and removes it. */
 export function uninstallScript() {
-  return crlf([
+  return crlf(pauseWhenClicked([
     '@echo off',
     `rem Removes the Windows service "${SERVICE}" (ADR-0063). Run it as administrator. The data, logs and settings stay.`,
     'setlocal',
@@ -132,5 +139,5 @@ export function uninstallScript() {
     'echo by administrators only. Start emcc in a window again with start.bat.',
     'exit /b 0',
     '',
-  ]);
+  ], { always: true }));
 }

@@ -73,7 +73,7 @@ class PostgresPictureStoreTest {
       assertThat(store.load().snapshot()).isEqualTo(PictureSnapshot.empty());
       assertThat(store.isEmpty()).isTrue();
     }
-    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(1);
+    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(PostgresPictureStore.SCHEMA_VERSION);
   }
 
   @Test
@@ -319,7 +319,7 @@ class PostgresPictureStoreTest {
     try (PostgresPictureStore store = store()) {
       store.load();
     }
-    sql("update " + settings.schema() + ".store_state set schema_version = 2");
+    sql("update " + settings.schema() + ".store_state set schema_version = " + (PostgresPictureStore.SCHEMA_VERSION + 1));
     try (PostgresPictureStore store = store()) {
       assertThatThrownBy(store::load).isInstanceOf(IllegalStateException.class).hasMessageContaining("newer than this server");
     }
@@ -337,6 +337,85 @@ class PostgresPictureStoreTest {
       assertThat(store.load().snapshot().layers()).extracting(Layer::id)
           .containsExactlyElementsOf(events.stream().map(ChangeEvent::entityId).toList());
     }
+  }
+
+  // ---- ADR-0076 point 3 (M12 C6): the numbered schema steps -----------------------------------------
+
+  private static final PostgresPictureStore.SchemaStep STEP_2 = new PostgresPictureStore.SchemaStep(2, "a test table",
+      s -> List.of("create table " + s + ".step_two (id int primary key)", "insert into " + s + ".step_two values (2)"));
+
+  private PostgresPictureStore store(List<PostgresPictureStore.SchemaStep> steps) {
+    return new PostgresPictureStore(settings, JSON, Clock.systemUTC(), steps, List.of());
+  }
+
+  @Test
+  void aNumberedStepRunsOnceOnAnOlderDatabaseAndSetsItsVersion() throws SQLException {
+    UUID a = UUID.randomUUID();
+    try (PostgresPictureStore store = store(List.of())) { // a release without the step: version 1
+      store.load();
+      List.of(layerCreated(1), objectCreated(2, a)).forEach(store::append);
+      store.flush();
+    }
+    try (PostgresPictureStore store = store(List.of(STEP_2))) {
+      assertThat(store.load().snapshot().objects()).extracting(o -> o.id()).containsExactly(a);
+    }
+    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(2);
+    assertThat(longOf("select count(*) from " + settings.schema() + ".step_two")).isEqualTo(1);
+    try (PostgresPictureStore store = store(List.of(STEP_2))) {
+      store.load(); // done already: skipped, so no second row (nor a failed create)
+    }
+    assertThat(longOf("select count(*) from " + settings.schema() + ".step_two")).isEqualTo(1);
+    try (PostgresPictureStore store = store(List.of())) { // the way back without the backup: refused
+      assertThatThrownBy(store::load).isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("schema version 2, newer than this server's 1");
+    }
+  }
+
+  @Test
+  void theUpgradesCheckReadsTheDatabaseReadOnlyAndNamesTheStepsToCome() throws SQLException {
+    assertThat(store().checkReadOnly()).isEqualTo(new PostgresPictureStore.Checked(false, 0, List.of(), 0, 0, 0, 0));
+    assertThat(longOf("select count(*) from information_schema.schemata where schema_name = '" + settings.schema() + "'"))
+        .isZero(); // not even the schema is made
+    UUID a = UUID.randomUUID();
+    try (PostgresPictureStore store = store(List.of())) { // a release without a step: version 1
+      store.load();
+      List.of(layerCreated(1), objectCreated(2, a)).forEach(store::append);
+      store.flush();
+    }
+
+    assertThat(store(List.of()).checkReadOnly()).isEqualTo(new PostgresPictureStore.Checked(true, 1, List.of(), 1, 1, 0, 0));
+    assertThat(store(List.of(STEP_2)).checkReadOnly().pendingSteps()).containsExactly("2 (a test table)");
+    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(1); // no step ran
+    assertThat(longOf("select count(*) from information_schema.tables where table_name = 'step_two' and table_schema = '"
+        + settings.schema() + "'")).isZero();
+  }
+
+  @Test
+  void aStepThatFailsLeavesTheVersionAndItsOwnChangesAsTheyWereAndTheStartIsRefused() throws SQLException {
+    PostgresPictureStore.SchemaStep broken = new PostgresPictureStore.SchemaStep(3, "a broken step",
+        s -> List.of("create table " + s + ".step_three (id int)", "select no_such_function()"));
+    try (PostgresPictureStore store = store(List.of(STEP_2, broken))) {
+      assertThatThrownBy(store::load).isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("schema step 3 (a broken step) failed").hasMessageContaining("stay at schema version 2");
+    }
+    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(2);
+    assertThat(longOf("select count(*) from " + settings.schema() + ".step_two")).isEqualTo(1);
+    assertThat(longOf("select count(*) from pg_tables where schemaname = '" + settings.schema() + "' and tablename = 'step_three'"))
+        .isZero();
+  }
+
+  @Test
+  void anUnnumberedAdditionRunsAtEveryStartWithoutChangingTheVersion() throws SQLException {
+    List<java.util.function.Function<String, List<String>>> unnumbered =
+        List.of(s -> List.of("create table if not exists " + s + ".side_table (id int)"));
+    for (int start = 0; start < 2; start++) {
+      try (PostgresPictureStore store = new PostgresPictureStore(settings, JSON, Clock.systemUTC(), List.of(), unnumbered)) {
+        store.load();
+      }
+    }
+    assertThat(longOf("select schema_version from " + settings.schema() + ".store_state")).isEqualTo(1);
+    assertThat(longOf("select count(*) from pg_tables where schemaname = '" + settings.schema() + "' and tablename = 'side_table'"))
+        .isEqualTo(1);
   }
 
   // ---- Helpers ---------------------------------------------------------------------------------

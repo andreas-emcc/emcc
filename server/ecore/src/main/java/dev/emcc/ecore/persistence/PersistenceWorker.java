@@ -48,6 +48,12 @@ import org.slf4j.LoggerFactory;
  * written, so a restart meanwhile could lose them (logged as an error, as when the store cannot
  * make the snapshot).
  *
+ * <p><b>A journal line that cannot be written</b> (the review's KOD-1: an append or a flush that throws, e.g. on a full
+ * disk) would leave a gap in the journal that the next start refuses. The worker treats it as a lost event: it resyncs,
+ * writing nothing to the journal until a fresh snapshot replaces it, and the store drops the text it could not write
+ * (FileStore opens the journal again; a torn last line is repaired at load). A drain is always answered: after a failed
+ * flush with the last sequence number known to be on disk, so the stop logs what was lost.
+ *
  * <p><b>A store that goes away</b> (ADR-0068 point 9, M11 C4): after each flush the worker asks the
  * store's {@link PictureHealth}, puts it on the {@link PictureHealthBoard} for the Monitor, and when
  * the store becomes {@link PictureHealth#UNAVAILABLE} or available again tells the object store
@@ -79,6 +85,10 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
   private long storedSequenceNo;
   /** The last change event that is written or declared as not saved, with all before it: what a drain answers. */
   private long accountedSequenceNo;
+  /** What {@link #accountedSequenceNo} was at the last flush or snapshot that succeeded: known to be on disk. */
+  private long flushedSequenceNo;
+  /** Journal writes that failed since the last snapshot that was written (KOD-1). */
+  private int failedJournalWrites;
   /** The run of updates not saved since the last saved event, to declare before the next one; 0 for none. */
   private long notSavedFrom;
   private long notSavedTo;
@@ -116,6 +126,7 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
     this.lastSequenceNo = lastSequenceNo;
     this.storedSequenceNo = lastSequenceNo;
     this.accountedSequenceNo = lastSequenceNo;
+    this.flushedSequenceNo = lastSequenceNo;
     this.sinceSnapshot = journalLength;
     this.compactEvery = compactEvery;
   }
@@ -125,7 +136,7 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
     switch (message) {
       case PersistMsg.Changed changed -> changed(changed.event(), changed.notSaved(), context);
       case PersistMsg.Flush tick -> {
-        store.flush();
+        flush(false, context);
         health();
         if (retryIn > 0 && --retryIn == 0) {
           requestSnapshot(context); // the pause after a snapshot that could not be written is over
@@ -136,11 +147,46 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
       }
       case PersistMsg.Snapshotted snapshotted -> snapshotted(snapshotted.answer(), context);
       case PersistMsg.Drain drain -> {
-        store.flushNow();
-        health();
-        drain.replyTo().reply(accountedSequenceNo);
+        try {
+          flush(true, context);
+          health();
+        } finally {
+          drain.replyTo().reply(flushedSequenceNo); // always: the stop waits for it
+        }
       }
     }
+  }
+
+  /** Flushes the store; a failure resyncs (KOD-1). */
+  private void flush(boolean now, HandlerContext<PersistMsg> context) {
+    long accounted = accountedSequenceNo;
+    try {
+      if (now) {
+        store.flushNow();
+      } else {
+        store.flush();
+      }
+    } catch (RuntimeException e) {
+      journalFailed("flush", e, context);
+      return;
+    }
+    flushedSequenceNo = accounted;
+  }
+
+  /**
+   * A journal write failed: what it held may be missing from the journal, a gap the next start would refuse. As for a lost
+   * event, nothing more goes to the journal until a fresh snapshot, which holds every change so far, replaces it. Logged
+   * as an error the first time and then about once a minute while it lasts.
+   */
+  private void journalFailed(String what, RuntimeException e, HandlerContext<PersistMsg> context) {
+    failedJournalWrites++;
+    if (failedJournalWrites == 1 || failedJournalWrites % MAX_RETRY_TICKS == 0) {
+      LOG.error("The journal could not be written ({}: {}, {} in a row); writing a full snapshot instead, and nothing to "
+          + "the journal until it is written; a restart now could lose changes", what, e.toString(), failedJournalWrites);
+    }
+    accountedSequenceNo = flushedSequenceNo; // the store dropped what it had not flushed
+    resyncing = true;
+    requestSnapshot(context);
   }
 
   /** Publishes the store's health, and tells the object store when saved changes are to be refused or taken again. */
@@ -187,15 +233,20 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
       accountedSequenceNo = seq;
       return;
     }
-    if (notSavedFrom != 0) {
-      store.appendNotSaved(notSavedFrom, notSavedTo);
-      notSavedFrom = 0;
+    try {
+      if (notSavedFrom != 0) {
+        store.appendNotSaved(notSavedFrom, notSavedTo);
+        notSavedFrom = 0;
+      }
+      Long previous = event.previousVersion();
+      if (previous != null && event.entityType() == EntityType.OBJECT && moved.remove(event.entityId())) {
+        store.appendNotSavedVersion(event.entityId(), previous, seq);
+      }
+      store.append(event);
+    } catch (RuntimeException e) {
+      journalFailed("change event " + seq, e, context); // lastSequenceNo is seq: the snapshot on its way holds it
+      return;
     }
-    Long previous = event.previousVersion();
-    if (previous != null && event.entityType() == EntityType.OBJECT && moved.remove(event.entityId())) {
-      store.appendNotSavedVersion(event.entityId(), previous, seq);
-    }
-    store.append(event);
     storedSequenceNo = seq;
     accountedSequenceNo = seq;
     if (++sinceSnapshot >= compactEvery && store.compacts()) {
@@ -236,6 +287,8 @@ public final class PersistenceWorker implements MessageHandler<PersistMsg> {
         nextPause = FIRST_RETRY_TICKS;
         storedSequenceNo = snapshot.sequenceNo();
         accountedSequenceNo = Math.max(accountedSequenceNo, storedSequenceNo);
+        flushedSequenceNo = Math.max(flushedSequenceNo, storedSequenceNo);
+        failedJournalWrites = 0;
         // Everything received so far is in it (see the class comment), unsaved moves included.
         notSavedFrom = 0;
         moved.clear();

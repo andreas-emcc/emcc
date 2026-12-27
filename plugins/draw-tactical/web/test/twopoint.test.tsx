@@ -8,7 +8,7 @@ import type { ChangeRequest, GraphicCatalogEntry, GraphicRenderRequest, GraphicR
 import { createFakeSymbolService, FAKE_GRAPHICS } from '@emc2/plugin-sdk/testing';
 import { drawKindOf } from '../src/graphics.ts';
 import { samplePoints, THUMB_EXTENT } from '../src/thumb.ts';
-import { buttonOf, chooseGraphic, clickTool, editGraphic, finishDrawing, inputOf, openBrowser, settle, showGraphicsPanel, toolButton } from './harness.tsx';
+import { buttonOf, chooseGraphic, clickTool, editGraphic, finishDrawing, inputOf, openBrowser, pressPlaceThatCannotStart, settle, showGraphicsPanel, toolButton } from './harness.tsx';
 import { FakeServer, graphicObject, layer } from './fakeServer.ts';
 
 const [BOUNDARY] = FAKE_GRAPHICS as readonly [GraphicCatalogEntry];
@@ -87,8 +87,8 @@ describe('placing an area of two points (owner ATG A)', () => {
     const panel = await showGraphicsPanel(browser);
     await findAndChoose(entry.name);
     if (modifiers !== undefined) {
-      expect(toolButton().disabled).toBe(true); // the required distances are still missing
-      fireEvent.change(inputOf(panel, 'AM Distances (metres) (required) 1'), { target: { value: String(modifiers.distances[0]) } });
+      await pressPlaceThatCannotStart(browser); // the required distances are still missing
+      fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: String(modifiers.distances[0]) } });
     }
     expect(toolButton().disabled).toBe(false);
     await clickTool();

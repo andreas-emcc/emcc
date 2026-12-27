@@ -16,14 +16,15 @@
  * back to the generated input.
  */
 import {
-  applyPreset, Button, IconButton, isColour, matchingPreset, Popover, Select, TextField, type Layer, type SettingsFieldProps, type SettingsPreset,
-  type SettingsSchema,
+  applyPreset, Button, IconButton, isColour, matchingPreset, Popover, positionOf, Select, TextField, type Layer, type SettingsFieldProps,
+  type SettingsPreset, type SettingsSchema,
 } from '@emc2/plugin-sdk';
 import { ChevronDown, ChevronRight, Info, Plus } from 'lucide-react';
 import { Component, Fragment, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import type { LayersState } from '../../layers/known.ts';
 import { FormContext, inputId } from './form-context.ts';
 import type { CredentialNamesState } from './credentials.ts';
+import { PositionEditor } from './PositionField.tsx';
 import { fieldProblems } from './problemWords.ts';
 import {
   below, emptyOf, isEnabled, isLayerPick, isVisible, MAX_LAYER_NAME, readNumber, sameJson, type Field, type Json, type JsonObject, type LayerPick,
@@ -63,6 +64,7 @@ function fits(field: Field, value: Json | undefined): boolean {
     case 'list': return Array.isArray(value);
     case 'layer': return value === null || isLayerPick(value);
     case 'layers': return Array.isArray(value) && value.every(isLayerPick);
+    case 'position': return value === null || positionOf(field.schema, value) !== null; // null: not given yet, which it says
     case 'json': return true;
   }
 }
@@ -90,7 +92,7 @@ function hints(field: Field, need: Need): string[] {
   if ((field.kind === 'layer' || field.kind === 'layers') && !field.allowNew) out.push('Existing layers only.');
   if (field.kind === 'json') out.push('As JSON.');
   if (need === 'optional' && field.default !== undefined && field.kind !== 'object' && field.kind !== 'list' && field.kind !== 'layer'
-    && field.kind !== 'layers' && show(field.default).trim() !== '' && show(field.default).length <= 80) {
+    && field.kind !== 'layers' && field.kind !== 'position' && show(field.default).trim() !== '' && show(field.default).length <= 80) {
     out.push(`Default: ${show(field.default)}${field.unit === undefined ? '' : ` ${field.unit}`}.`);
   }
   return out;
@@ -172,6 +174,15 @@ export function FieldEditor(props: EditorProps) {
     case 'list': return <ListEditor {...props} field={field} />;
     case 'layer': return <LayerEditor {...props} field={field} />;
     case 'layers': return <LayersEditor {...props} field={field} />;
+    case 'position': {
+      const need = needOf(props);
+      return (
+        <PositionEditor field={field} value={props.value} onChange={props.onChange} pointer={props.pointer} required={need === 'required'}
+          label={props.label ?? field.label} labelClass={labelClass(need)} mark={mark(need)}
+          help={(id, problems) => <Help id={id} field={field} need={need} problems={problems} />}
+          attributes={(id, problems) => inputAttributes(id, field, need, problems)} />
+      );
+    }
     case 'json': return <JsonEditor {...props} />;
   }
 }
@@ -250,7 +261,7 @@ export function Properties({ field, value, onChange, pointer }: {
         // so that it keeps its value and its editor's state, and is saved as it is.
         // Part E: a cell of the section's grid, short or the whole row
         const full = p.field.kind === 'object' || p.field.kind === 'list' || p.field.kind === 'layers' || p.field.kind === 'json'
-          || p.field.width === 'full';
+          || p.field.kind === 'position' || p.field.width === 'full';
         return (
           <div key={p.name} className={full ? 'field-cell field-cell-full' : 'field-cell field-cell-short'}
             hidden={byPreset || (p.visibleWhen !== undefined && !shown.has(p.name) && notes(p.name) === null)}>

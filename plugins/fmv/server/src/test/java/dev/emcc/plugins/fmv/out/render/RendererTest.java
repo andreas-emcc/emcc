@@ -8,8 +8,8 @@ import dev.emcc.plugins.fmv.out.geo.Sweref99Tm;
 import dev.emcc.plugins.fmv.out.imagery.Imagery;
 import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.plugins.fmv.out.imagery.TilePicture;
-import dev.emcc.plugins.fmv.out.terrain.DtedCell;
-import dev.emcc.plugins.fmv.out.terrain.DtedFiles;
+import dev.emcc.plugins.fmv.out.terrain.GroundGrid;
+import dev.emcc.plugins.fmv.out.terrain.Grounds;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
 import dev.emcc.sdk.geo.Geodesy;
 import dev.emcc.sdk.model.Position;
@@ -113,8 +113,7 @@ class RendererTest {
 
   @Test
   void overTerrainTheCentreMeetsTheHillAndWithoutTerrainTheGroundIsTheFallbacks() throws Exception {
-    Terrain hill = new Terrain();
-    hill.put(DtedCell.parse(DtedFiles.cell(17, 62, 121, (i, j) -> 136)));
+    Terrain hill = Grounds.covering(GroundGrid.COARSE, 17, 62, 18, 63, (lon, lat) -> 136); // as terrain.heights answers it
     Pose pose = TestImages.looking(TestImages.CROSS_LON, TestImages.CROSS_LAT, 136, 225, 2900, 836, 30, 1280, 720, 25);
     Renderer.FrameCentre c = Renderer.centre(pose, hill, GroundFallback.SEA_LEVEL);
     assertThat(c).isNotNull();

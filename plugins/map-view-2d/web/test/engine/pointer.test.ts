@@ -7,7 +7,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-function pointer(type: string, x: number, y = 10, keys: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}): MouseEvent {
+function pointer(type: string, x: number, y = 10, keys: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {}): MouseEvent {
   const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, ...keys };
   const event = typeof PointerEvent === 'function' ? new PointerEvent(type, { ...init, pointerId: 7 }) : new MouseEvent(type, init);
   if (!('pointerId' in event)) Object.defineProperty(event, 'pointerId', { value: 7 });
@@ -43,6 +43,16 @@ describe('pointer routing', () => {
     Object.defineProperty(right, 'button', { value: 2 });
     viewport.dispatchEvent(right);
     expect(router.grabbing).toBe(false);
+  });
+
+  it('M12 T7: "down" says whether the press is a plain main-button press (the only one that can grab): false for the right button and for Ctrl, Cmd, Alt or Shift', () => {
+    const { viewport, events } = setup(() => true);
+    const right = pointer('pointerdown', 10);
+    Object.defineProperty(right, 'button', { value: 2 });
+    viewport.dispatchEvent(right);
+    for (const keys of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) viewport.dispatchEvent(pointer('pointerdown', 10, 10, keys));
+    viewport.dispatchEvent(pointer('pointerdown', 10));
+    expect(events.map((e) => [e.type, e.primary])).toEqual([['down', false], ['down', false], ['down', false], ['down', false], ['down', false], ['down', true]]);
   });
 
   it('a press with Ctrl, Cmd or Shift is never a grab, also on the object: it is a box (brief function 14)', () => {

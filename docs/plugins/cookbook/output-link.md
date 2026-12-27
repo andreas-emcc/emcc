@@ -36,10 +36,13 @@ As for an input link, with direction `out` and the two settings an output link n
 When the link worker starts an output link, it offers the link's channel; when the link goes, it withdraws it. Name the channel from the link's stable id, so that a rename keeps it for the senders that chose it:
 
 ```java
+// The template's TransportMsg (transport/TransportMsg.java) gets one more record for what the channel hands over:
+record FromChannel(String linkId, ChannelItem item) implements TransportMsg {}
+
 ChannelRef ref = context.channels().offer(
     ChannelSpec.of("out-" + link.id(), link.name(), "acme-feed")   // the channel's link name, display name, output type
         .can(ChannelCapability.DELETE),                             // only if your protocol can say "gone"
-    self, item -> new LinkMsg.FromChannel(link.id(), item));        // each ChannelItem, with its link, to this worker
+    self, item -> new TransportMsg.FromChannel(link.id(), item));        // each ChannelItem, with its link, to this worker
 r.channel = ref;
 
 // when the link goes:
@@ -53,7 +56,7 @@ r.channel.withdraw();
 ECore keeps one inbox per channel with the latest item per object, and hands the items to your worker one at a time:
 
 ```java
-case LinkMsg.FromChannel m -> {
+case TransportMsg.FromChannel m -> {
   Running r = byId.get(m.linkId());                        // the worker's links, by their stable id
   if (r == null || r.task == null) {
     return;                                                // the link went: nothing to send to

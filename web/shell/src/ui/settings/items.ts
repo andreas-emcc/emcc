@@ -39,24 +39,8 @@ export function asObject(value: Json | undefined): JsonObject | null {
   return value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : null;
 }
 
-/**
- * The items' schema as the side form shows it (CR-0047 F3): without the property the list's `item.id`
- * names, which is for the plugin, not for people. The form keeps its value, so a saved item's id goes
- * back unchanged.
- */
-export function itemFormSchema(list: SettingsSchema): SettingsSchema | undefined {
-  const items = list.items;
-  const id = list['x-emc2']?.item?.id;
-  if (items === undefined || id === undefined || items.properties?.[id] === undefined) return items;
-  const properties = Object.fromEntries(Object.entries(items.properties).filter(([key]) => key !== id));
-  const required = Array.isArray(items.required) ? (items.required as unknown[]).filter((k) => k !== id) : undefined;
-  const ext = items['x-emc2'];
-  const groups = ext?.groups?.map((g) => ({ ...g, properties: g.properties.filter((k) => k !== id) }));
-  return {
-    ...items, properties, ...(required === undefined ? {} : { required }),
-    ...(ext === undefined || groups === undefined ? {} : { 'x-emc2': { ...ext, groups } }),
-  };
-}
+/** The items' schema as an item's form shows it: in `schema.ts`, where nested lists use it too. */
+export { itemFormSchema } from './schema.ts';
 
 /** A new item (CR-0047 F3): the form's empty value, with a new `uuidv7()` where the list declares `item.id`. */
 export function newItem(list: SettingsSchema, empty: Json, makeId: () => string): Json {

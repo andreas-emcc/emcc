@@ -47,4 +47,17 @@ class InlineScriptHashesTest {
     Files.setLastModifiedTime(index, FileTime.from(Instant.parse("2026-10-08T10:00:05Z")));
     assertThat(hashes.sources()).as("a new build").containsExactly(EMPTY_MAP_HASH);
   }
+
+  /** SDK 1.14.0 (ADR-0072 point 1): the window page's import map is allowed too; the same hash once. */
+  @Test
+  void coversTheWindowPageToo(@TempDir Path webRoot) throws IOException {
+    InlineScriptHashes hashes = new InlineScriptHashes(webRoot.toString());
+    Files.writeString(webRoot.resolve("index.html"), "<script type=\"importmap\">" + MAP + "</script>");
+    Files.writeString(webRoot.resolve("window.html"), "<script type=\"importmap\">" + MAP + "</script>");
+    assertThat(hashes.sources()).as("the same map in both pages").containsExactly(MAP_HASH);
+
+    Files.writeString(webRoot.resolve("window.html"), "<script type=\"importmap\">" + EMPTY_MAP + "</script>");
+    Files.setLastModifiedTime(webRoot.resolve("window.html"), FileTime.from(Instant.parse("2026-12-13T10:00:00Z")));
+    assertThat(hashes.sources()).containsExactly(MAP_HASH, EMPTY_MAP_HASH);
+  }
 }

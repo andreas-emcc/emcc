@@ -4,6 +4,7 @@ import type { Settings } from '@emc2/plugin-sdk';
 import { createFakeContext, createFakeUser } from '@emc2/plugin-sdk/testing';
 import manifest from '../../plugin.json' with { type: 'json' };
 import plugin from '../src/index.tsx';
+import { StreamLoader } from '../src/player.ts';
 
 // A player that records what was done to it and lets a test say what happened.
 interface FakePlayer {
@@ -59,9 +60,17 @@ const row = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** Answers `GET .../streams` with what `list.current` holds. */
+/** Answers `GET .../streams` with what `list.current` holds, and `GET .../vehicle-links` with `vehicles.current` (M12's F5). */
 const list: { current: unknown; status: number } = { current: [], status: 200 };
-const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify(list.current), { status: list.status })));
+const vehicles: { current: unknown; status: number } = { current: [], status: 200 };
+const fetchMock = vi.fn((url: string) => {
+  const from = url.endsWith('vehicle-links') ? vehicles : list;
+  return Promise.resolve(new Response(JSON.stringify(from.current), { status: from.status }));
+});
+
+/** The reads of `GET .../streams` so far: the panel reads the vehicle links beside them. */
+const streamCalls = () => fetchMock.mock.calls.filter((c) => c[0].endsWith('/streams')).length;
+const vehicleCalls = () => fetchMock.mock.calls.filter((c) => c[0].endsWith('/vehicle-links')).length;
 
 /** One configured link: the list is read only while there is one. */
 const ONE_LINK = { links: [{ id: 'fmv-link-1', name: 'FMV link 1', port: 14600 }] };
@@ -93,6 +102,8 @@ beforeEach(() => {
   fetchMock.mockClear();
   list.current = [];
   list.status = 200;
+  vehicles.current = [];
+  vehicles.status = 200;
   players.length = 0;
 });
 
@@ -130,11 +141,11 @@ describe('the panel (criterion 15)', () => {
   it('reads the list from its own server part, again every 2 s while it is shown', async () => {
     const { ctx } = await shown();
     expect(fetchMock).toHaveBeenCalledWith(`${ctx.serverBase}streams`);
-    const first = fetchMock.mock.calls.length;
+    const first = streamCalls();
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(fetchMock.mock.calls.length).toBe(first + 1);
+    expect(streamCalls()).toBe(first + 1);
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(fetchMock.mock.calls.length).toBe(first + 2);
+    expect(streamCalls()).toBe(first + 2);
   });
 
   it('asks nothing on a page with no panel and no window: the overlay alone does not read the list', async () => {
@@ -154,7 +165,7 @@ describe('the panel (criterion 15)', () => {
     panel.unmount();
     const before = fetchMock.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(fetchMock.mock.calls.length).toBe(before + 2);
+    expect(fetchMock.mock.calls.length).toBe(before + 2); // the streams only: the vehicle links are the panel's
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     const closed = fetchMock.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -170,21 +181,21 @@ describe('the panel (criterion 15)', () => {
       </>,
     );
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(streamCalls()).toBe(0);
     expect(screen.getByText('No FMV streams. An admin adds links in Settings › FMV.')).toBeDefined();
     list.current = [row()];
     act(() => {
       a.ctx.changeSettings(ONE_LINK);
     });
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(streamCalls()).toBe(1);
     expect(screen.getAllByRole('option')).toHaveLength(1);
     act(() => {
       a.ctx.changeSettings({ links: [] });
     });
-    const removed = fetchMock.mock.calls.length;
+    const removed = streamCalls();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(fetchMock.mock.calls.length).toBe(removed);
+    expect(streamCalls()).toBe(removed);
     expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 
@@ -211,12 +222,13 @@ describe('the panel (criterion 15)', () => {
       report?.([{ isIntersecting: true }]);
     });
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(streamCalls()).toBe(2);
+    expect(vehicleCalls()).toBe(2);
     act(() => {
       report?.([{ isIntersecting: false }]);
     });
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('says when the list could not be read and keeps the last one', async () => {
@@ -248,7 +260,7 @@ describe('the panel (criterion 15)', () => {
       row({ link: 'a', name: 'A live', state: 'live' }),
       row({ link: 'b', name: 'B stale', state: 'stale' }),
       row({ link: 'c', name: 'C waiting', state: 'waiting', format: 'MPEG-2 → H.264', message: 'Waiting for a conversion slot' }),
-      row({ link: 'd', name: 'D no converter', state: 'not-playable', format: 'MPEG-2 → H.264', message: 'No converter installed' }),
+      row({ link: 'd', name: 'D no converter', state: 'not-playable', format: 'MPEG-2 → H.264', message: 'Converter unavailable: no converter installed' }),
       row({ link: 'e', name: 'E failed', state: 'not-playable', format: 'MPEG-2 → H.264', message: 'Conversion failed: crashed' }),
       row({ link: 'f', name: 'F stopped', state: 'stopped', stream: undefined, message: 'The link is switched off' }),
       row({ link: 'g', name: 'G down', state: 'stopped', stream: undefined }),
@@ -260,162 +272,191 @@ describe('the panel (criterion 15)', () => {
       'Watch',
       'Watch',
       'Waiting for a conversion slot',
-      'No converter installed',
+      'Converter unavailable: no converter installed',
       'Conversion failed: crashed',
       'The link is switched off',
       'The link is stopped',
     ]);
-    expect(screen.getByText('No converter installed')).toBeDefined();
+    expect(screen.getByText('Converter unavailable: no converter installed')).toBeDefined();
     expect(screen.getByText('Conversion failed: crashed')).toBeDefined();
   });
 });
 
-describe('the pop-out (M10 F7, criterion 51)', () => {
-  /** A pop-up of the same origin: its own document, closable, with `pagehide`. */
-  function fakePopup() {
-    const doc = document.implementation.createHTMLDocument('');
-    const events = new EventTarget();
-    const win = {
-      document: doc,
-      closed: false,
-      close: vi.fn(() => {
-        win.closed = true;
-      }),
-      addEventListener: events.addEventListener.bind(events),
-      removeEventListener: events.removeEventListener.bind(events),
-      dispatchEvent: events.dispatchEvent.bind(events),
-    };
-    return win;
-  }
-  const stream = { id: 'captured' };
-  let popup: ReturnType<typeof fakePopup> | null;
-  const open = vi.fn<(url?: string, name?: string, features?: string) => Window | null>(() => popup as unknown as Window | null);
+const vehicle = (over: Record<string, unknown> = {}) => ({
+  id: '0193a1f2-7c4e-7d10-9a3b-0000000000a1',
+  name: 'Hawk 1',
+  port: 5600,
+  state: 'rendering',
+  detail: 'Rendering Hawk 1 640 × 360 25 to 127.0.0.1:5600',
+  source: 'mavlink',
+  ...over,
+});
 
-  beforeEach(() => {
-    popup = fakePopup();
-    open.mockClear();
-    vi.stubGlobal('open', open);
-    Object.defineProperty(HTMLMediaElement.prototype, 'captureStream', { configurable: true, value: vi.fn(() => stream) });
-    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: vi.fn(() => Promise.resolve()) });
-    document.documentElement.setAttribute('data-theme', 'dark');
-    const sheet = document.createElement('style');
-    sheet.id = 'shell-look';
-    sheet.textContent = '.emc2-shell { color: red; }';
-    document.head.appendChild(sheet);
-  });
-
-  afterEach(() => {
-    Reflect.deleteProperty(HTMLMediaElement.prototype, 'captureStream');
-    Reflect.deleteProperty(HTMLMediaElement.prototype, 'play');
-    document.documentElement.removeAttribute('data-theme');
-    document.getElementById('shell-look')?.remove();
-  });
-
-  async function watching() {
-    list.current = [row()];
+describe('the vehicle links (M12 F5, function 66)', () => {
+  it('shows no group while there is no vehicle link', async () => {
     await shown();
+    expect(screen.queryByRole('heading', { name: 'Vehicle video' })).toBeNull();
+  });
+
+  it('reads GET /vehicle-links every 2 s while the panel is shown and a link is configured', async () => {
+    const a = await activated();
+    render(<a.Panel />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(fetchMock).toHaveBeenCalledWith(`${a.ctx.serverBase}vehicle-links`);
+    expect(vehicleCalls()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(vehicleCalls()).toBe(3);
+  });
+
+  it('asks nothing while no link is configured, so an idle panel keeps no login alive (AXQ A), and follows the links', async () => {
+    vehicles.current = [vehicle()];
+    const a = await activated(undefined, { links: [] });
+    render(<a.Panel />);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(vehicleCalls()).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled(); // not the streams either: nothing renews the login
+    expect(screen.queryByRole('heading', { name: 'Vehicle video' })).toBeNull();
+    act(() => {
+      a.ctx.changeSettings(ONE_LINK);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(vehicleCalls()).toBe(1);
+    expect(screen.getByRole('heading', { name: 'Vehicle video' })).toBeDefined();
+    act(() => {
+      a.ctx.changeSettings({ links: [] });
+    });
+    const removed = vehicleCalls();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(vehicleCalls()).toBe(removed);
+    expect(screen.queryByRole('heading', { name: 'Vehicle video' })).toBeNull(); // the last link's list is dropped
+  });
+
+  it('lists each vehicle link below the streams: its name, 127.0.0.1 and its port, the announcer and the chip', async () => {
+    list.current = [row()];
+    vehicles.current = [
+      vehicle(),
+      vehicle({ id: 'v2', name: 'Kite 2', port: 5601, state: 'waiting', detail: 'Waiting for a pose' }),
+      vehicle({ id: 'v3', name: 'Owl 3', port: 5600, state: 'refused', detail: 'port 5600 in use by Hawk 1 (vehicle)' }),
+      vehicle({ id: 'v4', name: 'Lark 4', port: 5604, state: 'stopped', detail: 'Above release limit' }),
+      { id: 'bad', name: 'No port', state: 'rendering' },
+    ];
+    await shown();
+    const group = screen.getByRole('heading', { name: 'Vehicle video' }).closest('section');
+    if (group === null) throw new Error('no group');
+    const rows = group.querySelectorAll('[role="option"]');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.textContent).toContain('Hawk 1');
+    expect(rows[0]?.textContent).toContain('127.0.0.1:5600 · announced by mavlink');
+    expect(rows[0]?.textContent).toContain('Rendering');
+    expect(rows[0]?.textContent).not.toContain('640');
+    expect(rows[1]?.textContent).toContain('Waiting for a pose');
+    expect(rows[2]?.textContent).toContain('Refused');
+    expect(rows[2]?.textContent).toContain('port 5600 in use by Hawk 1 (vehicle)');
+    expect(rows[3]?.textContent).toContain('Stopped');
+    expect(rows[3]?.textContent).toContain('Above release limit');
+    expect(screen.getAllByRole('option')).toHaveLength(5); // the stream's row above them
+  });
+
+  it('stops reading for good once the server answers 401 (the login has ended; the ITA\'s M12 T7), and says so', async () => {
+    vehicles.current = [vehicle()];
+    const a = await activated();
+    const { unmount } = render(<a.Panel />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(vehicleCalls()).toBe(1);
+    vehicles.status = 401;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(vehicleCalls()).toBe(2);
+    expect(screen.getByText('The vehicle links could not be read: Your login has ended. Log in again.')).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(vehicleCalls()).toBe(2); // not one more 401 every 2 s
+    unmount();
+    render(<a.Panel />); // shown again: still nothing asked
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(vehicleCalls()).toBe(2);
+  });
+
+  it('goes on reading after another failed answer', async () => {
+    vehicles.current = [vehicle()];
+    await shown();
+    vehicles.status = 500;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText('The vehicle links could not be read: The server answered 500')).toBeDefined();
+    vehicles.status = 200;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.queryByText(/The vehicle links could not be read/)).toBeNull();
+  });
+
+  it('stops the streams\' reading at a 401 as well', async () => {
+    await shown();
+    const before = streamCalls();
+    list.status = 401;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(streamCalls()).toBe(before + 1);
+    expect(screen.getByText('The list of streams could not be read: Your login has ended. Log in again.')).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(streamCalls()).toBe(before + 1);
+  });
+
+  it('drops the group when the last vehicle link goes', async () => {
+    vehicles.current = [vehicle()];
+    await shown();
+    expect(screen.getByRole('heading', { name: 'Vehicle video' })).toBeDefined();
+    vehicles.current = [];
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.queryByRole('heading', { name: 'Vehicle video' })).toBeNull();
+  });
+});
+
+describe('Pop out from the floating window (M12 F3, function 56, criterion 90)', () => {
+  async function watching(over: Record<string, unknown> = {}) {
+    list.current = [row(over)];
+    const a = await shown();
     fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
     expect(players).toHaveLength(1);
+    return a;
   }
 
-  const mainVideo = () => screen.getByRole('dialog').querySelector('video');
-
-  it('shows the playing video in a window of the same origin with the theme kept, its title the stream, and no second stream request', async () => {
-    await watching();
+  it('opens the view video keyed by the link, with the link as its parameter and the stream as its title, and closes the floating window', async () => {
+    const { ctx } = await watching();
     fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    expect(open).toHaveBeenCalledTimes(1);
-    const [url, name, features] = open.mock.calls[0] ?? [];
-    expect(url).toBe(''); // about:blank: the opener's origin, nothing loaded
-    expect(name).toBe('emcc-fmv-fmv-link-1');
-    expect(String(features)).toContain('popup');
-    expect(String(features)).not.toContain('noopener'); // this window renders into it
-    const doc = (popup as ReturnType<typeof fakePopup>).document;
-    expect(doc.title).toBe('emcc FMV: MQ-9 Reaper');
-    expect(doc.documentElement.getAttribute('data-theme')).toBe('dark');
-    expect(doc.head.querySelector('#shell-look')?.textContent).toContain('.emc2-shell');
-    const copy = doc.querySelector<HTMLVideoElement>('.fmv-popout video');
-    expect(copy).not.toBeNull();
-    expect(copy?.srcObject).toBe(stream); // a copy of the playing element
-    expect(doc.querySelector('.fmv-popout')?.textContent).toContain('UNCLASSIFIED');
-    // the stream stays this window's: one player, the element still here, playing, unseen
-    expect(players).toHaveLength(1);
-    expect(players[0]?.destroyed).toBe(false);
-    expect(mainVideo()?.className).toContain('fmv-window-video-away');
-    expect(screen.getByText('The video plays in its own window.')).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(ctx.windowOpens).toHaveLength(1);
+    expect(ctx.windowOpens[0]).toMatchObject({ viewId: 'video', options: { key: 'video-fmv-link-1', params: { link: 'fmv-link-1' }, title: 'MQ-9 Reaper' }, result: 'opened' });
+    expect(screen.queryByRole('dialog')).toBeNull(); // the floating window closed
+    expect(players[0]?.destroyed).toBe(true); // its player stopped: its viewer freed
   });
 
-  it('brings the video back when the pop-out is closed, by its pagehide or found closed', async () => {
-    await watching();
+  it('closes the floating window on focused too, and opens nothing more: one video window per link', async () => {
+    const { ctx } = await watching();
     fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    act(() => {
-      (popup as ReturnType<typeof fakePopup>).closed = true;
-      (popup as ReturnType<typeof fakePopup>).dispatchEvent(new Event('pagehide'));
-    });
-    expect(screen.queryByText('The video plays in its own window.')).toBeNull();
-    expect(mainVideo()?.className).not.toContain('away');
-    expect(screen.getByRole('button', { name: 'Pop out' })).toBeDefined();
-
-    const again = fakePopup(); // again, closed without a pagehide
-    popup = again;
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    again.closed = true;
-    await act(() => vi.advanceTimersByTimeAsync(600));
-    expect(mainVideo()?.className).not.toContain('away');
-    expect(players).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(ctx.windowOpens.map((o) => o.result)).toEqual(['opened', 'focused']);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('closes the pop-out when the main window is closed or reloaded (pagehide), or the video window is closed', async () => {
-    await watching();
+  it('stays and says so when the browser blocks the window', async () => {
+    const { ctx } = await watching();
+    ctx.setWindowOpenResult('video-fmv-link-1', 'blocked');
     fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    const first = popup as ReturnType<typeof fakePopup>;
-    act(() => {
-      window.dispatchEvent(new Event('pagehide'));
-    });
-    expect(first.close).toHaveBeenCalled();
-
-    const second = fakePopup();
-    popup = second;
-    fireEvent.click(screen.getByRole('button', { name: 'Bring back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    fireEvent.click(screen.getByRole('button', { name: /close/i }));
-    expect(second.close).toHaveBeenCalled();
-    expect(players[0]?.destroyed).toBe(true);
-  });
-
-  it('brings the video back with Bring back, closing the pop-out', async () => {
-    await watching();
-    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Bring back' }));
-    expect((popup as ReturnType<typeof fakePopup>).close).toHaveBeenCalled();
-    expect(mainVideo()?.className).not.toContain('away');
-  });
-
-  it('leaves the video where it was and says so when the browser blocks the pop-up', async () => {
-    popup = null;
-    await watching();
-    fireEvent.click(screen.getByRole('button', { name: 'Pop out' }));
-    expect(screen.getByRole('alert').textContent).toBe('The browser blocked the pop-out window; allow pop-ups for emcc');
-    expect(mainVideo()?.className).not.toContain('away');
-    expect(players).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole('alert').textContent).toBe('The browser blocked the window; allow pop-ups for emcc.');
+    expect(screen.getByRole('dialog')).toBeDefined();
     expect(players[0]?.destroyed).toBe(false);
   });
 
-  it('offers no pop-out where the browser cannot copy a video, nor for a stream that does not play', async () => {
-    Reflect.deleteProperty(HTMLMediaElement.prototype, 'captureStream');
-    await watching();
-    const button = screen.getByRole('button', { name: 'Pop out' });
-    expect(button.hasAttribute('disabled')).toBe(true);
-    expect(button.getAttribute('title')).toBe('This browser cannot pop out the video');
-    cleanup();
-    Object.defineProperty(HTMLMediaElement.prototype, 'captureStream', { configurable: true, value: vi.fn(() => stream) });
+  it('offers no Pop out for a stream that does not play here', async () => {
     vi.stubGlobal('MediaSource', { isTypeSupported: () => false });
-    list.current = [row({ format: 'H.265', h265: true })]; // a window that plays nothing here
+    await shown();
+    list.current = [row({ format: 'H.265', h265: true })];
+    cleanup();
     await shown();
     fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
     expect(screen.getByRole('button', { name: 'Pop out' }).hasAttribute('disabled')).toBe(true);
   });
 });
-
 describe('the window (criteria 16 and 17)', () => {
   it('opens per stream, several at once, with its classification, and plays the stream from the server part', async () => {
     list.current = [row(), row({ link: 'l2', name: 'FMV link 2', title: 'Another', stream: 'fmv-link-2', label: 'SECRET' })];
@@ -503,23 +544,39 @@ describe('the window (criteria 16 and 17)', () => {
     expect(players).toHaveLength(1);
   });
 
-  const failWith = async (code: number) => {
+  const failWith = async (code: number, retryAfter?: number) => {
     list.current = [row()];
     await shown();
     fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
     await act(() => {
-      players[0]?.handlers.get('error')?.('NetworkError', 'HttpStatusCodeInvalid', { code, msg: 'x' });
+      players[0]?.handlers.get('error')?.('NetworkError', 'HttpStatusCodeInvalid', { code, msg: 'x', ...(retryAfter === undefined ? {} : { retryAfter }) });
       return vi.advanceTimersByTimeAsync(0);
     });
   };
 
-  it('says "Too many viewers" for a 503 and tries again after 2 s', async () => {
-    await failWith(503);
-    expect(screen.getByText('Too many viewers. Trying again.')).toBeDefined();
+  it('says "Server busy" for a 503 and tries again after its Retry-After, not before (the owner, 2026-12-20)', async () => {
+    await failWith(503, 7);
+    expect(screen.getByText('Server busy')).toBeDefined();
     expect(players).toHaveLength(1);
     expect(players[0]?.destroyed).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(6999));
+    expect(players).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(players).toHaveLength(2);
+  });
+
+  it('tries a 503 without a Retry-After again after 2 s', async () => {
+    await failWith(503);
+    expect(screen.getByText('Server busy')).toBeDefined();
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(players).toHaveLength(2);
+  });
+
+  it('plays the stream through its own loader, which reads a 503\'s Retry-After', async () => {
+    list.current = [row()];
+    await shown();
+    fireEvent.click(screen.getByRole('button', { name: 'Watch' }));
+    expect(players[0]?.config['customLoader']).toBe(StreamLoader);
   });
 
   it('says "You may not watch this stream" for a 403 and does not try again', async () => {

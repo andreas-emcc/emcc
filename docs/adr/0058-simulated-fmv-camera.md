@@ -1,9 +1,9 @@
 # ADR-0058: A simulated FMV camera, rendered by ECore and sent as STANAG 4609
 
-- Status: Accepted (owner, WL A, 2026-11-15; proposed by the ACA the same day, after spike S10). **Point 2's destination amended in place by the owner** (owner, 2026-11-24, in the ACA's session, after M10's F2 (AFJ A)): a `udp` output link with a port and no address sends to 127.0.0.1
+- Status: Accepted (owner, WL A, 2026-11-15; proposed by the ACA the same day, after spike S10). **Point 2's destination amended in place by the owner** (owner, 2026-11-24, in the ACA's session, after M10's F2 (AFJ A)): a `udp` output link with a port and no address sends to 127.0.0.1. **Point 2 amended in place again by the owner** (AUH A, 2026-12-12, through the MCA; for M12): a vehicle's video link, which `fmv` makes itself from a channel `mavlink` sends to, to 127.0.0.1 only
 - Date: 2026-11-15
 - Deciders: Owner (advised by the ACA)
-- Extends: ADR-0040 (the simulator), ADR-0048 (sensor outputs), ADR-0057 (FMV in, the stream channel, ECore's conversion service), ADR-0049 (plugin folders)
+- Extends: ADR-0040 (the simulator), ADR-0048 (sensor outputs), ADR-0057 (FMV in, the stream channel, ECore's conversion service), ADR-0049 (plugin folders); with point 2's amendment of 2026-12-12, ADR-0069 (the `mavlink` plugin)
 
 ## Context
 The owner wants a **simulated UAV with full motion video** (2026-11-14):
@@ -48,9 +48,18 @@ Plugins create no threads (`CLAUDE.md` section 4). Real-time rendering at 25 fra
    - **One way into emcc:** emcc's own FMV panel sees a simulated camera as it sees a real one, by an input link that listens to that stream, for example on loopback (ADR-0057). There is no second path into the panel.
    - **Pacing:** the link sends paced datagrams. S10 lost whole keyframes to an unpaced burst.
    - **Its destination** (ADR-0036 points 3 and 4):
-     - it comes only from an admin's settings: an address and a port, and for multicast a network interface the admin names;
+     - it comes only from an admin's settings: an address and a port, and for multicast a network interface the admin names (except a vehicle link's port, in the amendment of 2026-12-12 below);
      - **a new link has no destination and sends nothing until an admin sets one** (a port with no address: see the amendment below), so sending to the network is always an admin's choice;
      - **amended (owner, 2026-11-24, in the ACA's session, after M10's F2 (AFJ A)): an empty address means this machine.** A `udp` link with a port and no address sends to **127.0.0.1** at that port, and its hint and status say so. Loopback never leaves the machine, so sending to the network stays an admin's choice, and no host is declared beyond the link (ADR-0036 point 7). A link without a port, and a multicast link without a group or an interface, still has no destination and sends nothing. The release limit below applies as before;
+     - **amended (owner AUH A, 2026-12-12, through the MCA; for M12): a vehicle's video link.** `fmv` also runs output links it makes itself, one for each vehicle whose controller shows the camera's video on this machine, such as QGroundControl through `mavlink` (ADR-0069). It saves the admin an output link for each vehicle's camera:
+       - **the announcement:** `fmv` declares the channel kind `fmv.vehicle-video` and offers one channel that takes it. That channel belongs to no output link and sends nothing out of emcc, so ADR-0037 point 8's limit does not apply to it. `mavlink` sends to it one item per vehicle whose camera is on and whose `videoUri` names a port on this machine: a bare port, or a URI whose host is `0.0.0.0`, `127.0.0.1` or `localhost`. The item carries the vehicle's settings id, its name, the port and the vehicle's security label, and ECore checks its schema and size at `send`. A `videoUri` that names another host is not announced: a controller on another computer still needs an output link made by an admin;
+       - **its destination is always 127.0.0.1,** fixed in `fmv`. Only the port comes from the item, 1024 to 65535 by the kind's schema. The port is an admin's choice, made in `mavlink`'s settings, and loopback never leaves the machine, so sending to the network stays an admin's choice. No host is taken from a message (ADR-0030 point 2 stands), and no host is declared beyond the link (ADR-0036 point 7);
+       - **kept in memory only:** the link is not in `fmv`'s settings, its settings export or an upgrade. After a restart it is made again from the next announcement. `fmv`'s status, its panel and the Monitor list it as a vehicle link, with the vehicle's name, the port and the plugin that announced it;
+       - **its life:** `mavlink` repeats each announcement at least every 10 s, and withdraws it when the camera is turned off, its `videoUri` is cleared, or the vehicle or its link is removed. `fmv` stops a vehicle link when it is withdrawn, or when no announcement came for 30 s, as after `mavlink` stops;
+       - **its channel:** each vehicle link offers a pose channel, as an admin's link does (the `fmv` brief, 10.1 point 5). Its link name is made from the vehicle's settings id, so a `uav-simulation` camera that has the link as its output keeps it across restarts. **That camera, Controlled, on the vehicle, is still set by hand** (AUH A);
+       - **what it sends** is what an admin's `udp` link with a port and no address sends, with that link's defaults. Its release limit is the server's default label's classification, as a new link's (ADR-0037 point 8): a camera whose track's label is above it is not sent, and the link counts it;
+       - **refused, with the reason in `fmv`'s status:** a port that an enabled admin's link or another vehicle link already sends to on loopback, and links beyond `fmv`'s limit for vehicle links (the `fmv` brief sets it). The links render within `fmv`'s limit of cameras rendering at once, as an admin's links do;
+       - **`mavlink` also knows `fmv`,** through this kind only (extends ADR-0069 point 1). Without `fmv`'s channel it announces nothing and flies as before. Plugins are trusted (ADR-0003): `fmv` takes the items of any plugin that sends to the kind, so a plugin can aim the video at any loopback port from 1024 up. The port-in-use refusal and the SRA's review cover it;
      - the `fmv` manifest declares the connection, and `internet` when the destination may be an internet host.
    - **Its release limit** (ADR-0037 point 8): the link's highest classification limits what goes out, as for every output link. A camera whose track's label is above it is not sent, and the link counts it.
 3. **ECore renders and encodes, in a rendering service next to ADR-0057's conversion service.**
@@ -106,3 +115,10 @@ Plugins create no threads (`CLAUDE.md` section 4). Real-time rendering at 25 fra
 - **UDA:** a manual section on the camera.
 - **SRA:** the WMS cache, and the rendering service's resource limits.
 - **Planning:** **M9** (owner, 2026-11-15), after M8's `fmv` plugin, stream channel and conversion service, which it builds on.
+- **Point 2's vehicle link** (owner AUH A, 2026-12-12; M12, `docs/architecture/m12-plan.md` point 14). No SDK or data model change: declared kinds and `channels().watch` exist since SDK 1.9.0.
+  - **PDA:** the `fmv` brief (the kind's schema, the vehicle links, their limit, status and channel) and the `mavlink` brief (the announcement, its repeat and withdrawal).
+  - **PCA-fmv:** the kind, its channel and the vehicle links.
+  - **PCA-mavlink:** the announcements.
+  - **ITA:** a vehicle's camera turned on makes the link to its port and its pose channel; turning it off, or stopping `mavlink`, stops it; a port already in use is refused.
+  - **UDA:** the Administrators Manual: a vehicle's video without an output link of the admin's.
+  - **SRA:** the kind's items as untrusted input (the port, flooding), and loopback only.

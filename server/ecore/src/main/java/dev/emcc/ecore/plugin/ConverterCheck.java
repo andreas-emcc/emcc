@@ -6,11 +6,16 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -23,6 +28,13 @@ import org.jspecify.annotations.Nullable;
  * <p>SDK 1.9.0 (CR-0050 point 1, the MCA's B4; M9 C10): an encoder needs besides {@code h264_mf} the {@code rawvideo}
  * demuxer and decoder, the {@code h264} muxer and the {@code h264_metadata} bitstream filter. What it lacks of these
  * makes only encoders unavailable ({@link Result#encoderProblem}): an older converter still converts MPEG-2.
+ *
+ * <p>CR-0066 point 3 (M12 C8, Linux): the H.264 encoder is the first of {@link Encoder}'s that the converter has:
+ * {@code h264_mf} (Windows' own, the Windows release's), {@code libopenh264} (Cisco's OpenH264, the Linux release's; not
+ * while {@code emc2.conversions.openh264} is off) or {@code libx264} (an admin's own, possibly GPL, ffmpeg). A converter
+ * whose folder has a {@code BUILD.txt} naming Cisco's library and its SHA-256, as the Linux release's has, runs only when
+ * that file is there with that SHA-256 and the setting is on (owner, in the CDA's session, 2026-12-20): it would not start
+ * without it, and must not load another. An admin's own ffmpeg without such a file is not checked by hash.
  */
 final class ConverterCheck {
 
@@ -30,9 +42,43 @@ final class ConverterCheck {
 
   /**
    * What the check found: the converter's version line, what conversions miss and what encoders miss ({@code null}:
-   * nothing). An encoder also needs what a conversion needs of {@code h264_mf}, so a missing {@code h264_mf} is both.
+   * nothing). An encoder also needs what a conversion needs of the H.264 encoder, so a missing one is both. {@code
+   * encoder} is the H.264 encoder chosen ({@code null}: none, or the converter did not run).
    */
-  record Result(String version, @Nullable String problem, @Nullable String encoderProblem) {}
+  record Result(String version, @Nullable String problem, @Nullable String encoderProblem, @Nullable Encoder encoder) {
+
+    /** The credit Cisco's licence asks for where its library is used (CR-0066 point 4c), or {@code null}. */
+    @Nullable String credit() {
+      return encoder == Encoder.LIBOPENH264 ? OPENH264_CREDIT : null;
+    }
+  }
+
+  /** The H.264 encoders ECore drives, in the order it chooses them (CR-0066 point 3). */
+  enum Encoder {
+    H264_MF("h264_mf"), LIBOPENH264("libopenh264"), LIBX264("libx264");
+
+    /** Its name in ffmpeg's {@code -c:v} and {@code -encoders}. */
+    final String ffmpegName;
+
+    Encoder(String ffmpegName) {
+      this.ffmpegName = ffmpegName;
+    }
+  }
+
+  /** Cisco's credit, word for word (CR-0066 point 4c). */
+  static final String OPENH264_CREDIT = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
+
+  /** The release's file beside its converter that names Cisco's library, and the most of it that is read. */
+  static final String BUILD_TXT = "BUILD.txt";
+  private static final int BUILD_TXT_MAX = 64 * 1024;
+  private static final Pattern SONAME = Pattern.compile("(?m)^\\s+(libopenh264\\.so\\.[0-9]+)\\s*$");
+  private static final Pattern SHA256 = Pattern.compile("(?m)^SHA-256 of the unpacked library[^:\\n]*:\\s*([0-9a-fA-F]{64})\\s*$");
+
+  /** How {@link #firstLine} begins for a converter the system could not start, e.g. for a missing library. */
+  private static final String CANNOT_START = "cannot start: ";
+
+  /** Cisco's library as a release's {@code BUILD.txt} names it: its file beside the converter, and its SHA-256. */
+  record Library(Path file, String sha256) {}
 
   /** Runs one command and gives its whole output (stdout and stderr), or throws. Tests give their own. */
   @FunctionalInterface
@@ -42,15 +88,36 @@ final class ConverterCheck {
 
   private ConverterCheck() {}
 
+  /** With Cisco's OpenH264 allowed. */
   static Result check(Path ffmpeg, Runner runner) {
+    return check(ffmpeg, true, runner);
+  }
+
+  /** @param openh264 {@code emc2.conversions.openh264}: whether Cisco's OpenH264 may be used */
+  static Result check(Path ffmpeg, boolean openh264, Runner runner) {
     String exe = ffmpeg.toAbsolutePath().toString();
+    Library library = library(ffmpeg);
+    String refused = library == null ? null : libraryProblem(library, openh264);
+    if (refused != null) {
+      return new Result("", refused, refused, null);
+    }
     try {
       String version = firstLine(runner.run(List.of(exe, "-hide_banner", "-version")));
       List<String> missing = new ArrayList<>();
       List<String> encoderMissing = new ArrayList<>();
-      if (!listed(runner.run(List.of(exe, "-hide_banner", "-encoders")), "h264_mf", null)) {
-        missing.add("the h264_mf encoder");
-        encoderMissing.add("the h264_mf encoder");
+      String encoders = runner.run(List.of(exe, "-hide_banner", "-encoders"));
+      Encoder encoder = null;
+      for (Encoder e : Encoder.values()) {
+        if ((e != Encoder.LIBOPENH264 || openh264) && listed(encoders, e.ffmpegName, null)) {
+          encoder = e;
+          break;
+        }
+      }
+      if (encoder == null) {
+        String none = "H.264 encoder (h264_mf, libopenh264" + (openh264 ? "" : ", which emc2.conversions.openh264=false turns off,")
+            + " or libx264)";
+        missing.add(none);
+        encoderMissing.add(none);
       }
       String decoders = runner.run(List.of(exe, "-hide_banner", "-decoders"));
       if (!listed(decoders, "mpeg2video", null)) {
@@ -76,13 +143,70 @@ final class ConverterCheck {
         encoderMissing.add("the h264_metadata bitstream filter");
       }
       return new Result(version, missing.isEmpty() ? null : "the converter " + exe + " has no " + String.join(", no ", missing),
-          encoderMissing.isEmpty() ? null : "the converter " + exe + " has no " + String.join(", no ", encoderMissing));
+          encoderMissing.isEmpty() ? null : "the converter " + exe + " has no " + String.join(", no ", encoderMissing), encoder);
     } catch (IOException | RuntimeException e) {
       String blocked = blocked(exe, e);
+      String message = ConversionHub.printable(String.valueOf(e.getMessage()));
       String problem = blocked != null ? blocked
-          : "the converter " + exe + " did not answer: " + ConversionHub.printable(String.valueOf(e.getMessage()));
-      return new Result("", problem, problem);
+          : message.startsWith(CANNOT_START) ? "the converter " + exe + " " + message
+          : "the converter " + exe + " did not answer: " + message;
+      return new Result("", problem, problem, null);
     }
+  }
+
+  /** Cisco's library as the converter's {@code BUILD.txt} names it, or {@code null}: no such file, or it names none. */
+  static @Nullable Library library(Path ffmpeg) {
+    Path build = ffmpeg.toAbsolutePath().resolveSibling(BUILD_TXT);
+    if (!Files.isRegularFile(build)) {
+      return null;
+    }
+    String text;
+    try (InputStream in = Files.newInputStream(build)) {
+      text = new String(in.readNBytes(BUILD_TXT_MAX), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      return null; // as for an own ffmpeg: the converter's own start then says what is wrong
+    }
+    Matcher soname = SONAME.matcher(text);
+    Matcher sum = SHA256.matcher(text);
+    return soname.find() && sum.find()
+        ? new Library(build.resolveSibling(soname.group(1)), sum.group(1).toLowerCase(Locale.ROOT)) : null;
+  }
+
+  /** Why the release's converter may not run for Cisco's library, or {@code null}: it is there, the right one, and allowed. */
+  static @Nullable String libraryProblem(Library library, boolean openh264) {
+    if (!openh264) {
+      return "Cisco's OpenH264 is turned off (emc2.conversions.openh264=false), and the converter needs it";
+    }
+    if (!Files.isRegularFile(library.file())) {
+      return "Cisco's OpenH264 library " + library.file() + " is not installed: run install-openh264.sh in emcc's folder, "
+          + "then restart emcc (see " + library.file().resolveSibling(BUILD_TXT) + ")";
+    }
+    String sum;
+    try {
+      sum = sha256(library.file());
+    } catch (IOException e) {
+      return "Cisco's OpenH264 library " + library.file() + " could not be read: " + e.getClass().getSimpleName();
+    }
+    return sum.equals(library.sha256()) ? null
+        : "Cisco's OpenH264 library " + library.file() + " is not the one " + BUILD_TXT + " names (its SHA-256 differs): "
+            + "install it again with install-openh264.sh";
+  }
+
+  /** A file's SHA-256 in lower-case hex. */
+  static String sha256(Path file) throws IOException {
+    MessageDigest digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+    try (InputStream in = Files.newInputStream(file)) {
+      byte[] buffer = new byte[64 * 1024];
+      for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
+        digest.update(buffer, 0, n);
+      }
+    }
+    return HexFormat.of().formatHex(digest.digest());
   }
 
   /**
@@ -127,6 +251,9 @@ final class ConverterCheck {
 
   private static String firstLine(String text) {
     String first = text.strip().lines().findFirst().orElse("");
+    if (first.contains("error while loading shared libraries")) { // Linux's loader, exit 127 before ffmpeg runs (the MCA's B3)
+      throw new IllegalStateException(CANNOT_START + first);
+    }
     if (!first.toLowerCase(Locale.ROOT).startsWith("ffmpeg version")) {
       throw new IllegalStateException("not ffmpeg: " + first);
     }

@@ -21,7 +21,6 @@ import dev.emcc.plugins.fmv.ts.VideoSize;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.channel.ChannelId;
 import dev.emcc.sdk.channel.DeclaredItem;
-import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.testkit.FakeConversions.FakeEncoder;
@@ -55,16 +54,14 @@ class ModelsTest {
   static final String HELICOPTER = "10060100001102000000"; // air, military rotary wing
   static final String SHIP = "10063000001201000000"; // sea surface: no model
 
-  @TempDir Path terrain;
   @TempDir Path imagery;
 
   FakePluginContext ctx;
   long sequence;
 
   void start() {
-    ctx = Manifest.context().compute(8).folder("terrain", terrain).folder("imagery", imagery).build();
-    JsonObject kind = (JsonObject) ((JsonArray) Manifest.read().get("channelKinds")).get(0);
-    ctx.channels().declare("fmv.camera-pose", kind.getObject("payload"));
+    ctx = Manifest.context().compute(8).folder("imagery", imagery).build();
+    Manifest.declareKinds(ctx); // camera-pose and vehicle-video, as ECore declares them
     FmvPlugin plugin = new FmvPlugin(ctx::clock);
     plugin.init(ctx);
     plugin.start();

@@ -22,6 +22,8 @@ export * from './settings-form.ts';
 export * from './palettes.ts';
 export * from './fade.ts';
 export * from './stream.ts';
+export * from './windows.ts';
+export * from './position.ts';
 export * from './components/index.tsx';
 export type { Unsubscribe } from './events.ts';
 export { SDK_VERSION, SHARED_LIBRARIES, compatibleShared, satisfies } from './version.ts';

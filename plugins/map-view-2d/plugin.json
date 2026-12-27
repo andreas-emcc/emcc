@@ -2,7 +2,7 @@
   "id": "map-view-2d",
   "name": "2D map view",
   "version": "0.1.0",
-  "sdkVersion": "^1.9.0",
+  "sdkVersion": "^1.14.0",
   "kind": "map-view",
   "category": "map-and-symbols",
   "icon": "MapPin",
@@ -76,7 +76,7 @@
         "items": { "type": "number" },
         "minItems": 2,
         "maxItems": 2,
-        "x-emc2": { "hint": "Where the map starts: longitude, latitude (WGS84)" },
+        "x-emc2": { "kind": "position", "hint": "Where the map starts: longitude, latitude (WGS84)" },
         "default": [15, 62]
       },
       "initialZoom": {

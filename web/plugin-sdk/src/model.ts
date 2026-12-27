@@ -1,5 +1,5 @@
 /**
- * TypeScript types of the common data model 1.13.0 (`model/`, ADR-0007). Written by hand and checked
+ * TypeScript types of the common data model 1.14.0 (`model/`, ADR-0007). Written by hand and checked
  * against `model/examples/` by the SDK's contract test. Coordinates are always
  * **longitude, latitude**.
  *
@@ -143,6 +143,9 @@ export interface SecurityLabel {
 
 /** Any JSON value. Extension data is opaque to everyone but its owner and forwarded untouched. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+/** SDK 1.14.0 (CR-0068 part 1): a JSON object, e.g. a window's parameters. */
+export type JsonObject = { readonly [key: string]: JsonValue };
 
 /** Plugin id → that plugin's data. */
 export type Extensions = { readonly [pluginId: string]: { readonly [key: string]: JsonValue } };

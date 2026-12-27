@@ -54,10 +54,31 @@ The panel gives the data that was used, the number of areas that the green groun
 
 Notes under the result:
 
-- **The data used.** The viewshed uses the finest source of height data that exists at the observer's point: a GeoTIFF file with fine pixels, or DTED level 2, then 1, then 0. When that level would need more height cells than the administrator allows, a coarser level is used, and the panel says so.
+- **The data used.** The viewshed uses the finest source of height data that exists at the observer's point: a GeoTIFF file with fine pixels, DTED level 2, then 1, then 0, or, when an administrator has set one up, a **WMS** layer of heights (the line then reads, for example, *WMS 30 m, 21 tiles read*). When that level would need more height cells than the administrator allows, a coarser level is used, and the panel says so.
 - **Partly without data.** When some ground within the range has no height data, the panel says so. That ground is not drawn as visible.
+- **Partly without WMS heights.** The ground came from a WMS, and some of its tiles did not come in time: see [below](#partly-without-wms-heights).
 - **One at a time.** Each user can run one viewshed at a time. A second one is refused until the first has finished.
 - **Large areas.** When the green ground is very detailed, the server simplifies it, and the panel says that it did.
+
+### Partly without WMS heights
+
+An administrator can add a **WMS server** as a source of heights, beside the files: see [Terrain](05-20-terrain.md). The server's heights are fetched in squares, **tiles**, and the server keeps every tile it has fetched. A viewshed over ground whose tiles are kept needs no connection at all, and is made in a moment. A viewshed over ground whose tiles are not kept waits for them, and the panel's data line says how many tiles it read.
+
+![A viewshed from kept tiles](images/terrain-wms-viewshed-panel.png "A viewshed of 10 km range from tiles of a WMS that were kept earlier: the data line reads WMS 30 m, 21 tiles read.")
+
+When some tiles do **not** come in time, because the WMS server is away or too slow, or because the viewshed reaches beyond what is kept, the panel says:
+
+> Partly without WMS heights: some WMS tiles did not come in time, so that ground took its height from the next source.
+
+The ground in the missing tiles takes its height from the next source, a DTED or GeoTIFF file, if the terrain folder has one there. Where it has none, the panel adds **Partly without data**, and that ground is left out: it is not drawn as visible. A result with this notice is **less certain** than one without it, in the missing ground and in what lies behind it.
+
+![A viewshed partly without WMS heights](images/terrain-wms-partly-panel.png "A viewshed of 30 km range, asked while the WMS server was stopped: only ground within the kept tiles has heights, and the panel gives both notices.")
+
+![The map of the same viewshed](images/terrain-wms-partly-map.png "The same viewshed on the map: the visible ground is only where tiles were kept.")
+
+What you can do: ask again with a shorter range, or later when the server is back; the tiles that came stay kept. An administrator can see in the [Monitor](../admin/06-01-reading.md) whether the server works and why not: see [Terrain heights from a WMS](../admin/02-10-terrain-wms.md#the-monitor). A height map says the same, in the same words.
+
+**Tried** on a development build of M12 against a test GeoServer, with Natural Earth as the map: a viewshed of 10 km range from tiles that an earlier viewshed had fetched, and one of 30 km with the server stopped. The notice for a height map was not tried, and neither was a slow server.
 
 A new viewshed replaces the one that is shown. **Clear** removes the viewshed and the range and bearing.
 

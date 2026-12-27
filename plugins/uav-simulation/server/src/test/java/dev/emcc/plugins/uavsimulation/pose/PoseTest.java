@@ -44,7 +44,7 @@ class PoseTest {
   }
 
   private static Pose pose(Pose.Setup setup, Platform platform, long millis) {
-    return Pose.at("camera-1", setup, platform, null, T0.plusMillis(millis), Duration.ofMillis(millis), null).pose();
+    return Pose.at("camera-1", setup, platform, null, T0.plusMillis(millis), Duration.ofMillis(millis), null, null).pose();
   }
 
   @Test
@@ -101,8 +101,8 @@ class PoseTest {
   @DisplayName("Criterion 11: the pose's position is the platform's, extrapolated to the frame time, then held")
   void extrapolatedPosition() {
     Platform moving = platform(Position.of(17.3, 62.4, 500), 90.0, 50.0);
-    Pose.Computed half = Pose.at("c", FIXED, moving, null, T0.plusMillis(500), Duration.ZERO, null);
-    Pose.Computed late = Pose.at("c", FIXED, moving, null, T0.plusMillis(3000), Duration.ZERO, null);
+    Pose.Computed half = Pose.at("c", FIXED, moving, null, T0.plusMillis(500), Duration.ZERO, null, null);
+    Pose.Computed late = Pose.at("c", FIXED, moving, null, T0.plusMillis(3000), Duration.ZERO, null, null);
     assertThat(Geodesy.inverse(Position.of(17.3, 62.4), half.pose().position()).distanceMetres()).isCloseTo(25, within(0.1));
     assertThat(half.held()).isFalse();
     assertThat(Geodesy.inverse(Position.of(17.3, 62.4), late.pose().position()).distanceMetres()).isCloseTo(75, within(0.1));
@@ -131,11 +131,11 @@ class PoseTest {
     Platform still = platform(Position.of(17.30, 62.40), null, null);
     Position east = Geodesy.direct(Position.of(17.30, 62.40), 90, 1000);
     Fix target = new Fix(east, null, null, T0);
-    Pose.Computed seen = Pose.at("c", track, still, target, T0, Duration.ZERO, null);
+    Pose.Computed seen = Pose.at("c", track, still, target, T0, Duration.ZERO, null, null);
     assertThat(seen.targetGone()).isFalse();
     assertThat(seen.pose().aim().azimuth()).isCloseTo(90, within(0.05));
     assertThat(seen.pose().aim().depression()).isCloseTo(45, within(0.05));
-    Pose.Computed gone = Pose.at("c", track, still, null, T0.plusMillis(40), Duration.ofMillis(40), seen.pose().aim());
+    Pose.Computed gone = Pose.at("c", track, still, null, T0.plusMillis(40), Duration.ofMillis(40), seen.pose().aim(), null);
     assertThat(gone.targetGone()).isTrue();
     assertThat(gone.pose().aim()).isEqualTo(seen.pose().aim());
   }

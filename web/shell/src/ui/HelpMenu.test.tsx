@@ -72,6 +72,27 @@ describe('the help menu (M9 RC2, owner ACQ; M10 C3)', () => {
     expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
   });
 
+  it('gives the focus back to the button also when an item is chosen in the instant the answer is drawn', async () => {
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+    show(health({ version: { name: 'M9-RC1' }, manual: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+    const dialog = screen.getByRole('dialog', { name: 'Help' });
+    // In the microtask after React's commit of the answer, before any of its scheduled work has run: no user is that
+    // fast, but a loaded test run is. The menu's focus step for that commit must be done by then.
+    await new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const manual = within(dialog).queryByRole<HTMLButtonElement>('menuitem', { name: 'Manual' });
+        if (manual === null || manual.disabled) return;
+        observer.disconnect();
+        fireEvent.click(manual);
+        resolve();
+      });
+      observer.observe(dialog, { subtree: true, childList: true, attributes: true });
+    });
+    expect(screen.queryByRole('dialog', { name: 'Help' })).toBeNull();
+    expect(document.activeElement, 'not left on the page').toBe(screen.getByRole('button', { name: 'Help' }));
+  });
+
   it('says the manual and the licences are not installed on a developer run, and closes on Escape', async () => {
     show(health({ version: { name: 'dev', sdk: '1.9.0' }, manual: false, licences: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Help' }));

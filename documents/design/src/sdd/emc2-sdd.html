@@ -807,7 +807,7 @@
 <ul>
   <li><b>Object and layer labels</b> (ADR-0020): a user sees an object only if cleared for <b>both</b> its label and its layer's label, and sees a layer only if cleared for its label. Stored labels are not constrained against each other, so no data ever needs a migration.</li>
   <li><b>When:</b> labels are stored, shown and forwarded. Access control based on them comes after M1 (owner, 2026-10-10), with security policy definitions (the order of classifications and the meaning of categories, in the style of a SPIF) as configuration.</li>
-  <li><b>Binding</b> (STANAG 4778) is not part of the model; it sits behind a <code>LabelBinder</code> interface (section 10.3). Before the real binding is built, the JSON mapping is checked against the official ADatP-4774 XML schema.</li>
+  <li><b>Binding</b> (STANAG 4778) is not part of the model; when it is built, it will sit behind a <code>LabelBinder</code> interface (section 10.3). Before the real binding is built, the JSON mapping is checked against the official ADatP-4774 XML schema.</li>
 </ul>
 
 <h3>9.6 Extensions</h3>
@@ -887,7 +887,7 @@
   <li>A server configured for login never falls back to it.</li>
 </ul>
 <ul>
-  <li><b>Labels:</b> every object and layer carries a STANAG 4774 label from the first version. Filtering by label comes after M1 and follows ADR-0020 (section 9.5). STANAG 4778 binding sits behind a <code>LabelBinder</code> interface with a mock implementation for now.</li>
+  <li><b>Labels:</b> every object and layer carries a STANAG 4774 label from the first version. Filtering by label comes after M1 and follows ADR-0020 (section 9.5). STANAG 4778 binding is not built yet; when it comes, it will sit behind a <code>LabelBinder</code> interface.</li>
   <li><b>Browser:</b> the edge serves the web client with a Content-Security-Policy that allows only the emcc server (<code>'self'</code>), so no web part can contact or leak data to another host (ADR-0030).</li>
   <li><b>Edge hardening (M0):</b> the API and the live picture answer only under the host names the server is configured for, against DNS rebinding. The live picture limits message sizes, request rates and the number of sessions.</li>
   <li><b>Workspaces and the layer lock</b> (M3, M4): a declared workspace's layers reach only users with its view permission, and need its edit permission for changes (ADR-0039); a locked layer refuses users' changes to its content (ADR-0042). Both are enforced by the server.</li>

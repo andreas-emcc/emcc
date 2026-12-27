@@ -168,6 +168,25 @@ export function sql(statement) {
   return output.split(/\r?\n/).filter((line) => line !== '').map((line) => line.split('\t'));
 }
 
+/** `YYYY-MM-DD`, the UTC day of `ms` (milliseconds since 1970). */
+export function utcDay(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** The table of the event table's partition for a UTC day `YYYY-MM-DD`, with its schema. */
+export function dayPartition(schema, day) {
+  return `${schema}.events_${day.replace(/-/g, '')}`;
+}
+
+/**
+ * Makes a UTC day's partition of `schema`'s event table as the store does from M12 (PostgresPictureStore.dayPartitionSql:
+ * its bounds as UTC instants), if it is missing. For days made old (M12 T2).
+ */
+export function makeDayPartition(schema, day) {
+  const next = utcDay(Date.parse(`${day}T00:00:00Z`) + 86_400_000);
+  sql(`create table if not exists ${dayPartition(schema, day)} partition of ${schema}.events for values from ('${day}T00:00:00Z') to ('${next}T00:00:00Z')`);
+}
+
 /** Drops a schema of the test's own (newSchema's names only) with everything in it. */
 export function dropSchema(schema) {
   if (!/^ita_[0-9a-f]{12}$/.test(schema)) throw new Error(`not a test schema: ${schema}`);

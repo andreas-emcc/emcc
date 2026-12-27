@@ -24,7 +24,9 @@ import org.jspecify.annotations.Nullable;
  *       heading, in the local east, north and up at the track, exact through ECEF. The model's frame
  *       is the SDK's (CR-0059 part 1 point 5): x right, y forward, z up, so at heading h east = x ·
  *       cos h + y · sin h and north = −x · sin h + y · cos h. A ground track stands on fmv's own
- *       terrain, else on the fallback's height.
+ *       terrain (brief section 14 function 53): on the plane fitted to nine heights over its box,
+ *       turned onto it with its heading kept ({@link Slope}); where any of the nine has no height,
+ *       level at its centre's, else at the fallback's height.
  *   <li><b>Smooth edges</b> (owner AKF A): {@link #SAMPLES} samples a pixel on a rotated grid, each
  *       with its own depth and colour. A pixel's luma is the mean of its samples, the ground's in
  *       those no model covers; each 2 × 2 block's chroma the mean of its 16 samples the same way.
@@ -43,7 +45,8 @@ import org.jspecify.annotations.Nullable;
  *       grey haze, with the renderer's formula and constants.
  *   <li><b>The shadow</b> of a ground track (AKF A): the coarse version (owner AKL B), or under
  *       {@link #BOX_SHADOW_PIXELS} long the model's box, projected along the light onto the
- *       horizontal plane through the track's ground point, so that it falls to the model's left and
+ *       model's own ground plane: the plane fitted under it, or the horizontal plane through its
+ *       ground point where it stands level (function 53), so that it falls to the model's left and
  *       towards the camera. Its cover, from the same samples, overlapping triangles once, is
  *       blurred over {@link #SHADOW_BLUR} px at 1280 px wide (scaled with the width), and the ground's
  *       luma and its chroma's distance from neutral are multiplied by 1 − (1 − {@link #SHADOW}) ·
@@ -326,6 +329,9 @@ public final class ModelRaster {
   private Map<String, Boolean> fullBefore = new HashMap<>();
   private Map<String, Boolean> fullNow = new HashMap<>();
   private final double[] axes = new double[9];
+  /** A ground track's fitted plane (a, b, c) and its model's turned axes (brief function 53). */
+  private final double[] plane = new double[3];
+  private final double[] turn = new double[9];
   private final double[] o = new double[3];
   private final double[] tri = new double[9];
   private final double[] poly = new double[3 * 4];
@@ -394,16 +400,49 @@ public final class ModelRaster {
       if (m == null) {
         continue; // the worker kept only tracks with a model, from the same library
       }
-      double h = place.onGround() ? Renderer.ground(scene.terrain(), scene.flat(), place.lon(), place.lat()) : place.height();
-      frame.toEnu(place.lon(), place.lat(), h, o);
-      frame.axesAt(place.lon(), place.lat(), axes);
       double sh = Math.sin(Math.toRadians(place.heading()));
       double ch = Math.cos(Math.toRadians(place.heading()));
-      // the model's x (right), y (forward) and z (up) in the camera's east, north and up
+      // a ground track stands on the plane fitted under its box (brief function 53), else level
+      boolean tilted = false;
+      double h;
+      if (!place.onGround()) {
+        h = place.height();
+      } else if (Slope.fit(scene.terrain(), place.lon(), place.lat(), sh, ch, m.minX, m.maxX, m.minY, m.maxY, plane)) {
+        h = plane[0];
+        tilted = plane[1] != 0 || plane[2] != 0;
+      } else {
+        h = Renderer.ground(scene.terrain(), scene.flat(), place.lon(), place.lat());
+      }
+      frame.toEnu(place.lon(), place.lat(), h, o);
+      frame.axesAt(place.lon(), place.lat(), axes);
+      // the model's x (right), y (forward) and z (up) in the camera's east, north and up, level
       for (int k = 0; k < 3; k++) {
         mx[k] = ch * axes[k] - sh * axes[3 + k];
         my[k] = sh * axes[k] + ch * axes[3 + k];
         mz[k] = axes[6 + k];
+      }
+      // the light at the track: its direction on the ground in the track's own level, LIGHT_UP up
+      double hx = dot(across, mx);
+      double hy = dot(across, my);
+      double hn = Math.hypot(hx, hy);
+      double lx = lightLevel * hx / hn;
+      double ly = lightLevel * hy / hn;
+      double lz = lightUp;
+      if (tilted) { // the axes and the light in the turned model's own frame, so its shadow falls on the plane
+        Slope.axes(plane[1], plane[2], turn);
+        for (int k = 0; k < 3; k++) {
+          double x = mx[k];
+          double y = my[k];
+          double z = mz[k];
+          mx[k] = turn[0] * x + turn[1] * y + turn[2] * z;
+          my[k] = turn[3] * x + turn[4] * y + turn[5] * z;
+          mz[k] = turn[6] * x + turn[7] * y + turn[8] * z;
+        }
+        double x = lx;
+        double y = ly;
+        lx = turn[0] * x + turn[1] * y + turn[2] * lz;
+        ly = turn[3] * x + turn[4] * y + turn[5] * lz;
+        lz = turn[6] * x + turn[7] * y + turn[8] * lz;
       }
       if (placedCount == pool.size()) {
         pool.add(new Placed());
@@ -429,10 +468,6 @@ public final class ModelRaster {
       boolean full = was == null ? length >= LOD_PIXELS : was ? length >= LOD_PIXELS - LOD_MARGIN : length >= LOD_PIXELS + LOD_MARGIN;
       boolean inView = boxInView(oc, ax, ay, az, cam, m.minX, m.maxX, m.minY, m.maxY, m.minZ, m.maxZ);
       pl.wholly = inView && wholly(cam);
-      // the light at the track: its direction on the ground in the track's own level, LIGHT_UP up
-      double hx = dot(across, mx);
-      double hy = dot(across, my);
-      double hn = Math.hypot(hx, hy);
       if (inView) {
         fullNow.put(place.track(), full); // only a drawn track keeps its version (brief function 41)
         drawn++;
@@ -447,9 +482,9 @@ public final class ModelRaster {
       pl.shape = full ? m.full : m.coarse;
       pl.length = length;
       pl.inView = inView;
-      pl.lx = lightLevel * hx / hn;
-      pl.ly = lightLevel * hy / hn;
-      pl.lz = lightUp;
+      pl.lx = lx;
+      pl.ly = ly;
+      pl.lz = lz;
       placedCount++;
     }
     // the shadows: after the ground, before the models
@@ -597,7 +632,8 @@ public final class ModelRaster {
   }
 
   /**
-   * A ground track's shadow, projected along the light onto the model's ground plane, z = 0 (owner
+   * A ground track's shadow, projected along the light onto the model's ground plane, z = 0 in its
+   * own frame, which is turned onto the fitted plane where it stands on a slope (function 53; owner
    * AKL B): its coarse version's triangles, or under {@link #BOX_SHADOW_PIXELS} long its box's twelve.
    */
   private void drawShadow(Placed pl, Camera cam) {

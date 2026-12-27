@@ -133,7 +133,11 @@ class EncoderTest {
     hub(2).member(PLUGIN).encode(SPEC.bitrate(6_000_000).keyframeSeconds(2), task(PLUGIN), Picture::new, worker, e -> e);
     assertThat(nextEvent()).isInstanceOf(ConversionEvent.Running.class).extracting(ConversionEvent::stream).isEqualTo("camera-1");
     waitFor(() -> commands.size() == 1);
-    assertThat(commands.getFirst().subList(1, commands.getFirst().size())).containsExactly("-hide_banner", "-loglevel", "error",
+    List<String> command = commands.getFirst();
+    // the words after the converter's own path: on Linux, /usr/bin/nice -n 10 comes before it (C8's smoke run)
+    int converter = command.indexOf(folder.resolve("ffmpeg.exe").toAbsolutePath().toString());
+    assertThat(command.subList(0, converter)).isEqualTo(ConversionLimits.windows() ? List.of() : List.of("/usr/bin/nice", "-n", "10"));
+    assertThat(command.subList(converter + 1, command.size())).containsExactly("-hide_banner", "-loglevel", "error",
         "-max_alloc", "67108864", "-threads", "1",
         "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", "160x120", "-framerate", "25",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "pipe:0",
@@ -153,11 +157,17 @@ class EncoderTest {
     Instant t1 = t0.plusMillis(40);
     Instant t2 = t0.plusMillis(80);
 
+    // One at a time, each when the one before has reached the process. A picture counts as waiting until the writer has
+    // finished with it, a moment after its bytes are in; so right after a picture's bytes only that one can still count,
+    // and the next is the second of the two that may wait. Two written at once then made three, and the last was DROPPED
+    // (a loaded whole run, 2026-12-13).
     assertThat(encoder.write(picture(t0))).isEqualTo(SendResult.ACCEPTED);
     waitFor(() -> p.stdin().length() == SPEC.pictureBytes());
     assertThat(encoder.write(picture(t1))).isEqualTo(SendResult.ACCEPTED);
+    waitFor(() -> p.stdin().length() == 2 * SPEC.pictureBytes());
     assertThat(encoder.write(picture(t2))).isEqualTo(SendResult.ACCEPTED);
-    waitFor(() -> p.stdin().length() == 3 * SPEC.pictureBytes());
+    // Written, with its time kept for its access unit: the bytes count after the time is kept, the process's input before
+    waitFor(() -> hub.stats(PLUGIN).getFirst().bytesIn() == 3L * SPEC.pictureBytes());
     assertThatThrownBy(() -> encoder.write(new RawPicture(t0, Bytes.of(new byte[10])))).isInstanceOf(IllegalArgumentException.class)
         .hasMessage("a picture is 160x120 I420: 28800 bytes, not 10");
 
@@ -224,6 +234,56 @@ class EncoderTest {
     assertThat(((ConversionEvent.Failed) failed).failure()).isEqualTo(ConversionEvent.Failure.UNAVAILABLE);
     assertThat(((ConversionEvent.Failed) failed).detail()).contains("rawvideo").contains("h264_metadata");
     assertThat(commands).as("nothing launched").isEmpty();
+  }
+
+  /** A hub whose converter has every part and these H.264 encoders (the start check runs). */
+  private ConversionHub hubWith(boolean openh264, String... encoders) throws Exception {
+    Path ffmpeg = folder.resolve("ffmpeg");
+    Files.writeString(ffmpeg, "a converter");
+    StringBuilder listing = new StringBuilder(" ------\n");
+    for (String e : encoders) {
+      listing.append(" V....D ").append(e).append("  an encoder\n");
+    }
+    hub = new ConversionHub(runtime, new ConversionLimits(2, 64 * 1024, ffmpeg, ConversionLimits.DEFAULT_MAX_PIXELS, 10, openh264),
+        (command, own) -> new ConversionHubTest.FakeProcess(), command -> switch (command.getLast()) {
+          case "-version" -> "ffmpeg version 9.0.3";
+          case "-encoders" -> listing.toString();
+          case "-decoders" -> " ------\n V.S.BD mpeg2video  MPEG-2 video\n V..... rawvideo  raw video";
+          case "-formats" -> " ---\n DE  mpegts  MPEG-TS\n  E  h264  raw H.264\n D   rawvideo  raw video";
+          default -> "Bitstream filters:\nh264_metadata";
+        }, Clock.systemUTC(), nanos::get, false);
+    return hub;
+  }
+
+  /**
+   * CR-0066 (M12 C8): with Cisco's OpenH264 the encoder runs by bit rate and never skips a picture, the keyframes, B-frames
+   * and colour data as with h264_mf, and the filter adds the access unit delimiters OpenH264 does not write.
+   */
+  @Test
+  void openH264EncodesByBitRateWithTheSameKeyframesAndColourDataAndAnAudBeforeEachPicture() throws Exception {
+    ConversionHub linux = hubWith(true, "libopenh264");
+    List<String> command = linux.encoderCommand(SPEC.bitrate(6_000_000).keyframeSeconds(2));
+    assertThat(String.join(" ", command)).contains("-an -fps_mode passthrough -c:v libopenh264 -b:v 6000000 -rc_mode bitrate "
+        + "-allow_skip_frames 0 -g 50 -force_key_frames expr:eq(mod(n,50),0) -bf 0 -threads 1 -color_range tv -colorspace bt709 "
+        + "-color_primaries bt709 -color_trc bt709 -bsf:v h264_metadata=aud=insert:video_full_range_flag=0:colour_primaries=1:"
+        + "transfer_characteristics=1:matrix_coefficients=1 -flush_packets 1 -f h264 pipe:1");
+    assertThat(linux.converter()).isEqualTo(new ConversionHub.ConverterStatus(folder.resolve("ffmpeg").toAbsolutePath().toString(),
+        "ffmpeg version 9.0.3", "libopenh264", "OpenH264 Video Codec provided by Cisco Systems, Inc.", null, null));
+
+    ConversionHub own = hubWith(true, "libx264");
+    assertThat(own.encoderArguments(4_000_000)).containsExactly("-c:v", "libx264", "-b:v", "4000000", "-preset", "veryfast",
+        "-tune", "zerolatency");
+    assertThat(own.encoderCommand(SPEC)).anyMatch(a -> a.startsWith("h264_metadata=aud=insert:"));
+    assertThat(own.converter().credit()).isNull();
+
+    ConversionHub windows = hubWith(true, "h264_mf", "libopenh264");
+    assertThat(windows.encoderArguments(4_000_000)).containsExactly("-c:v", "h264_mf", "-b:v", "4000000");
+    assertThat(windows.encoderCommand(SPEC)).as("h264_mf writes its own AUD").noneMatch(a -> a.contains("aud=insert"));
+
+    ConversionHub off = hubWith(false, "libopenh264");
+    assertThat(off.converter().encoder()).isNull();
+    assertThat(off.converter().credit()).isNull();
+    assertThat(off.converter().problem()).contains("which emc2.conversions.openh264=false turns off");
   }
 
   /**
@@ -450,7 +510,12 @@ class EncoderTest {
     waitFor(() -> processes.size() == 2);
     mux.stop();
     waitFor(() -> mux.post(new Picture(null)) == SendResult.CLOSED);
-    processes.getFirst().output(AccessUnitsTest.join(AccessUnitsTest.AUD4, AccessUnitsTest.IDR, AccessUnitsTest.AUD4));
+    ConversionHubTest.FakeProcess first = processes.getFirst();
+    first.output(AccessUnitsTest.join(AccessUnitsTest.AUD4, AccessUnitsTest.IDR, AccessUnitsTest.AUD4));
+    // As ffmpeg does: the stop closes its input, and it ends. Without this the fake lives on until the stop's grace
+    // kill on the runtime's one timer thread, a 2 s step that a starved machine stretched past the 10 s wait (MCA, 2026-12-20)
+    waitFor(first::stdinClosed);
+    first.exit(0);
     ConversionEvent stopped = nextEvent();
     assertThat(stopped).isInstanceOf(ConversionEvent.Stopped.class);
     assertThat(((ConversionEvent.Stopped) stopped).reason()).isEqualTo("output task ended");

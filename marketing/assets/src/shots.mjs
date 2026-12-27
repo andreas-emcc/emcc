@@ -11,7 +11,8 @@
 // Each shot is a JPEG at 1600 x 900 (the website scales them down); `--only=<name>` takes one and
 // `--skip=<name>[,<name>]` leaves steps out. gmti.jpg needs a release of its own: reset, `node gmti-scene.mjs`,
 // wait about four minutes, then `node shots.mjs --only=gmti`; fmv.jpg needs our own stream running,
-// uav.jpg an M9 release with uav-scene.mjs, uav-models.jpg an M10 release with uav-models-scene.mjs
+// uav.jpg an M9 release with uav-scene.mjs, uav-models.jpg an M10 release with uav-models-scene.mjs,
+// wall.jpg an M12 release with wall-scene.mjs
 // (marketing/README.md).
 import { chromium } from "playwright-core";
 import fs from "node:fs";
@@ -363,6 +364,28 @@ const video = (name, centre, scale, size = [500, 360], ready = null) => step(nam
 await video("fmv", FMV_CENTRE, FMV_SCALE);
 await video("uav", UAV_CENTRE, UAV_SCALE);
 await video("uav-models", MODELS_CENTRE, MODELS_SCALE, MODELS_WINDOW, modelsReady);
+
+// fmv's wall (from M12) after wall-scene.mjs: the browser window that the panel's Wall button opens, with
+// the four simulated cameras' videos in Grid (2 x 2).
+await step("wall", async () => {
+  const { p, ctx, h } = await open("dark");
+  await h.expand("FMV");
+  await h.wait(1500);
+  const [wall] = await Promise.all([ctx.waitForEvent("page"), h.btn("Wall", { exact: true }).click()]);
+  await wall.setViewportSize({ width: W, height: H });
+  await wall.getByRole("button", { name: /^Videos \(/ }).click();
+  for (let i = 0; i < 4; i++) await wall.locator(".fmv-wall-choice input").nth(i).check({ timeout: 5000 });
+  await wall.getByRole("button", { name: /^Videos \(/ }).click();
+  await wall.getByRole("button", { name: "Grid", exact: true }).click();
+  await wall.waitForFunction(() => {
+    const videos = [...document.querySelectorAll("video")];
+    return videos.length === 4 && videos.every((v) => v.videoWidth > 0 && v.currentTime > 2);
+  }, null, { timeout: 60000 });
+  await h.wait(FMV_WAIT);
+  await wall.mouse.move(W / 2, H - 4);
+  await shot(wall, "wall");
+  await ctx.close();
+});
 
 // Settings > Labeling with scene.mjs's premade labels: the NATO policy open, the SWE policy folded
 // (the page names no policy but NATO; owner, 2026-11-12), and the New label form with its preview.

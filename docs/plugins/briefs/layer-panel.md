@@ -14,6 +14,7 @@
 - **Updated 2026-11-11 for M6 (T-154): function 24, Interfaces, criteria 32 to 35.** The active layer's name over the map, at the bottom left just above the coordinates, with the owner's Q47 and Q48 (2026-11-11, in the PDA's session: A, `layer-panel` shows it; A, the name and the lock only, not clickable). No SDK or model change. **Approved by the owner (2026-11-11, PR A), with Q47 A and Q48 A confirmed (PP A).**
 - **Updated 2026-11-11 for the owner's PS A (from PCA-layer-panel's session, as built on `pca-layer-panel/m6-dialog-active` `1546239d`): function 23's name, criterion 28.** `ConfirmDialog` cannot disable its confirm button, so "Create" with an empty name sends nothing and shows "Enter a name". Decided by the owner, so approved.
 - **Updated 2026-11-11 for the 1.5.0 freeze (owner, Q49 A and Q51 A): function 23, criteria 27 to 29.** The members that were optional until the freeze are required (`docs/plugins/sdk-v1.md`, "The freeze"), so the fallbacks for their absence go. Follows from the owner's decision, so approved.
+- **Updated 2026-12-12 for M12 (D6; M12's plan point 9; ADR-0074, accepted: AQR A, AQS A, AQT C, AQU A, ASM A to ASQ A; CR-0068 part 3, approved AUM A): functions 25 and 26, Interfaces, Permissions, criteria 36 to 43, assumptions E1 to E4, the lines under "Depends on".** "Export layer…" in a layer's menu and "Import layer…" in the toolbar, opening the shell's dialogs through web SDK 1.14.0's `ctx.ui.openLayerExport` and `openLayerImport`. `sdkVersion` `^1.14.0`. **For the owner's approval.**
 - Read also: requirements ("View": layer structure similar to Photoshop), `model/schemas/layer.schema.json`, ADR-0022 (permissions). **(M2)** ADR-0031 (setups, panels in every pane, the Settings tab's Layers entry), ADR-0032 point 4 (the objects panel), ADR-0029 (design system), the `object-list` brief.
 
 ## Purpose
@@ -97,6 +98,21 @@ Built against SDK 1.2.0 (T-076) and the shell's workspaces (CDA, T-080), with th
     - **Follows at once** a change of the active layer (from the panel, a switch, or another plugin), a rename, a lock or unlock (also by another user) and the active layer's deletion (function 21's next active layer), without a new subscription.
     - **Only shows:** not clickable, not focusable, and never covers the map's own controls; making another layer active stays in the panel (Q48 A). Without a map view (`requires`), no overlay, as the panel.
 
+## Functions (M12)
+
+Built against **web SDK 1.14.0** (`sdkVersion` `^1.14.0`; CR-0068 part 3: `Ui.openLayerExport(layerId)` and `Ui.openLayerImport()`). **The file, the checks, the preview, the modes and the job are the shell's and ECore's** (ADR-0074; the CDA's C4): the panel only opens the two dialogs. PCA-layer-panel's L1, after the PDA's D7 (the calls) and the CDA's C4 (the dialogs).
+
+25. **"Export layer…"** (ADR-0074 points 2 and 10; ASM A, ASP A):
+    - **A layer's menu:** each row of the workspace's own layers gets an `IconButton` **"More actions for <name>"** (Lucide `MoreHorizontal`) at the row's end, after the delete button, that opens the SDK's `Menu` with one item in M12, **"Export layer…"** (E1). Reference rows (function 20) get none (E2).
+    - **Choosing it** calls `ctx.ui.openLayerExport(layer.id)` and nothing else: the shell's dialog shows the count and the highest classification and streams the file `<layer name>.emcc-layer.json`.
+    - **Who:** everyone who sees the row, since the export needs only the right to see the layer (ADR-0074 point 2) and the panel lists only layers the user sees. **A locked layer** exports too (reading). Without `layers.edit` the menu is there as well.
+26. **"Import layer…"** (ADR-0074 points 3 to 7 and 10; AQT C, ASN A, ASP A):
+    - **Where:** a `Button` **"Import layer…"** (Lucide `Upload`) in the toolbar, after "New layer", and after "Create first layer" when the workspace has no layers (function 8).
+    - **Pressing it** calls `ctx.ui.openLayerImport()`. The shell's dialog takes the file, shows the preview (the counts, the highest classification, the warnings, and for "ids kept" what would be new, changed and removed), lets the user choose a copy or ids kept, and runs the job. **The import goes into the workspace shown** (ADR-0074 point 7).
+    - **In M12 only in View** (ADR-0074 point 7, "View in M12"): in a declared workspace (Simulation) the button is not shown (E3).
+    - **Who:** creating needs the workspace's rights to edit layers and objects (ADR-0074 point 7): in View `layers.edit` **and** `objects.edit`. Without both the button is disabled with the title **"You may not import layers"** (E4). The shell and ECore check them again.
+    - **What the panel does after an import:** nothing of its own. The imported layer and its objects arrive as ordinary change events (ADR-0074 point 6) and appear in the list with their counts, as another user's new layer does (function 9). The active layer does not change.
+
 ## Out of scope (M0)
 
 Layer groups (folders), per-layer opacity, locking layers (from M4: function 22), deleting non-empty layers (with or without their objects), moving objects between layers (that is `draw-symbols`), editing labels.
@@ -105,8 +121,8 @@ Layer groups (folders), per-layer opacity, locking layers (from M4: function 22)
 
 | Direction | What |
 |---|---|
-| Provides | Control Pane panel "Layers" (from M2 a panel with a default pane, planned in T-049; **from M3** in every workspace). **(M6)** A Map Pane overlay naming the active layer (function 24) |
-| Requires | `MapView` (local visibility, active layer; **from M2** its visibility change event, planned in T-049); **(M2)** uses the objects panel service of `object-list` (planned in T-049; `uses`, CR-0011); live picture subscription (layers, object counts per layer; from M1 `objects: false`); change requests; default label; notifications. **(M3)** `ctx.workspace` and `ctx.workspaces`, a layer's `workspace`, `LivePictureOptions.workspaces` (SDK 1.2.0); the shell's workspaces (T-080). **(M6)** `ctx.classifications` and `classificationOrder` (SDK 1.5.0 part 4), used when there (function 23) |
+| Provides | Control Pane panel "Layers" (from M2 a panel with a default pane, planned in T-049; **from M3** in every workspace). **(M6)** A Map Pane overlay naming the active layer (function 24). **(M12)** A layer's menu with "Export layer…" and the toolbar's "Import layer…" (functions 25 and 26) |
+| Requires | `MapView` (local visibility, active layer; **from M2** its visibility change event, planned in T-049); **(M2)** uses the objects panel service of `object-list` (planned in T-049; `uses`, CR-0011); live picture subscription (layers, object counts per layer; from M1 `objects: false`); change requests; default label; notifications. **(M3)** `ctx.workspace` and `ctx.workspaces`, a layer's `workspace`, `LivePictureOptions.workspaces` (SDK 1.2.0); the shell's workspaces (T-080). **(M6)** `ctx.classifications` and `classificationOrder` (SDK 1.5.0 part 4), used when there (function 23). **(M12)** `ctx.ui.openLayerExport` and `ctx.ui.openLayerImport` (web SDK 1.14.0, CR-0068 part 3) and the shell's two dialogs behind them (ADR-0074) |
 | Objects | Creates, updates and deletes layers. **From M3** only layers of the workspace shown; View's layers in another workspace only as a reference. **From M4** locks and unlocks them (`locked`, SDK 1.3.0, function 22) |
 
 ## Dependencies
@@ -119,7 +135,7 @@ None.
 
 ## Permissions
 
-`layers.edit` (core) to create, rename, reorder and delete. Declared in M0; checked from M1 (function 10). Visibility and the active layer are always allowed, since they are local. **From M3** a declared workspace's layers need its `editPermission` instead (function 18); the plugin declares no permission of its own.
+`layers.edit` (core) to create, rename, reorder and delete. Declared in M0; checked from M1 (function 10). Visibility and the active layer are always allowed, since they are local. **From M3** a declared workspace's layers need its `editPermission` instead (function 18); the plugin declares no permission of its own. **From M12** "Export layer…" needs no permission beyond seeing the layer; "Import layer…" needs `layers.edit` and `objects.edit` in View (function 26). The shell and ECore check both.
 
 ## Internet access
 
@@ -184,15 +200,34 @@ From M6, the active layer over the map (function 24; the test kit's fake map vie
 34. **Long names and no clicks:** a 200-character name is cut with "…" and whole in `title`; the overlay has no button, link or tab stop.
 35. **In the browser** (with `map-view-2d` and `coordinates`): the box sits just above the cursor display at the bottom left in View and in Simulation, in a light and a dark look, and does not cover the map's controls; making another layer active in the panel changes it at once.
 
+From M12, web SDK 1.14.0 (the test kit's `createFakeContext`, which records `layerExportsOpened` and `layerImportsOpened`; CR-0068 part 3):
+
+36. **The menu:** each row of the workspace's own layers has "More actions for <name>"; it opens a menu with "Export layer…"; choosing it records one `openLayerExport` with that layer's id, and nothing is sent to the store. Reference rows have no menu.
+37. **Export for everyone who sees it:** without `layers.edit`, and on a locked layer, the menu and "Export layer…" work as in criterion 36.
+38. **The import button:** in View, "Import layer…" is in the toolbar after "New layer", and after "Create first layer" with no layers; pressing it records one `openLayerImport` and sends nothing to the store.
+39. **Its rights:** without `layers.edit`, or without `objects.edit`, the button is disabled with the title "You may not import layers" and records nothing; with both it works.
+40. **Not in Simulation:** after `switchWorkspace` to `simulator.simulation` the button is not shown; back in View it is.
+41. **After an import:** a layer created by another user's change events (as an import's job sends them) appears with its count, and the active layer stays as it was.
+42. **Keys:** the menu button is reached with Tab in the row, opens with Enter or Space, and the menu follows the SDK's `Menu` keys; Escape closes it.
+43. **In the browser** (with the CDA's dialogs, C4; recorded in the handover; the ITA's T4 covers the files): "Export layer…" on a layer of two objects saves `<name>.emcc-layer.json`; "Import layer…" with that file as a copy adds a second layer with the same objects, in the list with its count, in a second browser too.
+
 ## Depends on
 
 - **CDA:** ECore creates the "Drawing" layer ("Default" before M4), a View layer, when View has no layers (also when another workspace has layers; owner, 2026-10-27), with the configured default label.
 - **PDA:** data model v0 rule "deleting a layer that still has objects is rejected"; the object store (CDA) enforces it.
 - **(M4) CDA:** the store enforces the lock (T-098, ADR-0042); **PDA:** `locked` and `LAYER_LOCKED` in SDK 1.3.0 (CR-0028 step 1).
 - **(M6) CDA:** `ctx.classifications` from the server's configuration (SDK 1.5.0 part 4); **PDA:** `ctx.classifications` and `classificationOrder` in SDK 1.5.0 part 4.
+- **(M12) PDA:** `Ui.openLayerExport` and `Ui.openLayerImport` in web SDK 1.14.0 (CR-0068 part 3, D7); **CDA:** the shell's export and import dialogs, the file, the preview and ECore's import job (ADR-0074, C4).
 
 ## Open questions for the owner
 
 Decided 2026-10-05: the server seeds the default layer; only empty layers can be deleted.
 
 1. **Rename without the double-click** (function 12). **Decided by the owner, 2026-10-15, as recommended: a double-click on the row opens `object-list`; rename with F2 and ✎.** Today a double-click on the name renames the layer (besides F2 and ✎). The recommendation was: a double-click anywhere on the row opens `object-list`, and rename keeps F2 and ✎, so one gesture means one thing. Alternative: a double-click on the name renames and elsewhere on the row opens `object-list`, which is easy to hit by mistake in a narrow pane.
+
+## Assumptions E1 to E4 (the PDA's, for the owner's approval)
+
+- **E1:** the panel has no menu for a layer today, so "the layer panel's menu for a layer" (ADR-0074 point 10) is a new "More actions" button on each row with one item in M12; later commands for a layer can join it.
+- **E2:** reference rows (View's layers shown in Simulation) get no menu: they have no other command, and View's own list exports them.
+- **E3:** "Import layer…" is shown in View only in M12, as ADR-0074 point 7 says imports go into View in M12; another workspace gets it when the ADR widens.
+- **E4:** the button needs both `layers.edit` and `objects.edit`, since an import creates a layer and its objects (ADR-0074 point 7); with one of them the shell's dialog would refuse later, so the panel says so at once.

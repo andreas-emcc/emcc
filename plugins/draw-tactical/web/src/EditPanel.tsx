@@ -68,6 +68,8 @@ function EditBody(props: { readonly state: GraphicsState; readonly editor: Edito
   const object = editor.object;
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<AmplifierDrafts>({});
+  // The amplifiers the user left empty: an empty required one is marked as an error only then (owner AUJ A); a new graphic starts unmarked (EditBody is keyed by it).
+  const [tried, setTried] = useState<ReadonlySet<ModifierName>>(new Set());
 
   if (object === null) {
     return (
@@ -187,6 +189,10 @@ function EditBody(props: { readonly state: GraphicsState; readonly editor: Edito
           entry={entry}
           drafts={shown}
           problems={problems}
+          tried={tried}
+          onTry={(name) => {
+            setTried((before) => new Set([...before, name]));
+          }}
           disabled={disabled}
           onChange={(name, value) => {
             setDrafts((before) => ({ ...before, [name]: value }));

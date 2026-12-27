@@ -35,6 +35,7 @@ const whole = (v: unknown, min: number): v is number => typeof v === 'number' &&
  * @example
  * steppedFadeOf({ on: true, fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 });   // { fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }
  * steppedFadeOf({ on: false, fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 });  // undefined
+ * steppedFadeOf({ on: false });  // undefined: from data model 1.14.0 an off fade may lack its three fields (CR-0065)
  */
 export function steppedFadeOf(value: unknown): SteppedFade | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;

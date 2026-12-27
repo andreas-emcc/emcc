@@ -23,4 +23,22 @@ sealed interface ComputeMsg extends Message {
    * @param replyTo where the {@link MapComputed} goes
    */
   record RunMap(long requestId, ViewshedJob job, ReplyTo<MapComputed> replyTo) implements ComputeMsg {}
+
+  /**
+   * The posts of one {@code terrain.heights} call (function 15).
+   *
+   * @param requestId the call, echoed in the answer
+   * @param job what to compute
+   * @param replyTo where the {@link HeightsComputed} goes
+   */
+  record RunHeights(long requestId, HeightsJob job, ReplyTo<HeightsComputed> replyTo) implements ComputeMsg {}
+
+  /**
+   * The heights at the positions of one {@code GET /heights} (function 18).
+   *
+   * @param requestId the request, echoed in the answer
+   * @param job what to compute
+   * @param replyTo where the {@link PointsComputed} goes
+   */
+  record RunPoints(long requestId, PointsJob job, ReplyTo<PointsComputed> replyTo) implements ComputeMsg {}
 }

@@ -156,13 +156,28 @@ describe('a layout from a saved setup', () => {
     expect(sized(300.4)).toBe(300);
   });
 
+  it("gives a pane another release did not save its default, and ignores a pane this release does not have (ADR-0076)", () => {
+    const other = {
+      ...saved,
+      panes: { left: saved.panes.left, right: saved.panes.right, top: { size: 120, collapsed: false } },
+      placed: { 'layers/list': 'top', 'coords/go': 'left' },
+      sequence: { left: [], right: [], top: ['layers/list'] },
+    };
+    expect(layoutFromJson(JSON.parse(JSON.stringify(other)))).toEqual({
+      ...saved,
+      panes: { ...saved.panes, bottom: { size: null, collapsed: false } },
+      placed: { 'coords/go': 'left' },
+      sequence: { left: [], right: [], bottom: [] },
+    });
+  });
+
   it('is null for anything that is not a layout', () => {
     const broken: unknown[] = [
       null, 'layout', [], {},
-      { ...saved, panes: { left: saved.panes.left, right: saved.panes.right } },
+      { ...saved, panes: { ...saved.panes, bottom: 'open' } },
       { ...saved, panes: { ...saved.panes, bottom: { size: 'wide', collapsed: false } } },
       { ...saved, panes: { ...saved.panes, bottom: { size: 200, collapsed: 'no' } } },
-      { ...saved, placed: { 'layers/list': 'top' } },
+      { ...saved, placed: { 'layers/list': 3 } },
       { ...saved, sequence: { ...saved.sequence, left: [1] } },
       { ...saved, expanded: 'coords/go' },
       { ...saved, expanded: undefined, collapsed: 'coords/go' },

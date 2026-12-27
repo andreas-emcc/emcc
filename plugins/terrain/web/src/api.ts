@@ -35,6 +35,10 @@ export interface ViewshedResult {
   readonly partlyWithoutData: boolean;
   /** Some ground within the range took its height from a source coarser than the raster's spacing (function 13). */
   readonly partlyFromCoarser: boolean;
+  /** The WMS tiles read (M12, function 14); 0 from an older server. */
+  readonly wmsTiles: number;
+  /** The WMS was on and some ground lacked its tiles in time: it took the next source's heights (function 16). */
+  readonly partlyWithoutWmsHeights: boolean;
   readonly millis: number;
   readonly notes: readonly string[];
 }
@@ -46,6 +50,10 @@ export interface HeightStatus {
   readonly cells: number;
   /** The GeoTIFF files in the index (M10, function 13). */
   readonly geoTiffFiles: number;
+  /** The WMS is on (M12, function 14): it may serve heights where the folder holds none. */
+  readonly wmsEnabled: boolean;
+  /** The WMS tiles kept (M12). */
+  readonly wmsTiles: number;
   /** ECore's words for why the folder cannot be read (for example "outside the emcc folder"); empty when there is none. */
   readonly reason: string;
 }
@@ -169,9 +177,16 @@ export async function postViewshed(serverBase: string, request: ViewshedRequest,
     leftOut: num(body['leftOut'], 'leftOut'),
     partlyWithoutData: body['partlyWithoutData'] === true,
     partlyFromCoarser: body['partlyFromCoarser'] === true,
+    ...wmsOf(body),
     millis: num(body['millis'], 'millis'),
     notes,
   };
+}
+
+/** What an answer says about the WMS (M12): its tiles read and whether some ground went without them; an older server says neither. */
+function wmsOf(body: Record<string, unknown>): { readonly wmsTiles: number; readonly partlyWithoutWmsHeights: boolean } {
+  const tiles = body['wmsTiles'];
+  return { wmsTiles: typeof tiles === 'number' && Number.isFinite(tiles) ? tiles : 0, partlyWithoutWmsHeights: body['partlyWithoutWmsHeights'] === true };
 }
 
 /** The data an answer was planned at: the DTED level (`null` for a GeoTIFF file), its words and the raster's spacing; an older server says only the level. */
@@ -200,7 +215,16 @@ export async function getHeightStatus(serverBase: string, signal?: AbortSignal):
   }
   const reason = body['reason'];
   const files = body['geoTiffFiles'];
-  return { state, cells: num(body['cells'], 'cells'), geoTiffFiles: typeof files === 'number' && Number.isFinite(files) ? files : 0, reason: typeof reason === 'string' ? reason : '' };
+  const wms = isRecord(body['wms']) ? body['wms'] : {};
+  const kept = wms['tiles'];
+  return {
+    state,
+    cells: num(body['cells'], 'cells'),
+    geoTiffFiles: typeof files === 'number' && Number.isFinite(files) ? files : 0,
+    wmsEnabled: wms['enabled'] === true,
+    wmsTiles: typeof kept === 'number' && Number.isFinite(kept) ? kept : 0,
+    reason: typeof reason === 'string' ? reason : '',
+  };
 }
 
 /** One band of a height map: the ground from `lowest` up to `highest` metres, as areas with holes. */
@@ -232,6 +256,8 @@ export interface HeightMapResult {
   readonly leftOut: number;
   readonly partlyWithoutData: boolean;
   readonly partlyFromCoarser: boolean;
+  readonly wmsTiles: number;
+  readonly partlyWithoutWmsHeights: boolean;
   readonly millis: number;
   readonly notes: readonly string[];
 }
@@ -276,7 +302,46 @@ export async function postHeightMap(serverBase: string, request: HeightMapReques
     leftOut: num(body['leftOut'], 'leftOut'),
     partlyWithoutData: body['partlyWithoutData'] === true,
     partlyFromCoarser: body['partlyFromCoarser'] === true,
+    ...wmsOf(body),
     millis: num(body['millis'], 'millis'),
     notes,
   };
+}
+
+/** A position's degrees for the `at` query: plain decimals the server reads, never an exponent (`1e-7`), to 9 decimals (about 0.1 mm) at most. */
+function degrees(value: number): string {
+  const text = value.toFixed(9).replace(/\.?0+$/, '');
+  return text === '-0' || text === '' ? '0' : text;
+}
+
+/**
+ * The heights at some positions (M12, the brief's function 18): `GET heights?at=<lon>,<lat>;…`, one entry per position in order, metres or
+ * `null` where no source has data. The server needs a login only. Any answer but 200 is a `TerrainError` with the status and the server's reason.
+ */
+export async function getHeights(serverBase: string, positions: readonly Position[], signal?: AbortSignal): Promise<readonly (number | null)[]> {
+  const at = positions.map(([lon, lat]) => `${degrees(lon)},${degrees(lat)}`).join(';');
+  let response: Response;
+  try {
+    response = await fetch(`${serverBase}heights?at=${encodeURIComponent(at)}`, signal === undefined ? {} : { signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new TerrainError('The server cannot be reached.', 0);
+  }
+  if (response.status !== 200) {
+    let reason = '';
+    try {
+      const body: unknown = await response.json();
+      if (isRecord(body) && typeof body['error'] === 'string') reason = body['error'];
+    } catch {
+      // an answer without a JSON body: the status says enough
+    }
+    throw new TerrainError(`The terrain's heights failed with status ${String(response.status)}${reason === '' ? '' : `: ${reason}`}`, response.status);
+  }
+  const body: unknown = await response.json();
+  const heights = isRecord(body) ? body['heights'] : undefined;
+  if (!Array.isArray(heights) || heights.length !== positions.length) throw new TerrainError("The server's answer has not one height for each position.", 502);
+  return heights.map((h: unknown) => {
+    if (h === null) return null;
+    return num(h, 'height');
+  });
 }

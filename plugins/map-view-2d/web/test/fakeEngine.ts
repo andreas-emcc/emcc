@@ -343,6 +343,11 @@ export class FakeEngine implements Engine {
     this.pointers.emit(keys === undefined ? { type, pixel } : { type, pixel, keys });
   }
 
+  /** A press that cannot grab: the right button, or a modifier key held (the engine reports `primary: false`). */
+  pressOther(pixel: Pixel): void {
+    this.pointers.emit({ type: 'down', pixel, primary: false });
+  }
+
   /** A right click at a pixel; the menu opens at the page point 100 px right and 50 px down of it. */
   menu(pixel: Pixel): void {
     this.pointers.emit({ type: 'menu', pixel, page: [pixel[0] + 100, pixel[1] + 50] });

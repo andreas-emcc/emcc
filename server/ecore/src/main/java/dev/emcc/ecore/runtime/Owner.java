@@ -86,8 +86,11 @@ public final class Owner {
     return timerRefusals.count.get();
   }
 
-  /** Takes a slot for an ask; false (counted and reported) if the cap is reached. */
-  boolean acquireAsk() {
+  /**
+   * Takes a slot for an ask; false (counted and reported) if the cap is reached. Public for the asks
+   * ECore makes on a plugin's behalf outside {@link WorkerRuntime#askFor} (SDK 1.14.0 server services).
+   */
+  public boolean acquireAsk() {
     int limit = limits.outstandingAsks();
     if (acquire(outstandingAsks, limit)) {
       return true;
@@ -97,7 +100,7 @@ public final class Owner {
   }
 
   /** Gives back the slot of a completed ask. */
-  void releaseAsk() {
+  public void releaseAsk() {
     outstandingAsks.decrementAndGet();
   }
 

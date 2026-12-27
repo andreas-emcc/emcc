@@ -252,6 +252,41 @@ export interface MonitorPicture {
   readonly maxAwaySeconds: number;
 }
 
+/**
+ * CR-0066 (M12 C8): the converter: its path and version line (empty when it was not run or did not answer), the H.264
+ * encoder used, Cisco's credit while its OpenH264 is used, and why every conversion or every encoder is unavailable.
+ */
+export interface MonitorConverter {
+  readonly path: string;
+  readonly version: string;
+  readonly encoder: string | null;
+  readonly credit: string | null;
+  readonly problem: string | null;
+  readonly encoderProblem: string | null;
+}
+
+/**
+ * ADR-0073 point 11 (M12 C2): thinning out old history, the "History" line of the picture's tile. The counts are the
+ * last run's, or the running one's so far.
+ */
+export interface MonitorHistory {
+  /** `none` (the file store: no history kept), `off`, `idle`, `running` or `failed`. */
+  readonly state: string;
+  readonly lastRunStartedMillis: number | null;
+  /** Null while a run goes on. */
+  readonly lastRunEndedMillis: number | null;
+  readonly partitionsThinned: number;
+  readonly rowsRemoved: number;
+  readonly bytesFreed: number;
+  /** The oldest day, `YYYY-MM-DD`, that has entered a band it is not thinned to; null when every day is at its band. */
+  readonly oldestDayNotAtBand: string | null;
+  /** Null when off. */
+  readonly nextRunMillis: number | null;
+  readonly lastError: string | null;
+  /** The day being copied now, `YYYY-MM-DD`. */
+  readonly thinningDay: string | null;
+}
+
 /** CR-0063: one model of the 3D models library: `shipped` or `admin`, its size in metres and its file's bytes. */
 export interface MonitorModel {
   readonly id: string;
@@ -360,6 +395,37 @@ export interface MonitorAllocation {
   readonly ecoreBytes: number;
 }
 
+/** SDK 1.14.0 (CR-0067 part 5, ADR-0071 point 9): an asker of a server service. */
+export interface MonitorServiceAsker {
+  readonly plugin: string;
+  /** The versions it accepts, npm semver. */
+  readonly range: string;
+  /** Why it uses the service, as its manifest says. */
+  readonly reason: string;
+  /** What is unmet ("not installed", "version 2.0.0 outside ^1.0.0", "not running", "not declared …"), or null. */
+  readonly unmet: string | null;
+}
+
+/** SDK 1.14.0 (ADR-0071 point 9): a server service that is installed or used. */
+export interface MonitorService {
+  readonly id: string;
+  /** The providing plugin, its version and title; null when none is installed. */
+  readonly provider: string | null;
+  readonly version: string | null;
+  readonly title: string | null;
+  /** Whether the provider serves it now. */
+  readonly up: boolean;
+  readonly askers: readonly MonitorServiceAsker[];
+  readonly asksLastMinute: number;
+  /** Failures since the start, by reason (NO_PROVIDER, STOPPED, TIMEOUT, BUSY, …), only those that happened. */
+  readonly failures: Readonly<Record<string, number>>;
+  /** Answers and refusals that came after their call had ended. */
+  readonly late: number;
+  /** Over the last 256 answers; null before the first. */
+  readonly medianMillis: number | null;
+  readonly p95Millis: number | null;
+}
+
 export interface MonitorSnapshot {
   readonly atMillis: number;
   readonly core: {
@@ -388,9 +454,15 @@ export interface MonitorSnapshot {
     readonly picture?: MonitorPicture;
     /** CR-0063; missing from a server before it. */
     readonly models?: MonitorModels;
+    /** M12 C2 (ADR-0073): thinning out old history; missing from a server before it. */
+    readonly history?: MonitorHistory;
+    /** CR-0066 (M12 C8): the converter; missing from a server before it. */
+    readonly converter?: MonitorConverter;
   };
   readonly plugins: readonly MonitorPlugin[];
   readonly coreWorkers: readonly MonitorWorker[];
+  /** SDK 1.14.0: the server services between plugins; missing from a server before it. */
+  readonly services?: readonly MonitorService[];
   /** ADR-0061 point 6 (M9 C2): the server's own HTTPS certificate, read at each answer; null over plain HTTP. */
   readonly https: MonitorCertificate | null;
 }

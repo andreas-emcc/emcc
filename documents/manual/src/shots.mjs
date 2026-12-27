@@ -38,9 +38,11 @@ const clamp = (c) => {
   const vs = p.viewportSize() ?? { width: W, height: H };
   return { x, y, width: Math.min(vs.width - x, Math.ceil(c.width)), height: Math.min(vs.height - y, Math.ceil(c.height)) };
 };
-async function shot(name, clip) {
+// A picture for the Administrators Manual goes to ../admin/images: shot(name, clip, ADMIN_IMG)
+const ADMIN_IMG = path.join(SRC, "..", "admin", "images");
+async function shot(name, clip, dir = IMG) {
   if (process.env.NO_SHOTS) return; // for a try-out that must not overwrite the pictures
-  const file = path.join(IMG, `${name}.png`);
+  const file = path.join(dir, `${name}.png`);
   await p.screenshot({ path: file, ...(clip ? { clip: clamp(clip) } : {}) });
   console.log("  shot", name);
 }
@@ -710,6 +712,35 @@ await step("Graphics: choose, place, edit", async () => {
   await wait(400);
 });
 
+// ---------- M12: why a graphic cannot be placed yet (owner ATF A, AUJ A, AUN A) ----------
+await step("Graphics: required amplifiers", async () => {
+  const gh = p.locator(".pane-left .panel-head button", { hasText: /^Graphics$/i }).first();
+  if ((await gh.getAttribute("aria-expanded")) === "false") await gh.click();
+  await wait(1200);
+  const g = panelOf("Graphics");
+  await g.getByText("Weapon/Sensor Range fan, Circular", { exact: true }).first().click();
+  await wait(700);
+  const field = g.getByLabel(/Distance/i).first();
+  await field.scrollIntoViewIfNeeded();
+  await wait(400);
+  const text = await left().innerText();
+  console.log("  panel text:", text.split(/\r?\n/).filter((l) => /required|Fill in|Choose|distance/i.test(l)).join(" | "));
+  await shot("graphics-required", await boxOf(left()));
+  // Place stays pressable: pressing it marks the empty required field and starts nothing.
+  await g.getByRole("button", { name: "Place graphic" }).last().click();
+  await wait(700);
+  await field.scrollIntoViewIfNeeded();
+  await wait(400);
+  console.log("  after Place:", (await left().innerText()).split(/\r?\n/).filter((l) => /required|Fill in|Placing|Stop/i.test(l)).join(" | "));
+  await shot("graphics-required-marked", await boxOf(left()));
+  await field.fill("5000");
+  await field.blur();
+  await wait(500);
+  console.log("  after filling in:", (await left().innerText()).split(/\r?\n/).filter((l) => /required|Fill in|Placing|Stop|Choose/i.test(l)).join(" | "));
+  await btn("Graphics", { exact: true }).click();
+  await wait(400);
+});
+
 // ---------- M6: a graphic that has an icon inside it ----------
 await step("Graphics: one with an icon", async () => {
   await btn("Graphics", { exact: true }).click();
@@ -849,6 +880,57 @@ await step("Terrain: the height folder, then a viewshed", async () => {
   console.log("  height map panel:", (await t.innerText()).split(/\s*\n\s*/).join(" | ").slice(0, 700));
   await t.getByRole("button", { name: "Clear" }).click();
   await wait(500);
+  await btn("Terrain", { exact: true }).click();
+  await wait(400);
+});
+
+// M12 (R1): the WMS as a third source of heights. Two steps, run alone with --only="Terrain: WMS". They need the saved settings of the
+// ESA's GeoServer (127.0.0.1:8280, layer emc2:terrain-sundsvall, little endian, no data -32768, 30 m) and tiles kept from earlier
+// viewsheds over 62.4 N 17.3 E; "WMS settings" with GeoServer running, "WMS viewshed" with it stopped (offline).
+await step("Terrain: WMS settings", async () => {
+  await p.setViewportSize({ width: W, height: 1900 });
+  await openSettings("Terrain");
+  await openFold("WMS heights");
+  await wait(1200);
+  const group = p.locator("summary", { hasText: /WMS heights/i }).last().locator("xpath=..");
+  const gb = await boxOf(group);
+  const crs = await boxOf(p.getByRole("group", { name: /Coordinate systems/ }).first());
+  const token = await boxOf(p.getByLabel("Access token", { exact: true }));
+  await shot("admin-terrain-wms-server", { x: gb.x - 6, y: gb.y - 6, width: gb.width + 12, height: crs.y + crs.height - gb.y + 14 }, ADMIN_IMG);
+  await shot("admin-terrain-wms-data", { x: gb.x - 6, y: token.y - 30, width: gb.width + 12, height: gb.y + gb.height - token.y + 34 }, ADMIN_IMG);
+  await discardSettings();
+  await p.setViewportSize({ width: W, height: H });
+});
+await step("Terrain: WMS viewshed", async () => {
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await wait(1200);
+  if (await p.getByText("Projection", { exact: true }).isVisible()) await btn("Close").first().click();
+  await zoomDemo();
+  await openPanel("Terrain");
+  const t = panelOf("Terrain");
+  await t.scrollIntoViewIfNeeded();
+  const viewshed = async (range, name) => {
+    await t.getByLabel("Maximum range (m)").fill(String(range));
+    await t.getByRole("button", { name: "Pick the observer" }).click();
+    await wait(400);
+    const o = await mapPoint(0.5, 0.5);
+    await p.mouse.click(o.x, o.y);
+    await t.getByText(/Computing/).waitFor({ state: "hidden", timeout: 60000 }).catch(() => {});
+    await wait(3500);
+    await shot(`${name}-map`, await mapBox());
+    await t.scrollIntoViewIfNeeded();
+    await shot(`${name}-panel`, await boxOf(right()));
+    console.log("  panel:", (await t.innerText()).split(/\s*\n\s*/).join(" | ").slice(0, 700));
+    await t.getByRole("button", { name: "Clear" }).click();
+    await wait(500);
+  };
+  await viewshed(10000, "terrain-wms-viewshed");
+  const c = await mapPoint(0.5, 0.5);
+  await p.mouse.move(c.x, c.y);
+  for (let i = 0; i < 2; i++) { await p.mouse.wheel(0, 300); await wait(250); }
+  await wait(1500);
+  await viewshed(30000, "terrain-wms-partly");
+  await t.getByLabel("Maximum range (m)").fill("10000");
   await btn("Terrain", { exact: true }).click();
   await wait(400);
 });
@@ -3062,6 +3144,317 @@ await step("Guide UAV 13: Platform gone", async () => {
   await collapseRightExcept("Cameras");
   console.log("  after the platform is deleted:", await camText());
   await camPanelShot("guide-uav-camera-platformgone");
+});
+
+// The layer files (M12 U2): a layer is exported, the file is refused when it is of a newer format, and imported as a copy. It runs last:
+// the import makes a second layer "Own forces", which the other pictures must not show.
+await step("Layer files: export and import", async () => {
+  const box = () => p.locator("dialog[open] .emc2-dialog").first();
+  await p.setViewportSize({ width: W, height: 1000 });
+  await p.getByRole("tab", { name: "View" }).click();
+  await wait(1000);
+  await p.getByRole("tab", { name: "Layers" }).click();
+  await wait(600);
+  const row = p.locator("li.layer-panel-row", { hasText: "Own forces" }).first();
+  await row.scrollIntoViewIfNeeded();
+  await row.getByRole("button", { name: "More actions for Own forces" }).click();
+  await wait(500);
+  const rb = await boxOf(row);
+  const mb = await boxOf(p.getByRole("menu").first());
+  const top = Math.min(rb.y, mb.y);
+  await shot("layers-more-menu", pad({ x: Math.min(rb.x, mb.x), y: top, width: Math.max(rb.x + rb.width, mb.x + mb.width) - Math.min(rb.x, mb.x), height: Math.max(rb.y + rb.height, mb.y + mb.height) - top }, 6));
+  await p.getByRole("menuitem", { name: /Export layer/ }).click();
+  await wait(900);
+  await shot("layers-export-dialog", pad(await boxOf(box()), 8));
+  const tmp = fs.mkdtempSync(path.join(process.env.TEMP ?? "/tmp", "emcc-layerfile-"));
+  const file = path.join(tmp, "Own forces.emcc-layer.json");
+  const [download] = await Promise.all([p.waitForEvent("download"), box().getByRole("button", { name: "Export" }).click()]);
+  await download.saveAs(file);
+  await wait(500);
+  await box().getByRole("button", { name: "Close" }).click();
+  await wait(500);
+  const text = JSON.parse(fs.readFileSync(file, "utf8"));
+  const newer = path.join(tmp, "newer.emcc-layer.json");
+  fs.writeFileSync(newer, JSON.stringify({ ...text, formatVersion: 2 }));
+  const other = path.join(tmp, "other.emcc-layer.json");
+  fs.writeFileSync(other, JSON.stringify({ ...text, plugins: [{ id: "xyz", version: "1.2.3" }, { id: "terrain", version: "0.0.1" }], objects: text.objects.map((o) => ({ ...o, content: { ...o.content, dataType: "xyz.unknown", extensions: { xyz: { a: 1 } } } })) }));
+  await btn(/^Import layer/).click();
+  await wait(700);
+  await box().locator("input[type=file]").setInputFiles(newer);
+  await wait(1500);
+  await must(box().getByText("nothing was changed").isVisible(), "no refusal for a newer file");
+  await shot("layers-import-refused", pad(await boxOf(box()), 8));
+  // the ids kept: one object of the layer is left out of the file, one is moved, one is new
+  const keep = path.join(tmp, "keep.emcc-layer.json");
+  const rest = text.objects.slice(1).map((o, i) => (i === 0 ? { ...o, content: { ...o.content, geometry: { type: "Point", coordinates: [10, 59] } } } : o));
+  fs.writeFileSync(keep, JSON.stringify({ ...text, objects: [...rest, { ...rest[1], id: "11111111-2222-4333-8444-555555555555" }] }));
+  await box().locator("input[type=file]").setInputFiles(keep);
+  await wait(1500);
+  await must(box().getByText("Import as").isVisible(), "no preview for the ids kept");
+  await box().getByLabel(/The ids kept/).check();
+  await wait(400);
+  await shot("layers-import-keepids", pad(await boxOf(box()), 8));
+  await box().getByRole("button", { name: "Import", exact: true }).click();
+  await wait(2500);
+  await must(box().getByText(/Imported Own forces/).isVisible(), "the import with the ids kept did not end");
+  await box().getByRole("button", { name: "Close" }).click();
+  await wait(500);
+  await btn(/^Import layer/).click();
+  await wait(700);
+  await box().locator("input[type=file]").setInputFiles(other);
+  await wait(1500);
+  await must(box().getByText("Import as").isVisible(), "no preview");
+  await shot("layers-import-preview", pad(await boxOf(box()), 8));
+  await box().getByRole("button", { name: "Import", exact: true }).click();
+  await wait(2500);
+  await must(box().getByText(/Imported Own forces/).isVisible(), "the import did not end");
+  await shot("layers-import-done", pad(await boxOf(box()), 8));
+  await box().getByRole("button", { name: "Close" }).click();
+  await wait(500);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// ---------- M12 (C5): the position field in the settings form. Run alone: node shots.mjs <url> --only="Position field". Needs Terrain with the
+// Sundsvall height data (the demo height-data zip in settings/terrain, before the server starts) for the height. It saves nothing. ----------
+await step("Position field: start centre, pick, vehicle home", async () => {
+  // A page of its own, opened straight into Settings: no workspace has been shown yet
+  const fresh = await ctx.newPage();
+  await fresh.goto(BASE + "/#settings/plugin/map-view-2d");
+  await fresh.locator(".field-position").first().waitFor();
+  await fresh.waitForTimeout(1500);
+  const fb = await fresh.locator(".field-position").first().boundingBox();
+  const vs = fresh.viewportSize();
+  if (!process.env.NO_SHOTS) await fresh.screenshot({ path: path.join(IMG, "settings-position-nomap.png"), clip: { x: Math.max(0, fb.x - 8), y: Math.max(0, fb.y - 8), width: Math.min(vs.width - fb.x, fb.width + 16), height: Math.min(vs.height - fb.y, fb.height + 16) } });
+  await fresh.close();
+  // The page of the 2D map view (chapter 5.5), as the step "Settings: the pages of the plugins" takes it
+  await p.getByRole("tab", { name: "Settings", exact: true }).click();
+  await wait(800);
+  await openSettings("2D map view");
+  await p.evaluate(() => { for (const e of document.querySelectorAll("*")) if (e.scrollTop) e.scrollTop = 0; window.scrollTo(0, 0); });
+  await wait(300);
+  await shot("settings-map-view");
+  // The start centre of the map
+  await p.setViewportSize({ width: W, height: 1100 });
+  await expandAll();
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await wait(800);
+  await openSettings("2D map view");
+  const field = () => p.locator(".field-position").first();
+  const text = () => field().locator(".field-position-text");
+  const stored = async () => (await field().locator(".field-help").first().innerText()).trim();
+  await must(field().isVisible(), "no position field");
+  await shot("settings-position-field", pad(await boxOf(field()), 8));
+  await text().fill("62.39 N 17.31 E");
+  await text().press("Enter");
+  await wait(500);
+  await must((await stored()).startsWith("Longitude 17.310000°, latitude 62.390000°"), "the written position was not read: " + (await stored()));
+  await text().fill("33VXK 19424 19761");
+  await text().press("Enter");
+  await wait(500);
+  console.log("  MGRS gave:", await stored());
+  await text().fill("hello");
+  await text().press("Enter");
+  await wait(500);
+  await shot("settings-position-error", pad(await boxOf(field()), 8));
+  await must(p.locator(".settings-foot, .save-foot").getByRole("button", { name: "Save", exact: true }).isDisabled().catch(() => true), "Save is on with an unreadable text");
+  await text().fill("62.39 N 17.31 E");
+  await text().press("Enter");
+  await wait(500);
+  // Pick on map: the bar over the map, then a click
+  await field().getByRole("button", { name: "Pick on map" }).click();
+  await wait(1200);
+  await must(p.getByText("Click the position for Start centre. Esc cancels.").isVisible(), "no pick bar");
+  const mb = await mapBox();
+  await shot("settings-position-pick", { x: mb.x, y: mb.y, width: mb.width, height: 330 });
+  await p.keyboard.press("Escape");
+  await wait(800);
+  await must(p.getByRole("heading", { name: "2D map view" }).isVisible(), "Escape did not bring Settings back");
+  await must((await stored()).startsWith("Longitude 17.310000°"), "Escape changed the value");
+  await field().getByRole("button", { name: "Pick on map" }).click();
+  await wait(1200);
+  const pt = await mapPoint(0.5, 0.45);
+  await p.mouse.click(pt.x, pt.y);
+  await wait(1000);
+  console.log("  picked:", await stored());
+  // Selected object: one symbol placed and selected on the map
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await wait(800);
+  await openPanel("Symbols");
+  await panelOf("Symbols").locator(".emc2-list-row, button", { hasText: "Command and control" }).first().click();
+  await wait(300);
+  await panelOf("Symbols").getByRole("button", { name: "Place on map" }).click();
+  const at = await mapPoint(0.3, 0.3);
+  await p.mouse.click(at.x, at.y);
+  await wait(1500);
+  await p.keyboard.press("Escape");
+  await wait(300);
+  await p.mouse.click(at.x, at.y);
+  await wait(800);
+  await openSettings("2D map view");
+  const before = await stored();
+  await field().getByRole("button", { name: "Selected object" }).click();
+  await wait(1200);
+  console.log("  selected object gave:", await stored(), "(before: " + before + ")");
+  await p.getByRole("button", { name: "Discard", exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+  // The home of a vehicle, with its height from the terrain: the form is long
+  await p.setViewportSize({ width: W, height: 3000 });
+  await openSettings("MAVLink");
+  await addLink();
+  await lf("Name").fill("qgc-1");
+  await lf("Port").fill("14560");
+  await linkForm().getByRole("button", { name: /Add to Vehicles/ }).click();
+  await wait(600);
+  await linkForm().getByLabel(/^Name\s*\*?$/).nth(1).fill("Hawk 1");
+  const home = () => linkForm().locator(".field-position").first();
+  const homeText = home().locator(".field-position-text");
+  await homeText.fill("62.39 N 17.31 E");
+  await homeText.press("Enter");
+  await wait(1500);
+  const heightBox = home().getByLabel("Height", { exact: true });
+  console.log("  home height:", await heightBox.inputValue(), "terrain ticked:", await home().getByLabel("Height from the terrain").isChecked());
+  await shot("settings-position-home", pad(await boxOf(home()), 8));
+  await homeText.fill("45 N 10 E");
+  await homeText.press("Enter");
+  await wait(1500);
+  await shot("settings-position-noheight", pad(await boxOf(home()), 8));
+  // The picture of the camera chapter: Home as a position field, and the Camera group under it
+  await homeText.fill("62.39 N 17.3 E");
+  await homeText.press("Enter");
+  await wait(1000);
+  await heightBox.fill("30");
+  await linkForm().getByRole("button", { name: "Set Camera", exact: true }).click();
+  await wait(500);
+  await linkForm().getByRole("textbox", { name: "Video address" }).fill("5600");
+  await wait(300);
+  const hb = await boxOf(home());
+  const ub = await boxOf(linkForm().getByRole("button", { name: "Use the default" }).last());
+  await shot("mavlink-vehicle-camera", { x: hb.x - 20, y: hb.y - 24, width: hb.width + 40, height: ub.y + ub.height + 24 - (hb.y - 24) });
+  await p.getByRole("button", { name: "Discard", exact: true }).last().click({ timeout: 3000 }).catch(() => {});
+  await p.setViewportSize({ width: W, height: H });
+});
+
+// ---------- M12 (F3): the video wall and the video window. Run alone, on fresh data: node shots.mjs <url> --only="Wall:". Needs the ESA's replay with four targets:
+//   node external/fmv/start.mjs --only day-h264 --udp day-h264=127.0.0.1:14611 --udp day-h264=127.0.0.1:14621 --udp day-h264=127.0.0.1:14631 --udp day-h264=127.0.0.1:14641
+// The recording has no licence: every picture of a video is made black first. ----------
+await step("Wall: four links, the wall, Teams, a video window", async () => {
+  const fmvPanel = () => p.locator(".pane-right .panel", { has: p.locator(".panel-head", { hasText: /^FMV$/i }) }).first();
+  const openRight = async (name) => {
+    const h = p.locator(".pane-right .panel-head button", { hasText: new RegExp("^" + name + "$", "i") }).first();
+    if ((await h.getAttribute("aria-expanded")) === "false") await h.click();
+    await wait(600);
+  };
+  const black = (pg) => pg.evaluate(() => { for (const v of document.querySelectorAll("video")) v.style.filter = "brightness(0)"; });
+  const shotOf = async (pg, name, clip) => {
+    if (process.env.NO_SHOTS) return;
+    await pg.screenshot({ path: path.join(IMG, `${name}.png`), ...(clip ? { clip } : {}) });
+    console.log("  shot", name);
+  };
+  await openSettings("FMV");
+  const heads = await settingsEntry().innerText();
+  await must(Promise.resolve(/0 links/.test(heads)), "the FMV page does not start with 0 links");
+  for (const [name, port] of [["Camera 1", "14611"], ["Camera 2", "14621"], ["Camera 3", "14631"], ["Camera 4", "14641"]]) {
+    await addLink();
+    await lf("Name").fill(name);
+    await lf("Port").fill(port);
+    await saveLink();
+  }
+  console.log("  FMV page:", (await settingsEntry().innerText()).replace(/\n+/g, " | ").slice(0, 400));
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await wait(1500);
+  await btn("Dismiss").click({ timeout: 1500 }).catch(() => {});
+  await openRight("FMV");
+  for (let i = 0; i < 60; i++) {
+    const t = await fmvPanel().innerText();
+    if ((t.match(/ s ago/g) ?? []).length >= 4) break;
+    await wait(1000);
+  }
+  console.log("  panel:", (await fmvPanel().innerText()).replace(/\n+/g, " | "));
+  const wallButton = fmvPanel().getByRole("button", { name: /Wall/ });
+  console.log("  wall button:", await wallButton.count(), await wallButton.first().getAttribute("title"));
+  await shot("fmv-panel-wall", pad(await boxOf(fmvPanel()), 2));
+  // The wall: a window of its own
+  const [wall] = await Promise.all([ctx.waitForEvent("page"), wallButton.first().click()]);
+  await wall.waitForLoadState("domcontentloaded");
+  await wall.waitForTimeout(1500);
+  console.log("  wall window:", wall.url(), JSON.stringify(wall.viewportSize()), await wall.title());
+  console.log("  wall (before):", (await wall.locator("body").innerText()).replace(/\n+/g, " | ").slice(0, 400));
+  await wall.getByRole("button", { name: /^Videos/ }).click();
+  await wait(800);
+  console.log("  videos list:", (await wall.locator(".fmv-wall-choices").innerText()).replace(/\n+/g, " | "));
+  const boxes = wall.locator(".fmv-wall-choices input[type=checkbox]");
+  const nb = await boxes.count();
+  for (let i = 0; i < nb; i++) { await boxes.nth(i).check().catch(() => {}); await wait(300); }
+  console.log("  checked:", nb, "disabled:", await wall.locator(".fmv-wall-choices input[type=checkbox]:disabled").count());
+  await wait(6000);
+  await black(wall);
+  await shotOf(wall, "fmv-wall-videos");
+  await wall.keyboard.press("Escape");
+  await wait(600);
+  await black(wall);
+  console.log("  wall (4):", (await wall.locator("body").innerText()).replace(/\n+/g, " | ").slice(0, 500));
+  const layout = wall.getByLabel("Layout");
+  console.log("  layouts:", await layout.locator("option").allInnerTexts());
+  await wall.getByRole("button", { name: "Teams" }).click();
+  await wait(2500);
+  await black(wall);
+  await shotOf(wall, "fmv-wall-teams");
+  // A tile's Pop out: a window of its own
+  const [video] = await Promise.all([ctx.waitForEvent("page"), wall.getByRole("button", { name: "Pop out" }).first().click()]);
+  await video.waitForLoadState("domcontentloaded");
+  await video.waitForTimeout(6000);
+  await black(video);
+  console.log("  video window:", video.url(), JSON.stringify(video.viewportSize()), await video.title());
+  console.log("  video window text:", (await video.locator("body").innerText()).replace(/\n+/g, " | ").slice(0, 300));
+  await shotOf(video, "fmv-video-window");
+  await video.close();
+  await wall.close();
+});
+
+// ---------- M12 (F5, M2): a vehicle's video without an output link. Run alone, on fresh data: node shots.mjs <url> --only="Vehicle video:".
+// Needs the converter (an ffmpeg with the H.264 encoder: the release's, or emc2.conversions.ffmpeg). No login. Port 5600 is the video port.
+await step("Vehicle video: a vehicle's own link, and a refusal", async () => {
+  const api = async (m, u, b) => {
+    const r = await fetch(BASE + u, { method: m, headers: { "content-type": "application/json" }, body: b ? JSON.stringify(b) : undefined });
+    return r.json();
+  };
+  const port = 5600;
+  const { values: fv } = await api("GET", "/api/settings/plugins/fmv");
+  await api("PUT", "/api/settings/plugins/fmv", { ...fv, links: [{ name: "Hawk 1 in", direction: "in", mode: "udp", port }] });
+  const { values: mv } = await api("GET", "/api/settings/plugins/mavlink");
+  await api("PUT", "/api/settings/plugins/mavlink", { ...mv, links: [{ name: "qgc-demo", transport: "udp", listen: { address: "127.0.0.1", port: 14560 }, host: "127.0.0.1", port: 14550,
+    vehicles: [{ name: "Hawk 1", systemId: 1, kind: "multirotor", label: { policy: "NATO", classification: "UNCLASSIFIED" }, home: { longitude: 17.31, latitude: 62.39, height: 12 },
+      camera: { on: true, widestFieldOfView: 60, narrowestFieldOfView: 5, videoUri: String(port) } }] }] });
+  const rows = async () => api("GET", "/api/plugins/fmv/vehicle-links");
+  const until = async (state) => { for (let i = 0; i < 40; i++) { const r = await rows(); if (r[0]?.state === state) return r[0]; await wait(500); } throw new Error("the vehicle link never said " + state + ": " + JSON.stringify(await rows())); };
+  console.log("  made:", JSON.stringify(await until("waiting")));
+  let vehicle;
+  for (let i = 0; i < 40 && !vehicle?.object; i++) { vehicle = (await api("GET", "/api/plugins/mavlink/vehicles")).links.find((l) => l.name === "qgc-demo")?.vehicles?.[0]; if (!vehicle?.object) await wait(500); }
+  await must(Promise.resolve(vehicle?.object), "mavlink gives no object for the vehicle");
+  const channel = (await api("GET", "/api/plugins/uav-simulation/cameras")).outputs.find((o) => o.name === "Hawk 1 (vehicle)");
+  await must(Promise.resolve(channel), "uav-simulation does not offer the vehicle's channel");
+  const cam = await api("POST", "/api/plugins/uav-simulation/cameras", { platform: vehicle.object, mode: "controlled", horizontalFov: 40, frameSize: "1280x720", frameRate: 25, mission: "Hawk", output: channel.id });
+  await api("POST", `/api/plugins/uav-simulation/cameras/${cam.id}/start`, {});
+  console.log("  rendering:", JSON.stringify(await until("rendering")));
+  await p.getByRole("tab", { name: "View", exact: true }).click();
+  await wait(1500);
+  await btn("Dismiss").click({ timeout: 1500 }).catch(() => {});
+  const h = p.locator(".pane-right .panel-head button", { hasText: /^FMV$/i }).first();
+  if ((await h.getAttribute("aria-expanded")) === "false") await h.click();
+  await wait(3500);
+  const fmvPanel = p.locator(".pane-right .panel", { has: p.locator(".panel-head", { hasText: /^FMV$/i }) }).first();
+  await must(fmvPanel.getByText("Vehicle video").isVisible(), "the FMV panel has no group Vehicle video");
+  console.log("  panel:", (await fmvPanel.innerText()).replace(/\n+/g, " | "));
+  await shot("fmv-vehicle-video", pad(await boxOf(fmvPanel), 2));
+  // An admin's output link to the same port comes first: the vehicle link is refused
+  const { values: fv2 } = await api("GET", "/api/settings/plugins/fmv");
+  await api("PUT", "/api/settings/plugins/fmv", { ...fv2, links: [...fv2.links, { name: "Out to QGC", direction: "out", mode: "udp", port }] });
+  console.log("  refused:", JSON.stringify(await until("refused")));
+  await wait(3000);
+  console.log("  panel:", (await fmvPanel.innerText()).replace(/\n+/g, " | "));
+  await shot("fmv-vehicle-refused", pad(await boxOf(fmvPanel), 2));
+  const { values: fv3 } = await api("GET", "/api/settings/plugins/fmv");
+  await api("PUT", "/api/settings/plugins/fmv", { ...fv3, links: fv3.links.filter((l) => l.name !== "Out to QGC") });
+  await until("rendering");
 });
 
 await browser.close();

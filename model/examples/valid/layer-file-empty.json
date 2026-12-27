@@ -1,0 +1,20 @@
+{
+  "format": "emcc-layer",
+  "formatVersion": 1,
+  "dataModel": "1.14.0",
+  "exportedAt": "2026-12-13T09:31:00.000Z",
+  "plugins": [],
+  "highestClassification": [
+    { "policy": "NATO", "classification": "UNCLASSIFIED" }
+  ],
+  "layer": {
+    "id": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f02",
+    "content": {
+      "name": "Empty",
+      "drawOrder": 3,
+      "visible": false,
+      "label": { "policyIdentifier": { "name": "NATO" }, "classification": "UNCLASSIFIED" }
+    }
+  },
+  "objects": []
+}

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.emcc.plugins.fmv.klv.Metadata;
 import dev.emcc.plugins.fmv.transport.Link;
 import dev.emcc.plugins.fmv.transport.TransportMsg;
+import dev.emcc.sdk.PluginState;
 import dev.emcc.sdk.json.JsonArray;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.model.MapObject;
@@ -21,6 +22,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The links in the plugin (brief work packages 3 and 4; criteria 1, 5 to 14): objects written into the
@@ -40,6 +43,7 @@ class LinksTest {
   @BeforeEach
   void start() {
     ctx = Manifest.context().build();
+    Manifest.declareKinds(ctx); // as ECore declares them: vehicle-video's channel is offered at the start (M12 F5)
     plugin = new FmvPlugin(ctx::clock);
     plugin.init(ctx);
     plugin.start();
@@ -256,10 +260,30 @@ class LinksTest {
     chosen("FMV link 1", 0x02);
     conversions().conversions().getFirst().fail(ConversionEvent.Failure.UNAVAILABLE, "");
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).contains("No converter installed");
-    assertThat(row(0).getString("message")).isEqualTo("No converter installed");
+    assertThat(ctx.effectiveStatus().detail()).contains("FMV link 1: Converter unavailable: no converter installed");
+    assertThat(row(0).getString("message")).isEqualTo("Converter unavailable: no converter installed");
     assertThat(row(0).getString("state")).isEqualTo("not-playable");
     assertThat(row(0).getBoolean("playable")).as("playable agrees with the row's state").isFalse();
+  }
+
+  /** Owner AXM A (the CDA's C8 run on Linux): ECore's reason, as the Monitor's Converter tile gives it, not "No converter installed". */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "Cisco's OpenH264 library /opt/emcc/tools/ffmpeg/libopenh264.so.7 is not installed: run install-openh264.sh in emcc's folder, then restart emcc",
+      "Cisco's OpenH264 is turned off (emc2.conversions.openh264=false), and the converter needs it",
+      "no converter: tools/ffmpeg/ffmpeg is not there"})
+  void criterion13_anUnavailableConverterSaysEcoresReason(String reason) {
+    useLinks(onLink("FMV link 1", ""));
+    waitStarted();
+    up("FMV link 1");
+    chosen("FMV link 1", 0x02);
+    conversions().conversions().getFirst().fail(ConversionEvent.Failure.UNAVAILABLE, reason);
+    ctx.runUntilIdle();
+    assertThat(row(0).getString("message")).isEqualTo("Converter unavailable: " + reason);
+    assertThat(ctx.effectiveStatus().detail()).contains("FMV link 1: Converter unavailable: " + reason)
+        .doesNotContain("No converter installed").doesNotContain("unavailable: unavailable");
+    assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.DEGRADED);
+    assertThat(row(0).getString("state")).isEqualTo("not-playable");
   }
 
   // ---------------------------------------------------------------- criterion 14: other formats

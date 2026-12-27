@@ -207,6 +207,8 @@ final class SessionWorker implements MessageHandler<LiveMsg.Session> {
   /** The session's user, fixed at login: {@code source.user} and the permissions of its change requests. */
   private final Requester.User user;
   private final ModelJson json;
+  /** Change events' JSON, shared with the other sessions (ARK-2). */
+  private final EventTexts texts;
   private final WorkerRuntime runtime;
   private final WorkerHandle<StoreMsg> objectStore;
   /** Where the area views are filled (rule C7). */
@@ -256,13 +258,18 @@ final class SessionWorker implements MessageHandler<LiveMsg.Session> {
   SessionWorker(String id, Requester.User user, ModelJson json, WorkerRuntime runtime, WorkerHandle<StoreMsg> objectStore,
       WorkerHandle<AreaFill.Fill> fill, WorkerHandle<LiveMsg.Writer> writer, Clock clock, int perMessage, int maxBudget, int maxHeld,
       AtomicLong inbound, Workspaces workspaces) {
-    this(id, user, json, runtime, objectStore, fill, writer, clock, perMessage, maxBudget, maxHeld, inbound, workspaces, t -> {});
+    this(id, user, json, runtime, objectStore, fill, writer, clock, perMessage, maxBudget, maxHeld, inbound, workspaces, t -> {},
+        new EventTexts(json));
   }
 
-  /** @param onTime gets each well-formed {@code time} the browser sends (SDK 1.4.0, ADR-0045 point 4) */
+  /**
+   * @param onTime gets each well-formed {@code time} the browser sends (SDK 1.4.0, ADR-0045 point 4)
+   * @param texts change events' JSON, shared by the gateway's sessions
+   */
   SessionWorker(String id, Requester.User user, ModelJson json, WorkerRuntime runtime, WorkerHandle<StoreMsg> objectStore,
       WorkerHandle<AreaFill.Fill> fill, WorkerHandle<LiveMsg.Writer> writer, Clock clock, int perMessage, int maxBudget, int maxHeld,
-      AtomicLong inbound, Workspaces workspaces, java.util.function.Consumer<SessionTimes.Picked> onTime) {
+      AtomicLong inbound, Workspaces workspaces, java.util.function.Consumer<SessionTimes.Picked> onTime, EventTexts texts) {
+    this.texts = java.util.Objects.requireNonNull(texts, "texts");
     this.onTime = java.util.Objects.requireNonNull(onTime, "onTime");
     this.id = id;
     this.user = user;
@@ -383,7 +390,7 @@ final class SessionWorker implements MessageHandler<LiveMsg.Session> {
     SessionTimes.Picked time;
     try {
       time = userTime(message.get("time"));
-    } catch (IllegalArgumentException | java.time.DateTimeException e) {
+    } catch (IllegalArgumentException e) { // the session's own texts, never a parser's (FORM-40)
       error(null, null, "time not taken: " + e.getMessage());
       return;
     }
@@ -430,7 +437,11 @@ final class SessionWorker implements MessageHandler<LiveMsg.Session> {
     if (v == null || !v.isString() || !UTC.matcher(v.asString()).matches()) {
       throw new IllegalArgumentException(name + " is a UTC timestamp, e.g. 2026-11-06T12:00:00Z");
     }
-    return java.time.Instant.parse(v.asString());
+    try {
+      return java.time.Instant.parse(v.asString());
+    } catch (java.time.DateTimeException e) { // e.g. month 13; its message quotes the text (FORM-40)
+      throw new IllegalArgumentException(name + " is not a valid date and time");
+    }
   }
 
   /** The message's subscription id if it is well formed, else null (after an error). */
@@ -1368,7 +1379,7 @@ final class SessionWorker implements MessageHandler<LiveMsg.Session> {
       ObjectNode message = envelope("changes", s.id);
       message.put("sequenceNo", from >= events.size() ? sequenceNo : part.getLast().sequenceNo());
       ArrayNode array = message.putArray("events");
-      part.forEach(e -> array.add(json.toTree(e)));
+      part.forEach(e -> array.addRawValue(texts.of(e)));
       send(message);
     } while (from < events.size() && !closed);
   }

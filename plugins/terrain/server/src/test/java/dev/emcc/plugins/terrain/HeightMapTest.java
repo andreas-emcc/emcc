@@ -47,7 +47,7 @@ class HeightMapTest {
     for (int i = 0; i < overrides.length; i += 2) {
       settings = settings.with((String) overrides[i], JsonNumber.of(((Number) overrides[i + 1]).longValue()));
     }
-    ctx = FakePluginContext.builder(Manifest.id()).settings(settings).folder("heights", path).build();
+    ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings).folder("heights", path).build();
     Plugin plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(ctx);
     plugin.start();

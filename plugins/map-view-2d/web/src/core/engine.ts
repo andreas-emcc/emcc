@@ -29,6 +29,13 @@ export interface EnginePointerEvent {
    * there); absent for none.
    */
   readonly keys?: 'add' | 'other';
+  /**
+   * For a `down`, whether it is a plain press with the main button and no modifier key, the only
+   * press that can grab (brief function 15). `false` for the right button, or for Ctrl, Cmd, Alt or
+   * Shift held: such a press is the menu or a box, never a grab, whichever order the browser sends
+   * `contextmenu` in (Windows after the release, Linux and macOS on the press). Absent: as `true`.
+   */
+  readonly primary?: boolean;
 }
 
 /** One map layer, as the engine stacks and shows it. */

@@ -1,0 +1,29 @@
+{
+  "id": "ita-settings-hook",
+  "name": "ITA settings hook test plugin",
+  "version": "1.0.0",
+  "sdkVersion": "^1.14.0",
+  "kind": "utility",
+  "server": { "entryClass": "dev.emcc.itatest.hook.HookPlugin" },
+  "settings": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "description": "What the settings hook does with these values at the next start whose stored version differs: up (brings them across), throw (fails), bad (gives values the schema refuses).",
+        "type": "string",
+        "enum": ["up", "throw", "bad"],
+        "default": "up"
+      },
+      "name": {
+        "description": "Free text; the hook appends -upgraded.",
+        "type": "string",
+        "default": "initial"
+      },
+      "from": {
+        "description": "Written by the hook: the stored version it was given, or none.",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

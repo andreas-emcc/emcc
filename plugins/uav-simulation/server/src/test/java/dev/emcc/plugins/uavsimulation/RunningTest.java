@@ -271,4 +271,126 @@ class RunningTest {
     ctx.advance(Duration.ofMinutes(2));
     assertThat(ctx.effectiveStatus().detail()).startsWith("2 cameras, 1 running").contains("last minute: 1500 poses");
   }
+
+  // ---------------------------------------------------------------- the easing (owner BEJ A)
+
+  /** The latest pose's azimuth, −180 to 180: every platform here has no direction. */
+  private static double azimuth(Rig rig, UUID camera) {
+    double a = pose(rig, camera).getObject("pointing").getNumber("azimuth").doubleValue();
+    return a > 180 ? a - 360 : a;
+  }
+
+  private static Position north(double metresEast) {
+    Position p = Geodesy.direct(Geodesy.direct(Position.of(17.3, 62.4), 0, 1000), 90, metresEast);
+    return Position.of(p.longitude(), p.latitude(), 0.0);
+  }
+
+  private static UUID tracking(Rig rig, UUID target) {
+    UUID platform = rig.track(rig.layer, Position.of(17.3, 62.4, 1000), null, null, "Hawk 1");
+    UUID id = rig.camera(platform, "\"mode\": \"trackObject\", \"target\": \"" + target + "\", \"horizontalFov\": 20");
+    Rig.answer(rig.post("/cameras/" + id + "/start", "{}"), 200);
+    rig.ctx.advance(Duration.ofMillis(200));
+    assertThat(azimuth(rig, id)).as("at the target from the first frame").isCloseTo(0, within(0.01));
+    return id;
+  }
+
+  @Test
+  @DisplayName("BEJ A: a target's small move is eased over a second in the poses; a new frame rate meanwhile goes on from there; a far move is taken at once")
+  void aTargetsMoveIsEased() {
+    Rig rig = new Rig().started();
+    UUID target = rig.track(rig.layer, north(0), null, null, "Truck");
+    UUID id = tracking(rig, target);
+    rig.move(target, north(15), null, null); // 0.86° in azimuth
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).isBetween(0.0, 0.06);
+    rig.ctx.advance(Duration.ofMillis(480));
+    double half = azimuth(rig, id);
+    assertThat(half).isBetween(0.36, 0.54);
+    Rig.answer(rig.post("/cameras/" + id, "{\"frameRate\": 30}"), 200);
+    rig.ctx.advance(Duration.ofMillis(33));
+    assertThat(azimuth(rig, id)).as("no jump at a new frame rate").isBetween(half, half + 0.09);
+    rig.ctx.advance(Duration.ofMillis(600));
+    assertThat(azimuth(rig, id)).isCloseTo(0.86, within(0.01));
+
+    rig.move(target, north(400), null, null); // 21.8°
+    rig.ctx.advance(Duration.ofMillis(33));
+    assertThat(azimuth(rig, id)).as("a far move at once").isCloseTo(21.8, within(0.05));
+  }
+
+  @Test
+  @DisplayName("BEJ A: a new target, another mode, another platform and a new start are taken at once, also while a move is eased")
+  void aNewAimIsTakenAtOnce() {
+    Rig rig = new Rig().started();
+    UUID target = rig.track(rig.layer, north(0), null, null, "Truck");
+    UUID other = rig.track(rig.layer, north(10), null, null, "Tank");
+    UUID id = tracking(rig, target);
+
+    rig.move(target, north(15), null, null);
+    rig.ctx.advance(Duration.ofMillis(80));
+    Rig.answer(rig.post("/cameras/" + id, "{\"target\": \"" + other + "\"}"), 200);
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).as("a new target").isCloseTo(0.57, within(0.01));
+
+    rig.move(other, north(0), null, null);
+    rig.ctx.advance(Duration.ofMillis(80));
+    Rig.answer(rig.post("/cameras/" + id, "{\"mode\": \"fixed\", \"azimuth\": 3}"), 200);
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).as("another mode").isEqualTo(3);
+    Rig.answer(rig.post("/cameras/" + id, "{\"mode\": \"trackObject\", \"target\": \"" + other + "\"}"), 200);
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).as("and back").isCloseTo(0, within(0.01));
+
+    rig.move(other, north(15), null, null);
+    rig.ctx.advance(Duration.ofMillis(80));
+    UUID second = rig.track(rig.layer, Position.of(17.3, 62.4, 900), null, null, "Hawk 2");
+    Rig.answer(rig.post("/cameras/" + id, "{\"platform\": \"" + second + "\"}"), 200);
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).as("another platform").isCloseTo(0.86, within(0.01));
+
+    rig.move(other, north(0), null, null);
+    rig.ctx.advance(Duration.ofMillis(80));
+    Rig.answer(rig.post("/cameras/" + id + "/stop", "{}"), 200);
+    Rig.answer(rig.post("/cameras/" + id + "/start", "{}"), 200);
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(azimuth(rig, id)).as("a new start").isCloseTo(0, within(0.01));
+  }
+
+  @Test
+  @DisplayName("BEJ A: the platform's height goes on at its climb, and another camera's new subscription makes neither its place nor its height hop")
+  void aClimbingPlatformThroughANewSubscription() {
+    Rig rig = new Rig().started();
+    Position start = Position.of(17.3, 62.4, 500);
+    UUID track = rig.track(rig.layer, start, 90.0, 50.0, "Hawk 1");
+    UUID id = rig.camera(track, "");
+    Rig.answer(rig.post("/cameras/" + id + "/start", "{}"), 200);
+    rig.ctx.advance(Duration.ofSeconds(1));
+    Position moved = Geodesy.direct(start, 90, 50);
+    rig.move(track, Position.of(moved.longitude(), moved.latitude(), 510.0), 90.0, 50.0);
+    rig.ctx.advance(Duration.ofMillis(520));
+    assertThat(position(pose(rig, id)).altitude()).isCloseTo(515.2, within(0.01));
+    rig.camera(rig.track(rig.layer, Position.of(17.4, 62.5, 300), null, null, "Hawk 2"), "");
+    rig.ctx.advance(Duration.ofMillis(40));
+    assertThat(position(pose(rig, id)).altitude()).as("after the new snapshot").isCloseTo(515.6, within(0.01));
+    assertThat(Geodesy.inverse(start, position(pose(rig, id))).distanceMetres()).isCloseTo(78, within(0.1));
+  }
+
+  @Test
+  @DisplayName("Criterion 57: a platform without a speed that climbs goes on up through another camera's new subscription and is back at its altitude 1.5 s after its last move")
+  void aMultirotorTakesOff() {
+    Rig rig = new Rig().started();
+    UUID track = rig.track(rig.layer, Position.of(17.3, 62.4, 500), null, null, "Quad 1");
+    UUID id = rig.camera(track, "");
+    Rig.answer(rig.post("/cameras/" + id + "/start", "{}"), 200);
+    rig.ctx.advance(Duration.ofSeconds(1));
+    rig.move(track, Position.of(17.3, 62.4, 502), null, null);
+    rig.ctx.advance(Duration.ofMillis(600));
+    rig.camera(rig.track(rig.layer, Position.of(17.4, 62.5, 300), null, null, "Hawk 2"), "");
+    rig.ctx.advance(Duration.ofMillis(200));
+    assertThat(position(pose(rig, id)).altitude()).as("a new snapshot changes nothing").isCloseTo(503.6, within(0.01));
+    rig.move(track, Position.of(17.3, 62.4, 502), null, null);
+    rig.ctx.advance(Duration.ofMillis(600));
+    assertThat(position(pose(rig, id)).altitude()).as("the same values are no move").isCloseTo(504.8, within(0.01));
+    rig.ctx.advance(Duration.ofMillis(120));
+    assertThat(position(pose(rig, id))).isEqualTo(Position.of(17.3, 62.4, 502));
+  }
 }

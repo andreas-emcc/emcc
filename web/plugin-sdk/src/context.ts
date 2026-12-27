@@ -13,6 +13,7 @@ import type { SteppedFade } from './fade.ts';
 import type { DisplaySettings } from './display.ts';
 import type { ComponentType } from 'react';
 import type { Unsubscribe } from './events.ts';
+import type { Windows } from './windows.ts';
 import type {
   ChangeEvent, ChangeRejection, ChangeRequest, ExternalRef, FieldValue, JsonValue, Layer, LayerContent, MapObject, MapObjectContent, Position, SecurityLabel,
   Timestamp, Uuid,
@@ -135,10 +136,18 @@ export interface SettingsPanelProps {
    * The saved settings, as `ctx.settings`: new values after every accepted change, another admin's
    * too, also while the panel has unsaved changes. The panel decides what to do with them. Its own
    * accepted `save` arrives here too, and is not another admin's change.
+   *
+   * **With the schema's defaults filled in** for absent settings (SDK 1.14.0's wording of CR-0065;
+   * owner AVQ A): a value here may be a default the admin never set. **Do not save them back
+   * whole:** that would store copies of the defaults, which then no longer follow the manifest's
+   * defaults after a plugin update. Save only what the admin changed in the panel, on top of what
+   * was stored; until the SDK gives the stored values themselves (proposed for M13), keep a setting
+   * the admin did not touch out of what you save when it equals its schema default.
    */
   readonly values: Settings;
   /**
-   * Saves the complete values through `PUT /api/settings/plugins/{id}`. ECore validates them
+   * Saves the complete values through `PUT /api/settings/plugins/{id}`: what is stored, so not the
+   * defaults filled into {@link values} for settings the admin did not set. ECore validates them
    * against the schema and checks `settings.admin`: the result is `ok` with the values as saved,
    * or the problems. Rejects only on a transport failure or a refused permission.
    */
@@ -199,6 +208,23 @@ export interface Ui {
    * became in 1.3.0: call it without `?.`.
    */
   addSettingsField(field: SettingsField): Unsubscribe;
+  /**
+   * SDK 1.14.0 (CR-0068 part 3; ADR-0074 point 10): opens the shell's export dialog for the layer
+   * `layerId`. Returns at once. The dialog is the shell's, with its rights check (the right to see
+   * the layer), the count and the highest classification, and it saves `<layer name>.emcc-layer.json`.
+   * Optional until the 1.14.0 freeze, required from it.
+   *
+   * @example
+   * ctx.ui.openLayerExport?.(layer.id);
+   */
+  openLayerExport?(layerId: Uuid): void;
+  /**
+   * SDK 1.14.0 (CR-0068 part 3; ADR-0074 points 3 to 7 and 10): opens the shell's import dialog for
+   * the workspace shown, which is where the import goes. Returns at once. The dialog is the shell's:
+   * the file, the whole-file check, the preview, the choice of a copy or the ids kept, the job, and
+   * its rights checks. Optional until the 1.14.0 freeze, required from it.
+   */
+  openLayerImport?(): void;
 }
 
 /**
@@ -506,9 +532,20 @@ export interface PluginContext {
   readonly pluginId: string;
   readonly log: PluginLog;
   readonly status: StatusReporter;
-  /** The plugin's **current** settings, replaced as a whole when a user with `settings.admin` changes them (SDK v1). */
+  /**
+   * The plugin's **current** settings, replaced as a whole when a user with `settings.admin` changes them (SDK v1).
+   *
+   * SDK 1.14.0 (CR-0065): the stored values, validated by ECore against the manifest's settings
+   * schema, with each absent property that has a `default` in the schema given that default: in
+   * the settings object and, at any depth, in every object present and every object item of an
+   * array. An absent object without a `default` stays absent, a field that the settings form
+   * hides (`x-emc2.visibleWhen`) is not filled, and nothing inside a field with a `$ref` is. If the
+   * filled values do not match the schema, the stored values come unfilled and ECore logs a
+   * warning. The settings view (`GET /api/settings/plugins/{id}`) and the export keep the stored
+   * values.
+   */
   readonly settings: Settings;
-  /** Called with the complete new settings after each accepted change. */
+  /** Called with the complete new settings, as `settings` gives them, after each accepted change. */
   onSettingsChange(listener: (settings: Settings) => void): Unsubscribe;
   /** The logged-in user and their permissions (ADR-0022). */
   readonly user: User;
@@ -605,6 +642,14 @@ export interface PluginContext {
    * const order = classificationOrder(ctx.classifications, ctx.defaultLabel.policyIdentifier.name);
    */
   readonly classifications: ClassificationOrders;
+  /**
+   * SDK 1.14.0 (CR-0068 part 1; ADR-0072): the plugin's windows: views it registers, windows of them
+   * opened by key, and a channel between its pages ({@link Windows}). In a window page `current`
+   * names the window; there the shell shows that view alone and accepts, without showing, what
+   * draws in the main page (panels, overlays, the map view, settings panels and fields). Optional
+   * until the 1.14.0 freeze, required from it.
+   */
+  readonly windows?: Windows;
 }
 
 /** SDK 1.5.0 part 4: each policy's name with its classifications, lowest first. */

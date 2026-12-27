@@ -31,7 +31,7 @@ describe('draw-tactical web part', () => {
 
   it('is a web-only plugin that requires the map view and the symbology service, needs objects.edit and no internet', () => {
     expect(manifest.id).toBe('draw-tactical');
-    expect(manifest.sdkVersion).toBe('^1.9.0'); // friendlyGraphicColourOf and friendlyColour are SDK 1.9.0
+    expect(manifest.sdkVersion).toBe('^1.10.0'); // hideLabel (the amplifier lists' rows, UXA 2026-12-12) is SDK 1.10.0; friendlyGraphicColourOf is 1.9.0
     expect(manifest.requires).toEqual(['emc2.map-view', 'emc2.symbols']);
     expect(manifest.permissions).toEqual(['objects.edit']);
     expect(manifest.kind).toBe('general');

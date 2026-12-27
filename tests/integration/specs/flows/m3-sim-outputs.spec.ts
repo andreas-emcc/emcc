@@ -2,6 +2,7 @@
 // Quick run of this file alone: node tests/integration/run.mjs --skip-build -- specs/flows/m3-sim-outputs.spec.ts
 import { expect, test, type Page } from '@playwright/test';
 import { setLinks } from '../../lib/cot';
+import { serverQuiet } from '../../lib/barrier';
 import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
 import { bottomPanel, mapCentre, nextEvent, positionAt, withM0 } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
@@ -202,7 +203,7 @@ test('criterion 14: the chosen cot link renamed or removed shows as missing in t
           await expect(missing).toContainText('Chosen, but not offered now.');
           expect((await simulator(server, '/outputs')).chosen, `${what}: still chosen`).toEqual([{ id: 'cot/sim-out', missing: true }]);
           const quiet = sent().length;
-          await page.waitForTimeout(2_500);
+          await serverQuiet(all, 2_500); // the wait, then every change the store had applied (TEST-5)
           expect(sent().length, `${what}: nothing sent while missing`).toBeLessThanOrEqual(quiet + 1);
           // The link back: offered and used again.
           await linkCot(server, double, ['sim-out']);

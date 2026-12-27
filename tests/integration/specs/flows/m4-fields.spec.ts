@@ -1,5 +1,6 @@
 // Quick run: @plugin-draw-symbols @plugin-simulator @plugin-cot @plugin-ais @plugin-gmti @plugin-layer-panel @settings
 import { expect, test, type Locator } from '@playwright/test';
+import { pageQuiet } from '../../lib/barrier';
 import { setLinks } from '../../lib/cot';
 import { addable, addSet, applied, chosen, fieldSets, properties, select, symbolAt, symbolsPanel, updatesOf, watchRequests, type Request, type State } from '../../lib/fields';
 import { createLayer, createSymbol, LiveClient, seededLayer } from '../../lib/live.mjs';
@@ -136,7 +137,7 @@ test('draw-symbols, edit (criteria 44, 45, 47 and 49 with the real cot; one set 
     await stale.fill('45');
     await stale.fill('');
     await stale.press('Enter');
-    await page.waitForTimeout(1_500); // nothing may be sent: a fixed wait, the absence is the check
+    await pageQuiet(page, 1_500); // nothing may be sent: the wait, then the page's own barrier (TEST-5)
     expect(sent.slice(from).filter((r) => r.entityId === plain), 'typed and emptied: nothing sent').toEqual([]);
 
     // A rename forwards the set and names no field (criterion 49's forwarding, with sets).
@@ -162,7 +163,7 @@ test('draw-symbols, edit (criteria 44, 45, 47 and 49 with the real cot; one set 
     await expect(chosen(fieldSets(panel).list), 'the drop-down still chooses the set to see').toHaveText('CoT unit');
     await expect(chosen(field(unitGroup(panel), 'Team'))).toHaveText('Red');
     for (const [, role, label] of COT_UNIT) await expect(unitGroup(panel).getByRole(role, { name: label, exact: true }), `${label} read only`).toBeDisabled();
-  });
+  }, { probe: true }); // the probe: the page's barrier (lib/barrier.ts)
 });
 
 test('draw-symbols, create (criterion 46 with the real cot; one set at a time): the Symbols panel\'s "+" adds cot.unit, chosen in the drop-down and no longer offered; with a Callsign set there, every symbol placed lists the set and names only cot.callsign', async ({ browser }, testInfo) => {

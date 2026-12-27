@@ -73,6 +73,8 @@ public final class LinksWorker implements Handler<LinksMsg> {
   private @Nullable WorkerRef<LinksMsg> self;
   /** The camera-control channel the link workers were last told of. */
   private @Nullable ChannelId cameraChannel;
+  /** The channels that take {@code fmv.vehicle-video} (function 32). */
+  private List<ChannelId> videoChannels = List.of();
 
   private static final class Removal {
     @Nullable Layer layer;
@@ -142,6 +144,18 @@ public final class LinksWorker implements Handler<LinksMsg> {
       if (info.takesDeclared(Camera.KIND)) {
         found = info.id();
         break;
+      }
+    }
+    List<ChannelId> video = new ArrayList<>();
+    for (ChannelInfo info : list.channels()) {
+      if (info.takesDeclared(Video.KIND)) {
+        video.add(info.id()); // fmv's, for the vehicles' video announcements (function 32)
+      }
+    }
+    if (!video.equals(videoChannels)) {
+      videoChannels = List.copyOf(video);
+      for (WorkerRef<LinkMsg> slot : slots) {
+        slot.send(new LinkMsg.VideoChannels(videoChannels));
       }
     }
     if (Objects.equals(found, cameraChannel)) {

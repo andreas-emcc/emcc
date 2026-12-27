@@ -25,6 +25,7 @@ import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +41,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -66,6 +69,20 @@ class OidcLoginTest {
 
   @Autowired private Environment environment;
   @Autowired private LoginRenewal renewal;
+  /**
+   * The login's clock (the review's TEST-6): the system's plus an offset a test moves forward instead of sleeping.
+   * Tokens are still issued by the real time, so a test sets the next token's lifetime longer than the time it skips.
+   */
+  static final SkippingClock CLOCK = new SkippingClock();
+
+  @TestConfiguration
+  static class Clocks {
+    @Bean
+    Clock loginClock() {
+      return CLOCK;
+    }
+  }
+
   /** One browser: its own cookies, no automatic redirects. */
   private HttpClient browser;
   private CookieManager cookies;
@@ -109,6 +126,7 @@ class OidcLoginTest {
     IAM.refuseRefresh = false;
     IAM.failing = false;
     renewal.outagePause = Duration.ZERO;
+    CLOCK.reset();
     cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
     browser = HttpClient.newBuilder().cookieHandler(cookies).followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(Duration.ofSeconds(5)).build();
@@ -304,6 +322,28 @@ class OidcLoginTest {
         .contains("<a href=\"/\">Try again</a>");
   }
 
+  /** The review's FORM-20: a login, a logout and a failed login are logged with the user, the session and the address. */
+  @Test
+  @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+  void loginsLogoutsAndFailedLoginsAreLoggedWithUserSessionAndAddress(org.springframework.boot.test.system.CapturedOutput output)
+      throws Exception {
+    logIn(ALICE);
+    String session = sessionId();
+    String reference = LoginLog.reference(session);
+    send(HttpRequest.newBuilder(uri("/logout")).header("Origin", base()).POST(HttpRequest.BodyPublishers.noBody()));
+    String start = page("/").headers().firstValue("Location").orElseThrow();
+    String toIam = send(HttpRequest.newBuilder(URI.create(start).isAbsolute() ? URI.create(start) : uri(start)).GET())
+        .headers().firstValue("Location").orElseThrow();
+    Map<String, String> authorization = FakeIam.form(URI.create(toIam).getRawQuery());
+    send(HttpRequest.newBuilder(URI.create(authorization.get("redirect_uri") + "?error=access_denied&state="
+        + java.net.URLEncoder.encode(authorization.get("state"), java.nio.charset.StandardCharsets.UTF_8))).GET());
+
+    assertThat(output.getOut()).contains("Login: user " + ALICE.sub() + ", session " + reference + ", from 127.0.0.1")
+        .contains("Logout: user " + ALICE.sub() + ", session " + reference + ", from 127.0.0.1")
+        .containsPattern("A login did not succeed: .*access_denied.*; session [0-9a-f-]+, from 127\\.0\\.0\\.1")
+        .as("the session id is the login's cookie: never in the log").doesNotContain(session);
+  }
+
   // ---- The end of a login session ---------------------------------------------------------------
 
   @Test
@@ -473,7 +513,10 @@ class OidcLoginTest {
     HttpResponse<String> bad = putDisplay("/api/display", "{\"symbolSize\":12}");
     assertThat(bad.statusCode()).isEqualTo(400);
     assertThat(bad.body()).isEqualTo("{\"problem\":\"symbolSize is a whole number from 16 to 96\"}");
-    assertThat(putDisplay("/api/display", "{\"symbolSize\":").statusCode()).as("not JSON").isEqualTo(400);
+    HttpResponse<String> notJson = putDisplay("/api/display", "{\"symbolSize\":");
+    assertThat(notJson.statusCode()).as("not JSON").isEqualTo(400);
+    assertThat(notJson.body()).startsWith("{\"problem\":\"the body is not valid JSON: ")
+        .as("the first problem, not the parser's message with its excerpt (FORM-40)").doesNotContain("Source");
     assertThat(send(HttpRequest.newBuilder(uri("/api/user-documents/core/display")).header("Origin", base())
         .PUT(HttpRequest.BodyPublishers.ofString("{}"))).statusCode()).as("only through /api/display").isEqualTo(400);
     assertThat(putDisplay("/api/settings/display", "{\"symbolSize\":20}").statusCode()).as("alice may only edit objects").isEqualTo(403);
@@ -568,28 +611,35 @@ class OidcLoginTest {
 
   @Test
   void noRequestIsServedOnAnExpiredTokenThatTheIamWillNotRenew() throws Exception {
-    IAM.accessTokenSeconds = 1;
+    // The login's clock skips ahead instead of the test sleeping (TEST-6); each next token outlives the time skipped.
+    IAM.accessTokenSeconds = 60;
     logIn(ALICE);
     LiveWebSocketTest.Received received = openLivePicture(true);
     received.next("welcome");
-    Thread.sleep(1_500); // the access token has expired
+    assertThat(get("/api/config").statusCode()).as("not expired: the IAM is not asked").isEqualTo(200);
+    IAM.accessTokenSeconds = 1_000;
+    CLOCK.skip(Duration.ofSeconds(61)); // the access token has expired
 
     int refreshes = (int) IAM.tokenRequests.stream().filter(r -> "refresh_token".equals(r.get("grant_type"))).count();
     assertThat(get("/api/config").statusCode()).as("expired, renewed on the way").isEqualTo(200);
     assertThat(IAM.tokenRequests.stream().filter(r -> "refresh_token".equals(r.get("grant_type"))).count()).isEqualTo(refreshes + 1);
-    Thread.sleep(1_500);
+    IAM.accessTokenSeconds = 100_000;
+    CLOCK.skip(Duration.ofSeconds(1_001));
 
-    renewal.outagePause = Duration.ofSeconds(2);
+    renewal.outagePause = Duration.ofMinutes(2);
     IAM.failing = true; // the IAM cannot answer: not served, but not logged out either
     int asked = IAM.tokenRequests.size();
     assertThat(get("/api/config").statusCode()).isEqualTo(503);
     assertThat(get("/api/plugins").statusCode()).as("right after the outage").isEqualTo(503);
-    assertThat(IAM.tokenRequests).as("the IAM is not asked again at once").hasSize(asked + 1);
+    CLOCK.skip(Duration.ofSeconds(119));
+    assertThat(get("/api/plugins").statusCode()).as("a second before the pause ends").isEqualTo(503);
+    assertThat(IAM.tokenRequests).as("the IAM is not asked again during the pause").hasSize(asked + 1);
     assertThat(received.closed).isNotDone();
     IAM.failing = false;
-    Thread.sleep(2_000); // the pause after the outage
+    CLOCK.skip(Duration.ofSeconds(1)); // the pause after the outage is over
     assertThat(get("/api/config").statusCode()).isEqualTo(200);
-    Thread.sleep(1_500);
+    assertThat(IAM.tokenRequests).as("asked again right after it").hasSize(asked + 2);
+    CLOCK.skip(Duration.ofSeconds(100_001));
 
     IAM.refuseRefresh = true; // e.g. the user was disabled at the IAM
     assertThat(get("/api/plugins").statusCode()).as("any request, not only the keep-alive").isEqualTo(401);

@@ -97,8 +97,9 @@ public record Pose(
    * @param pose the pose
    * @param held whether the platform's extrapolation stopped at {@link Fix#MAX_EXTRAPOLATION}
    * @param targetGone whether Track an object's target is gone and the last aim was kept (U7)
+   * @param easing Track an object with its target: the easing for the next frame, else {@code null}
    */
-  public record Computed(Pose pose, boolean held, boolean targetGone) {}
+  public record Computed(Pose pose, boolean held, boolean targetGone, @Nullable Easing easing) {}
 
   /**
    * The pose at {@code time} (brief functions 3 to 6).
@@ -110,16 +111,19 @@ public record Pose(
    * @param time the frame time
    * @param sinceStart the time since the camera started (the sweep's phase)
    * @param last the previous frame's aim, or {@code null}
+   * @param easing the previous frame's easing, or {@code null} at a start and after a change of target,
+   *     mode or platform
    */
-  public static Computed at(String cameraId, Setup setup, Platform platform, @Nullable Fix target, Instant time, Duration sinceStart, @Nullable Aim last) {
+  public static Computed at(String cameraId, Setup setup, Platform platform, @Nullable Fix target, Instant time, Duration sinceStart, @Nullable Aim last,
+      @Nullable Easing easing) {
     Fix.Extrapolated moved = platform.fix().at(time);
     Position p = moved.position();
     double height = p.altitude() != null ? p.altitude() : setup.height();
     Position camera = Position.of(p.longitude(), p.latitude(), height);
     double heading = platform.fix().heading();
-    Gimbal.Pointed pointed = Gimbal.point(setup.pointing(), camera, heading, time, sinceStart, target, last);
+    Gimbal.Pointed pointed = Gimbal.point(setup.pointing(), camera, heading, time, sinceStart, target, last, easing);
     Pose pose = new Pose(cameraId, time, camera, heading, 0, 0, pointed.aim(), 0, setup.horizontalFov(),
         FieldOfView.vertical(setup.horizontalFov(), setup.frame()), setup.frame(), platform.name(), setup.mission(), platform.label());
-    return new Computed(pose, moved.held(), pointed.targetGone());
+    return new Computed(pose, moved.held(), pointed.targetGone(), pointed.easing());
   }
 }

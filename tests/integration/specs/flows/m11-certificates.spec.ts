@@ -92,7 +92,8 @@ test('a TLS credential imported in Settings › Certificates (C10, C11; CR-0064,
 
       // The link names a credential that is not there yet: it does not connect.
       await setLinks(server, [{ name: 'ita-tak', direction: 'in', transport: 'tls', port: double.port, tlsCredential: 'ita-tak', refreshSeconds: 0 } as never]);
-      await page.waitForTimeout(3_000);
+      // Not a fixed wait (TEST-5): the link has tried and says why it failed, and then has not connected.
+      await expect.poll(() => linkStatus(server, 'ita-tak'), { timeout: 30_000, message: 'the link fails on the missing credential' }).toMatch(/credential 'ita-tak' is missing/);
       expect(double.connections.length, 'no connection without the credential').toBe(0);
       testInfo.annotations.push({ type: 'the link before the import', description: await linkStatus(server, 'ita-tak') });
 

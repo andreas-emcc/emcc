@@ -18,7 +18,9 @@
 
 .layer-panel-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: var(--emc2-space-gap);
 }
 
 /* "New layer" stays reachable while the list scrolls under it, also in the low bottom pane. */
@@ -126,6 +128,11 @@
   display: flex;
   flex: none;
   margin-left: auto;
+}
+
+/* The row's "More actions" button and its menu, which the popover places against it (brief, function 25). */
+.layer-panel-menu {
+  display: flex;
 }
 
 /* The new-layer dialog's fields, one under the other (brief, function 23). */

@@ -2,6 +2,7 @@ package dev.emcc.ecore.geo;
 
 import dev.emcc.sdk.model.Geometry;
 import dev.emcc.sdk.model.Position;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -42,8 +43,9 @@ public final class GeoArea {
   private final Cap bound;
 
   /**
-   * @param ring at least four positions, the first equal to the last
-   * @param inside a position inside the ring
+   * @param ring at least four positions, the first equal to the last, with three distinct corners and an area (repeats in
+   *     a row are left out)
+   * @param inside a position inside the ring, not on it
    * @param marginMetres a margin in metres, or 0
    * @param marginShare a margin as a share of the greatest distance from {@code inside} to the
    *     ring, or 0 (the SDK's {@code Margin.Share}); added to {@code marginMetres}
@@ -56,10 +58,14 @@ public final class GeoArea {
     if (!(marginMetres >= 0) || !(marginShare >= 0)) {
       throw new IllegalArgumentException("a margin is not negative");
     }
-    n = ring.size() - 1;
+    List<double[]> corners = corners(ring);
+    if (corners.size() < 4) {
+      throw new IllegalArgumentException("a ring has at least three distinct corners");
+    }
+    n = corners.size() - 1;
     for (int i = 0; i < n; i++) {
-      double[] a = Sphere.vec(ring.get(i).longitude(), ring.get(i).latitude());
-      double[] b = Sphere.vec(ring.get(i + 1).longitude(), ring.get(i + 1).latitude());
+      double[] a = corners.get(i);
+      double[] b = corners.get(i + 1);
       if (Sphere.angle(a, b) > Math.PI - 1e-9) {
         throw new IllegalArgumentException("ring positions " + i + " and " + (i + 1)
             + " lie opposite each other on the earth: the edge between them has no direction");
@@ -69,7 +75,7 @@ public final class GeoArea {
     ay = new double[n + 1];
     az = new double[n + 1];
     for (int i = 0; i <= n; i++) {
-      double[] v = Sphere.vec(ring.get(i).longitude(), ring.get(i).latitude());
+      double[] v = corners.get(i);
       ax[i] = v[0];
       ay[i] = v[1];
       az[i] = v[2];
@@ -108,6 +114,12 @@ public final class GeoArea {
       tby[i] = tb[1];
       tbz[i] = tb[2];
       insideSide[i] = Sphere.orient(a, b, c);
+      if (Sphere.angle(a, c) == 0 || insideSide[i] == 0 && len > 0 && Sphere.dot(ta, c) >= 0 && Sphere.dot(tb, c) >= 0) {
+        throw new IllegalArgumentException("the inside position lies on the ring (edge " + i + ")");
+      }
+    }
+    if (hasNoArea()) {
+      throw new IllegalArgumentException("the ring has no area");
     }
     ringRadius = ringRadius();
     marginAngle = marginMetres * Sphere.PAD / Sphere.R + marginShare * ringRadius;
@@ -193,6 +205,40 @@ public final class GeoArea {
   /** A cap holding the whole area with its margin. */
   public Cap bound() {
     return bound;
+  }
+
+  /** The ring's corners as unit vectors, repeats in a row left out: the first again at the end. */
+  private static List<double[]> corners(List<Position> ring) {
+    List<double[]> corners = new ArrayList<>(ring.size());
+    for (Position p : ring) {
+      double[] v = Sphere.vec(p.longitude(), p.latitude());
+      if (corners.isEmpty() || Sphere.angle(corners.getLast(), v) > 0) {
+        corners.add(v);
+      }
+    }
+    if (corners.size() > 1 && Sphere.angle(corners.getFirst(), corners.getLast()) > 0) {
+      corners.add(corners.getFirst()); // cannot happen for a closed ring; kept so the ring stays closed
+    }
+    return corners;
+  }
+
+  /**
+   * True if the ring encloses no area (the review's TEST-3): all corners on one great circle, or a ring that runs back
+   * over itself. Then every point would count as inside and the area be the whole world. The signed area of a fan of
+   * triangles from the first corner, modulo the sphere's 4π, is zero then, up to rounding (about 0.6 m² per edge).
+   */
+  private boolean hasNoArea() {
+    double[] a = {ax[0], ay[0], az[0]};
+    double sum = 0;
+    for (int i = 1; i < n - 1; i++) {
+      double[] b = {ax[i], ay[i], az[i]};
+      double[] c = {ax[i + 1], ay[i + 1], az[i + 1]};
+      double triple = Sphere.dot(a, Sphere.cross(b, c));
+      sum += 2 * Math.atan2(triple, 1 + Sphere.dot(a, b) + Sphere.dot(b, c) + Sphere.dot(c, a));
+    }
+    double whole = 4 * Math.PI;
+    double rest = sum - whole * Math.rint(sum / whole);
+    return Math.abs(rest) < 1.5e-14 * n;
   }
 
   /** The greatest angle from {@code inside} to the ring, from eight samples per edge. */

@@ -33,6 +33,7 @@
 - **Updated 2026-11-24 for M10 (D3; M10's plan N5, owner AFJ A; Q14 B, AFF): function 47, Settings, criteria 109 to 112.** EPSG:4326 among the default projections; **a list an admin saved stays as it is**, and the manual says how to add 4326 (the UDA's).
 - Read also: **ADR-0032 (selection, object and map actions)**, **ADR-0033 (drawn shapes)**, ADR-0031 (setups), ADR-0027 (per-user data), ADR-0029 (design system), ADR-0009 (OpenLayers), **ADR-0025 (vector background maps)**, **ADR-0017 (client rendering needs a GPU)**, overview 4.5 and 4.7, `spikes/s2/README.md` (performance findings).
 
+- **Updated 2026-12-13 for M12's D8 (plan point 11; ADR-0075, ASE C, ASR A; CR-0068 part 4, approved AUM A): function 48 and criterion 113.** `initialCenter` is marked `x-emc2.kind: "position"`, so the settings form draws it as one coordinates field. `sdkVersion` `^1.14.0`. **For the owner's approval.**
 ## Purpose
 
 The 2D map engine in the Map Pane. It shows the background map and the whole live picture (all layers and objects; from M1 its area of interest, with clusters when zoomed out, function 12), and offers the `MapView` interface through which other plugins work with the map. It is the only plugin that uses OpenLayers. From M2 it also selects objects on the map, opens the right-click menus, and offers the drawing and editing service that other plugins draw with (ADR-0032, ADR-0033).
@@ -327,6 +328,15 @@ Built against SDK 1.4.0 part 2 (`renderGraphic`, `graphicCatalog` and `MapView.d
     - **the graticule** on a neutral background (no background chosen or available) is drawn in 4326 as in the others;
     - no contract and no other plugin changes; the coordinates plugin shows the cursor as before.
 
+## Functions (M12)
+
+Built against **web SDK 1.14.0** (CR-0068 part 4: the `position` kind), `sdkVersion` `^1.14.0`. PCA-map-view-2d's P1, after D8; checked against the CDA's field (C5). **Only the manifest changes.**
+
+48. **`initialCenter` marked `position`** (ADR-0075 points 1 and 6):
+    - **The manifest:** `initialCenter` gets `"kind": "position"` in its `x-emc2`, beside its `hint`; its shape is unchanged, an array of two numbers, longitude first, default `[15, 62]`, with no ranges, so the field keeps longitude within −180 to 180 and latitude within −90 to 90 (ADR-0075 point 1).
+    - **What the admin gets** (C5): the centre typed in any format `emc2.coordinates` reads, "Map centre" (the map as it is now, the easy way to set the start), "Selected object" and "Pick on map", with the stored decimal degrees under it. **No height:** the shape has none.
+    - **Unchanged:** how the map starts (function 1), the stored values and M11's settings.
+
 ## Out of scope (M0)
 
 Aggregation and clustering in M0 (owner; clients without a GPU were supported up to the budget in function 9, ADR-0017; from M1: function 12), 3D, WMTS sources (ADR-0035 point 5; WMS from M4: function 3), drawing of multipoint tactical graphics (spike S1; from M5: function 29), label-based filtering, an OpenLayers escape hatch.
@@ -352,7 +362,7 @@ Aggregation and clustering in M0 (owner; clients without a GPU were supported up
 |---|---|
 | Projections (list of id, proj4 text, extent, worldExtent) | EPSG:3857, EPSG:3413; **(M1)** also EPSG:3031 (Antarctic polar stereographic); **(M10)** also EPSG:4326, after EPSG:3857 (function 47) |
 | **(M1)** Preferred backgrounds (provider names, in order; function 3) | OpenStreetMap, Natural Earth |
-| Initial projection, centre (lon, lat) and zoom | EPSG:3857, 15° E 62° N, zoom 5 |
+| Initial projection, centre (lon, lat) and zoom | EPSG:3857, 15° E 62° N, zoom 5; **from M12 the centre is a position field** (function 48) |
 | Symbol size in pixels | 30; **(M5)** used only while the shell has no `ctx.display`, gone at the 1.4.0 freeze (function 35) |
 | Text amplifier threshold (visible symbols) | 2 000 |
 | Update cadence for large change streams | 1 s (ADR-0017 point 4) |
@@ -510,6 +520,7 @@ From M6, SDK 1.5.0 part 3 (the speed vector in steps; sensor report symbols, wit
 110. **(M10) Positions in 4326:** an object at 15° E, 60° N appears there, tested by converting back from screen to lon/lat (latitude ≠ longitude, as criterion 3); a line across the antimeridian is unwrapped; a polygon drawn returns correct lon/lat.
 111. **(M10) WMS in 4326:** a `wms` background listing EPSG:4326 is offered in 4326 in `'tiles'` mode; with WMS 1.3.0 a tile from 10° E to 20° E and 55° N to 65° N is requested with `BBOX=55,10,65,20` and `CRS=EPSG:4326`; with 1.1.1 `10,55,20,65` and `SRS`.
 112. **(M10) Backgrounds and the graticule in 4326** (in the browser): Natural Earth is drawn over the whole world, from −90° to 90°; with no background the graticule is drawn; switching from 3857 with OpenStreetMap (not listing 4326) falls back to Natural Earth and back again (as criterion 18).
+113. **(M12) The centre as a position field:** the manifest validates; `settingsHintsProblem` and `settingsTextProblem` pass; `positionShape` of `initialCenter`'s schema is `array`, `positionOf` reads `[15, 62]` as longitude 15, latitude 62 and refuses `[62, 95]`, and `positionValue(schema, 17.31, 62.39, 100)` writes `[17.31, 62.39]`. **Live** (with C5, recorded in the handover): "Map centre" in Settings › Map view stores the map's centre, and the next start shows the map there.
 
 ## Open questions for the owner
 

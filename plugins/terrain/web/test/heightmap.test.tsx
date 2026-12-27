@@ -405,6 +405,19 @@ describe('terrain web part: the height map', () => {
     expect(screen.queryByText(/Partly without data/)).toBeNull();
   });
 
+  it('function 16: a height map planned at the WMS says its source and tiles, and partly without WMS heights', async () => {
+    stubServer({ heightmap: () => jsonResponse(heightMapAnswer({ level: null, source: 'WMS 10 m', spacing: 10, cells: 0, wmsTiles: 4, partlyWithoutWmsHeights: true, partlyFromCoarser: true })) });
+    const { ctx, map } = await activated();
+    renderPanel(ctx);
+    fireEvent.click(screen.getByRole('button', { name: 'Draw a circle' }));
+    await drawCircle(map, SUNDSVALL, RADIUS);
+    const result = await screen.findByLabelText('Height map result');
+    expect(result.textContent).toContain('WMS 10 m, 4 tiles read');
+    expect(result.textContent).not.toContain('local source');
+    expect(result.textContent).not.toContain('DTED');
+    expect(screen.getByText(/Partly without WMS heights: some WMS tiles did not come in time/)).toBeDefined();
+  });
+
   it('function 13: an answer of an older server, which says only the DTED level, is still shown as DTED', async () => {
     const old = heightMapAnswer();
     delete old['source'];
@@ -623,6 +636,8 @@ describe('terrain web part: the height map', () => {
       leftOut: 0,
       partlyWithoutData: false,
       partlyFromCoarser: false,
+      wmsTiles: 0,
+      partlyWithoutWmsHeights: false,
       millis: 1,
       notes: [],
     };

@@ -22,7 +22,8 @@ export function udpHolders(port: number): Holder[] {
   const holders: Holder[] = [];
   for (const line of out.split('\n')) {
     const m = /\s(\S+):(\d+)\s+\S+\s.*pid=(\d+)/.exec(line);
-    if (m && Number(m[2]) === port) holders.push({ address: m[1], port, pid: Number(m[3]) });
+    // Java's UDP sockets are dual-stack on Linux: one bound to 127.0.0.1 is listed as [::ffff:127.0.0.1] (T7, 2026-12-21).
+    if (m && Number(m[2]) === port) holders.push({ address: m[1].replace(/^\[::ffff:([\d.]+)\]$/, '$1'), port, pid: Number(m[3]) });
   }
   return holders;
 }

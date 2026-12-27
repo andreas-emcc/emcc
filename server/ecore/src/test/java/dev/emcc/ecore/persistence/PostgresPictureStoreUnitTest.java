@@ -85,4 +85,15 @@ class PostgresPictureStoreUnitTest {
       assertThatThrownBy(store::load).isInstanceOf(IllegalStateException.class).hasMessageContaining("cannot be read");
     }
   }
+
+  @Test
+  void theNumberedStepsGoOnFromVersionOneWithoutAGap() {
+    PostgresPictureStore.SchemaStep two = new PostgresPictureStore.SchemaStep(2, "two", s -> List.of());
+    PostgresPictureStore.SchemaStep three = new PostgresPictureStore.SchemaStep(3, "three", s -> List.of());
+    assertThat(PostgresPictureStore.schemaVersion(List.of())).isEqualTo(1);
+    assertThat(PostgresPictureStore.schemaVersion(List.of(two, three))).isEqualTo(3);
+    assertThatThrownBy(() -> PostgresPictureStore.schemaVersion(List.of(three))).hasMessageContaining("does not follow version 1");
+    assertThatThrownBy(() -> PostgresPictureStore.schemaVersion(List.of(two, two))).hasMessageContaining("does not follow version 2");
+    assertThat(PostgresPictureStore.SCHEMA_VERSION).as("M12 has one numbered step: day partitions are UTC days").isEqualTo(2);
+  }
 }

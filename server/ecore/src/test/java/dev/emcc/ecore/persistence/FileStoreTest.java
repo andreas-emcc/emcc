@@ -552,6 +552,43 @@ class FileStoreTest {
   }
 
   @Test
+  void theUpgradesReadAppliesTheJournalAndWritesNothing() throws IOException {
+    try (FileStore store = loaded()) {
+      store.append(layerCreated(1));
+      store.append(layerCreated(2));
+    }
+    List<String> before;
+    try (var files = Files.list(dir)) {
+      before = files.map(p -> p.getFileName().toString()).sorted().toList();
+    }
+    String journal = Files.readString(dir.resolve(FileStore.JOURNAL));
+    String snapshot = Files.readString(dir.resolve(FileStore.SNAPSHOT));
+
+    PictureSnapshot read = store().readOnly();
+
+    assertThat(read.layers()).hasSize(2);
+    assertThat(read.sequenceNo()).isEqualTo(2);
+    try (var files = Files.list(dir)) {
+      assertThat(files.map(p -> p.getFileName().toString()).sorted().toList()).isEqualTo(before);
+    }
+    assertThat(Files.readString(dir.resolve(FileStore.JOURNAL))).isEqualTo(journal);
+    assertThat(Files.readString(dir.resolve(FileStore.SNAPSHOT))).isEqualTo(snapshot);
+  }
+
+  @Test
+  void theUpgradesReadRefusesAPictureTheStartWouldMigrate() throws IOException {
+    try (FileStore store = loaded()) {
+      store.append(layerCreated(1));
+    }
+    Files.delete(dir.resolve(FileStore.SNAPSHOT)); // a journal alone is data model 0.1.0's
+
+    assertThatThrownBy(() -> store().readOnly()).isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("only a start of its own release migrates");
+    assertThat(dir.resolve(FileStore.KEPT_0_1_0)).doesNotExist();
+    assertThat(dir.resolve(FileStore.SNAPSHOT)).doesNotExist();
+  }
+
+  @Test
   void aSnapshotThatIsNotAPictureStopsTheLoad() throws IOException {
     Files.writeString(dir.resolve(FileStore.SNAPSHOT), "{\"sequenceNo\": 3}");
 

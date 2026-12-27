@@ -300,7 +300,7 @@ class ConversionHubTest {
       asked.add(command);
       return switch (command.getLast()) {
         case "-version" -> "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers";
-        case "-encoders" -> "Encoders:\n ------\n V....D libx264    H.264";
+        case "-encoders" -> "Encoders:\n ------\n V....D mpeg4      MPEG-4 part 2 (no H.264 encoder; libx264 counts since CR-0066)";
         case "-decoders" -> "Decoders:\n ------\n V.S.BD mpeg2video  MPEG-2 video";
         default -> "Formats:\n ---\n DE  mpegts   MPEG-TS";
       };

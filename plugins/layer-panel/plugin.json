@@ -1,8 +1,8 @@
 {
   "id": "layer-panel",
   "name": "Layers",
-  "version": "0.7.0",
-  "sdkVersion": "^1.8.0",
+  "version": "0.8.0",
+  "sdkVersion": "^1.14.0",
   "icon": "Layers",
   "kind": "general",
   "category": "general",

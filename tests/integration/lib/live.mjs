@@ -86,6 +86,8 @@ export class LiveClient {
     this.events = [];
     this.eventsBy = new Map();
     this.sequenceBy = new Map();
+    /** The sequence number of each subscription's last snapshot (lib/barrier.ts: up to date with no change since). */
+    this.snapshotSequenceBy = new Map();
     this.closed = new Promise((resolveClosed) => {
       socket.addEventListener('close', (event) => {
         this.closeCode = event.code;
@@ -103,6 +105,7 @@ export class LiveClient {
         if (id === ALL) this.events.push(...message.events);
         this.sequenceBy.set(id, message.sequenceNo);
       }
+      if (message.type === 'snapshot-end') this.snapshotSequenceBy.set(message.subscription, message.sequenceNo);
       const waiter = this.waiters.find((w) => w.matches(message));
       if (waiter) {
         this.waiters.splice(this.waiters.indexOf(waiter), 1);

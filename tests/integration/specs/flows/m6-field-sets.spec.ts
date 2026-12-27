@@ -1,6 +1,7 @@
 // Quick run: @plugin-draw-symbols @plugin-draw-shapes @plugin-draw-tactical @plugin-ais @plugin-cot @plugin-gmti @plugin-adsb @plugin-simulator @settings
 import { expect, test, type Locator } from '@playwright/test';
 import { addable, addSet, applied, chosen, fieldSets, properties, select, SENSOR_REPORT, symbolAt, symbolsPanel, updatesOf, watchRequests, type Request } from '../../lib/fields';
+import { pageQuiet } from '../../lib/barrier';
 import { seededLayer } from '../../lib/live.mjs';
 import { bottomPanel, colourAround, frameSymbol, FRIEND, HOSTILE, mapCentre, positionAt, userPause, withM0 } from '../../lib/m0';
 
@@ -135,7 +136,7 @@ test('a data type change in "Symbol properties" (ADR-0054 points 3 and 4; draw-s
     let from = sent.length;
     await dataType(panel).selectOption({ label: 'CoT' });
     let updates = await updatesOf(sent, from, id);
-    await page.waitForTimeout(1_000); // a second update would come at once: a fixed wait, its absence is the check
+    await pageQuiet(page, 1_000); // a second update would come at once: the wait, then the page's own barrier (TEST-5)
     updates = sent.slice(from).filter((r) => r.entityId === id);
     expect(updates, 'one update').toHaveLength(1);
     expect(updates[0].data?.dataType).toBe('cot.cot');
@@ -160,7 +161,7 @@ test('a data type change in "Symbol properties" (ADR-0054 points 3 and 4; draw-s
     expect(await optionsOf(fieldSets(panel).list), 'both sets in the drop-down').toEqual(['CoT unit', 'AIS ship']);
     await expect.poll(async () => (await live.getObjects([id])).found[0].fieldSets ?? [], { message: 'cot.unit kept, ais.ship added' }).toEqual(['cot.unit', 'ais.ship']);
     expect((await live.getObjects([id])).found[0].extensions?.cot?.callsign, 'cot.unit\'s value kept').toBe('VIPER 2');
-  });
+  }, { probe: true }); // the probe: the page's barrier (lib/barrier.ts)
 });
 
 test('the "+" and read only (ADR-0054 point 5; draw-symbols criterion 53): an AIS vessel symbol\'s "+" offers CoT unit, and adding it is one update and chooses it; once every set is carried the "+" is gone; in a locked layer no "+", the drop-down still chooses the set to see and its fields are read only', async ({ browser }, testInfo) => {

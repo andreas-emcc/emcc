@@ -191,6 +191,21 @@ class StatusTest {
   }
 
   @Test
+  void fw4_asReceivedARecordingThatBeginsAgainIsNowAgainAndCounted() throws Exception {
+    useLinks(udpIn("replay", ",\"time\":\"as-received\""));
+    await(() -> status().contains("]: up"));
+    receive("replay", LinksTest.packet(LinksTest.header(5, 129), 600_000)); // the end of a pass
+    ctx.advance(Duration.ofSeconds(5));
+    ctx.runUntilIdle();
+    receive("replay", LinksTest.packet(LinksTest.header(5, 129), 1_000)); // it begins again, 599 s earlier
+    assertThat(task("replay").counter("time re-anchored")).isEqualTo(1);
+    assertThat(ctx.store().objects().stream().filter(o -> o.content().dataType().equals("gmti.platform")))
+        .singleElement().satisfies(o -> assertThat(o.content().time().observed())
+            .as("until M12: the old offset, 599 s in the past").isEqualTo(ctx.clock()));
+    assertThat(warnings("time re-anchored")).as("counted only: a recording that begins again is no fault").isEmpty();
+  }
+
+  @Test
   void criterion14_theOutCounters() throws Exception {
     int port;
     try (var probe = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {

@@ -136,6 +136,67 @@ describe('the Monitor tab', () => {
     expect(tileText().slice(0, 3)).toEqual(['Picture store', 'Unavailable', 'saved changes refused']);
   });
 
+  it('shows the converter as a tile in Core: its encoder with Cisco\'s credit, or why it is unavailable (CR-0066, M12 C8)', async () => {
+    const tileText = () => [...within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: 'Converter' }).children]
+      .map((c) => c.textContent);
+    const linux = { path: '/opt/emcc/tools/ffmpeg/ffmpeg', version: 'ffmpeg version 9.0.3', encoder: 'libopenh264',
+      credit: 'OpenH264 Video Codec provided by Cisco Systems, Inc.', problem: null, encoderProblem: null };
+    show({ ...first, core: { ...first.core, converter: linux } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Converter', 'libopenh264',
+      'OpenH264 Video Codec provided by Cisco Systems, Inc. · ffmpeg version 9.0.3 · /opt/emcc/tools/ffmpeg/ffmpeg']);
+    cleanup();
+
+    const missing = 'Cisco\'s OpenH264 library /opt/emcc/tools/ffmpeg/libopenh264.so.8 is not installed';
+    show({ ...first, core: { ...first.core, converter: { ...linux, version: '', encoder: null, credit: null, problem: missing, encoderProblem: missing } } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Converter', 'Unavailable', 'conversions unavailable', `${missing} · /opt/emcc/tools/ffmpeg/ffmpeg`]);
+    cleanup();
+
+    show({ ...first, core: { ...first.core, converter: { ...linux, encoder: 'h264_mf', credit: null, encoderProblem: 'no rawvideo' } } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(tileText()).toEqual(['Converter', 'h264_mf', 'encoders unavailable', 'no rawvideo · ffmpeg version 9.0.3 · /opt/emcc/tools/ffmpeg/ffmpeg']);
+  });
+
+  it('ends the picture tile with the History section, one fact to a part and the state first (ADR-0073 point 11, M12 C2)', async () => {
+    const tile = () => within(screen.getByRole('region', { name: 'Core' })).getByRole('group', { name: 'Picture store' });
+    const history = () => [...within(tile()).getByRole('group', { name: 'History' }).children].map((c) => `${c.className}: ${c.textContent}`);
+    const none = { state: 'none', lastRunStartedMillis: null, lastRunEndedMillis: null, partitionsThinned: 0, rowsRemoved: 0, bytesFreed: 0,
+      oldestDayNotAtBand: null, nextRunMillis: null, lastError: null, thinningDay: null };
+    show({ ...first, core: { ...first.core, history: none } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // the store's own lines stay as they were; the section comes last
+    expect([...tile().children].slice(0, 3).map((c) => c.textContent)).toEqual(['Picture store', 'Files', 'snapshot and journal in the data folder']);
+    expect(tile().lastElementChild?.className).toBe('monitor-tile-more');
+    expect(history()).toEqual(['monitor-tile-more-label: History', 'monitor-tile-more-part: no history kept']);
+    cleanup();
+
+    const ok = { store: 'postgresql', state: 'OK', backlog: 0, lastWrittenMillis: first.atMillis, lastWriteMillis: 12,
+      awaySinceMillis: null, lastError: null, maxBacklog: 100000, maxAwaySeconds: 300 };
+    const t = new Date(first.atMillis);
+    const at = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; // today: the time alone
+    const ran = { ...none, state: 'idle', lastRunStartedMillis: first.atMillis, lastRunEndedMillis: first.atMillis, partitionsThinned: 2,
+      rowsRemoved: 1200, bytesFreed: 3 * 1024 * 1024, oldestDayNotAtBand: '2026-12-01', nextRunMillis: first.atMillis };
+    show({ ...first, core: { ...first.core, picture: ok, history: ran } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(history()).toEqual(['monitor-tile-more-label: History', 'monitor-tile-more-part: thinning idle',
+      `monitor-tile-more-part: last run ${at}`, 'monitor-tile-more-part: 2 days thinned', 'monitor-tile-more-part: 1200 events removed',
+      'monitor-tile-more-part: 3.0 MiB freed', 'monitor-tile-more-part: oldest day not at its band 2026-12-01',
+      `monitor-tile-more-part: next run ${at}`]);
+    // the label is no span, so that the look's first-of-type finds the state
+    expect(within(tile()).getByRole('group', { name: 'History' }).querySelector('span:first-of-type')?.textContent).toBe('thinning idle');
+    cleanup();
+
+    show({ ...first, core: { ...first.core, picture: { ...ok, state: 'DEGRADED', awaySinceMillis: first.atMillis }, history: { ...ran, state: 'off' } } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(history().slice(1)).toEqual(['monitor-tile-more-part: thinning off', 'monitor-tile-more-part: emc2.history.thinning.enabled=false']);
+    cleanup();
+
+    show(first); // a server before M12: no section
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(within(tile()).queryByRole('group', { name: 'History' })).toBeNull();
+  });
+
   it('shows the 3D models as a tile in Core and a table with their sizes and what was refused (CR-0063)', async () => {
     show(first);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -164,6 +225,30 @@ describe('the Monitor tab', () => {
       ['corvette', "the admin's folder", '60.0 × 4.0 × 5.0', '1.0 MiB'],
       ['huge.glb', 'Refused: it is larger than 4194304 bytes Check'],
     ]);
+  });
+
+  it('shows each server service: its provider, its askers and what is unmet, asks a minute, failures and answer times (SDK 1.14.0)', async () => {
+    show({ ...first, services: [
+      { id: 'gone.heights', provider: null, version: null, title: null, up: false,
+        askers: [{ plugin: 'lost', range: '^1.0.0', reason: 'Ground under the video.', unmet: 'not installed' }],
+        asksLastMinute: 0, failures: { NO_PROVIDER: 3 }, late: 0, medianMillis: null, p95Millis: null },
+      { id: 'terrain.heights', provider: 'terrain', version: '1.2.0', title: 'Heights', up: true,
+        askers: [{ plugin: 'fmv', range: '^1.0.0', reason: 'Ground under the video.', unmet: null }],
+        asksLastMinute: 42, failures: { TIMEOUT: 2, BUSY: 1 }, late: 1, medianMillis: 3.25, p95Millis: 48.4 },
+    ] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    const rows = within(screen.getByRole('table', { name: 'Server services' })).getAllByRole('row').slice(1);
+    expect(rows.map((r) => [...r.querySelectorAll('th, td')].map((c) => c.textContent))).toEqual([
+      ['gone.heights Check', 'not installed', 'lost ^1.0.0: not installedGround under the video.', '0', 'NO_PROVIDER 3', '–'],
+      ['terrain.heightsHeights', 'terrain 1.2.0, up', 'fmv ^1.0.0Ground under the video.', '42', 'TIMEOUT 2, BUSY 1, late 1', '3.3 ms, 48 ms'],
+    ]);
+    expect(rows[0]?.className).toBe('attention-warn');
+    cleanup();
+
+    show(first); // a server before SDK 1.14.0, or no service: no section
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByRole('table', { name: 'Server services' })).toBeNull();
   });
 
   it('shows no TLS section without credentials', async () => {

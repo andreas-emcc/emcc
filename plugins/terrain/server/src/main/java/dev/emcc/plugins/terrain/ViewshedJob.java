@@ -19,11 +19,17 @@ import java.util.TreeMap;
  * @param spacingMetres the ground spacing the raster was planned at: a source coarser than it is "coarser data"
  * @param budgetNanos the most time the sweep may take
  */
-record ViewshedJob(Viewshed.Params params, List<DtedCell> cells, List<GeoTiffResult.Raster> windows, double spacingMetres, long budgetNanos) {
+record ViewshedJob(Viewshed.Params params, List<DtedCell> cells, List<GeoTiffResult.Raster> windows, List<GeoTiffResult.Raster> tiles, double spacingMetres, long budgetNanos) {
 
   ViewshedJob {
     cells = List.copyOf(cells);
     windows = List.copyOf(windows);
+    tiles = List.copyOf(tiles);
+  }
+
+  /** A job without WMS tiles. */
+  ViewshedJob(Viewshed.Params params, List<DtedCell> cells, List<GeoTiffResult.Raster> windows, double spacingMetres, long budgetNanos) {
+    this(params, cells, windows, List.of(), spacingMetres, budgetNanos);
   }
 
   /**
@@ -31,6 +37,11 @@ record ViewshedJob(Viewshed.Params params, List<DtedCell> cells, List<GeoTiffRes
    * having the say where it has a height (function 13). Built on the compute worker's thread.
    */
   HeightField field() {
+    return fieldOf(cells, windows, tiles, spacingMetres);
+  }
+
+  /** The heights of some sources, as {@link #field()}; {@code spacingMetres} is the spacing the raster or the posts were planned at. */
+  static HeightField fieldOf(List<DtedCell> cells, List<GeoTiffResult.Raster> windows, List<GeoTiffResult.Raster> tiles, double spacingMetres) {
     List<LayeredField.Layer> layers = new ArrayList<>();
     Map<Integer, List<DtedCell>> levels = new HashMap<>();
     for (DtedCell cell : cells) {
@@ -48,6 +59,18 @@ record ViewshedJob(Viewshed.Params params, List<DtedCell> cells, List<GeoTiffRes
       double spacing = g.crs() == GeoReference.Crs.EPSG_3006 ? g.pixelHeight() : g.pixelHeight() * GeoFile.METRES_PER_DEGREE;
       WindowField field = new WindowField(ofFile);
       layers.add(new LayeredField.Layer(field, spacing, field.box()));
+    }
+    // the WMS: one layer for each level, whose tiles share a lattice (function 14); the level's spacing in metres is its pixel height
+    Map<String, List<GeoTiffResult.Raster>> wmsLevels = new TreeMap<>();
+    for (GeoTiffResult.Raster tile : tiles) {
+      GeoReference g = tile.georeference();
+      wmsLevels.computeIfAbsent(g.crs() + "-" + g.pixelHeight(), k -> new ArrayList<>()).add(tile);
+    }
+    for (List<GeoTiffResult.Raster> ofLevel : wmsLevels.values()) {
+      GeoReference g = ofLevel.get(0).georeference();
+      double spacing = g.crs() == GeoReference.Crs.EPSG_3006 ? g.pixelHeight() : g.pixelHeight() * WmsGrid.METRES_PER_DEGREE;
+      WindowField field = new WindowField(ofLevel);
+      layers.add(new LayeredField.Layer(field, spacing, field.box(), true));
     }
     return new LayeredField(layers, spacingMetres);
   }

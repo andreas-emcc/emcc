@@ -12,6 +12,7 @@ With `start.bat`, emcc runs in a command window, and stops when you close it. As
 - It uses **procrun**, version 1.6.1, a program of Apache Commons Daemon (Apache License 2.0), which the release carries as `service/prunsrv.exe`, and its licence notice names. procrun runs the Java **inside its own process** (its `jvm` mode), so there is no second process. It starts and stops the server through a small class in `emcc-service.jar`, which lies next to `emc2-app.jar`. The class starts the same server as `start.bat` does.
 - **`service-install.bat` is the definition of the service.** It is a readable file with a comment on every step. To change the service, for example to use another Java, remove it with `service-uninstall.bat` and install it again.
 - `start.bat` stays: you can still run emcc in a window, but not at the same time as the service, because both use the same port.
+- **A new release has its own service.** The upgrade tool moves the service to the new folder when you run it as administrator: see [Upgrading to a new release](02-09-upgrading.md).
 
 ## Installing it
 
@@ -61,7 +62,28 @@ The account must be able to read `settings/credentials/https.properties` and the
 
 ## Linux
 
-A Linux release, with a service unit for `systemd` and its own install script, comes later.
+On Linux emcc runs as a **systemd service** with the same name, `emcc`. The Linux release has two scripts in its `service/` folder, `service-install.sh` and `service-uninstall.sh`. Run them as root, with `sudo`, from any folder.
+
+- **Where to unpack.** The service's account must be able to read the whole emcc folder, so unpack the zip where others may read, for example `/opt/emcc`, not in a home folder that only you can open. The path must have no space. Do the settings below first: they are read at every start.
+- **The login.** The script stops with a message unless `settings/emcc.properties` sets one: `emc2.login.oidc.issuer-uri` (with `emc2.login.oidc.client-secret` in `settings/credentials/login.properties`: the service does not see environment variables), or `emc2.login.mode=none` for no login, on this computer only. See [How login works](04-01-how-login-works.md) and [Running without login](04-06-no-login.md).
+- **Install:** `sudo service/service-install.sh`. It makes the system account `emcc` if there is none (no home, no login shell), lets it change only `data/`, `logs/` and `settings/credentials/`, labels the folder for SELinux when SELinux is on, writes `/etc/systemd/system/emcc.service`, and enables and starts it. `settings/emcc.properties` stays root's. A port below 1024 gets `CAP_NET_BIND_SERVICE`, and nothing more.
+- **What the service does.** It runs the same Java and the same settings as `./start.sh` (the `runtime` folder, or the `EMCC_JAVA_HOME` that the install script sees). It starts at boot, starts again 10 seconds after a failure, and stops in order on `systemctl stop emcc` (SIGTERM, as Ctrl+C is), and is killed only after 60 seconds. The unit is closed in many ways (`ProtectSystem=strict`, no new privileges, a private `/tmp`); read it in `/etc/systemd/system/emcc.service`.
+- **Where to look.** `logs/emcc.log` as always. The journal, `journalctl -u emcc`, holds the same log, with systemd's own start and stop lines and any failure from before `logs/emcc.log` is open (journald keeps its own size limits). Start, stop and look with `sudo systemctl start|stop|restart|status emcc`.
+- **To change the service** (another folder, another Java), remove it and install it again. **Remove:** `sudo service/service-uninstall.sh`. It stops the service in order and removes the unit. `data/`, `logs/` and `settings/` stay, and so does the account `emcc`, which owns `data/`, `logs/` and `settings/credentials/`. To start emcc in a terminal again, take them back first: `sudo chown -R $USER data logs settings/credentials`.
+- **Cisco's library.** The converter needs it on Linux: see [Java and ffmpeg](02-04-java-ffmpeg.md#on-linux-cisco-s-openh264). It can be installed after the service. Run `install-openh264.sh` as root in the service's folder, then `sudo systemctl restart emcc`.
+
+The install script's answers when something is wrong:
+
+| The script says | What to do |
+|---|---|
+| *Run this as root* | Run it with `sudo` |
+| *The service emcc is installed already* | Remove it first with `service/service-uninstall.sh` |
+| *The folder's path has a space* | Move the folder, for example to `/opt/emcc` |
+| *settings/emcc.properties sets no login* or *No client secret* | Set the login and its secret as above, then install again |
+| *The account emcc cannot read …* | A folder above emcc's folder is closed to others. Unpack where others may read |
+| *Installed, but it did not start* | `journalctl -u emcc` and `logs/emcc.log` say why. The usual causes are those of the Windows service below: a port that is taken, an unreadable file in `settings/credentials/`, an identity system that cannot be reached |
+
+*Tried on Rocky Linux 10.3 (SELinux enforcing), with the Linux release of a development build of M12 unpacked in `/opt/emcc`, `emc2.login.mode=none` and a port above 1024:* `sudo service/service-install.sh` labelled the folder, installed the unit and started it; `systemctl is-active emcc` said `active`, and the log said `emcc ready at` about ten seconds later. `sudo systemctl restart emcc` brought it back. `sudo service/service-uninstall.sh` stopped it and removed the unit, and the three folders stayed owned by `emcc`. The folder was renamed and the service installed again from the new place, and it ran. Cisco's library installed after the service worked as written above. *Not tried:* the creation of the account (`emcc` was on the host already), a port below 1024, the start at boot, the restart after a failure, a login with Keycloak, HTTPS, and `EMCC_JAVA_HOME`.
 
 ## When something is wrong
 

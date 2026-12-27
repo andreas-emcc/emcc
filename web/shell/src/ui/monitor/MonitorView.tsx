@@ -5,16 +5,17 @@
  * (T-148). Memory is not split per plugin (spike S5; owner, 2026-11-05).
  */
 import { Chip, Tabs, TextField } from '@emc2/plugin-sdk';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
 import { serverChip, stateWord, webChip, type StateChip } from '../plugin-status.ts';
 import type { ViewServices } from '../services.ts';
 import type { PluginRow } from '../store.ts';
 import type {
-  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate, MonitorTelemetry, MonitorPicture, MonitorModels,
-  MonitorWorker,
+  MonitorApi, MonitorChannel, MonitorCompute, MonitorComputeTask, MonitorConnection, MonitorConversion, MonitorFolder, MonitorListener, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorTlsCredential, MonitorCertificate, MonitorTelemetry, MonitorPicture, MonitorModels, MonitorHistory, MonitorConverter,
+  MonitorService, MonitorWorker,
 } from './api.ts';
+import { historyLine } from './history.ts';
 import {
-  allocationHistory, allocationRate, bytes, channelAttention, channelKey, channelStateText, channelRates, conversionAttention, counterKey, duration, folderAttention, pluginAttention, POLL_MS, rates, streamAttention, taskAttention,
+  allocationHistory, allocationRate, bytes, channelAttention, channelKey, channelStateText, channelRates, conversionAttention, counterKey, duration, folderAttention, pluginAttention, POLL_MS, rates, serviceAttention, streamAttention, taskAttention,
   taskRates,
   workerAttention, workerKey, busyShare, type AllocationRate, type Attention, type ChannelRate, type WorkerRate,
 } from './rates.ts';
@@ -126,6 +127,7 @@ export function MonitorView({ services, plugins }: { readonly services: ViewServ
           </tbody>
         </table>
       </section>
+      {(current.services ?? []).length > 0 && <ServicesSection services={current.services ?? []} />}
       <section className="monitor-section monitor-card" aria-labelledby="monitor-core-workers">
         <h2 id="monitor-core-workers">Core workers</h2>
         <WorkersTable caption="Core workers" workers={current.coreWorkers} rates={workerRates} showOwner />
@@ -158,8 +160,9 @@ function CoreSection({ snapshot, allocation }: { readonly snapshot: MonitorSnaps
           note="plugins' compute tasks against the server's cap (emc2.compute.max-threads)" />
         <HttpsTile certificate={snapshot.https} />
         <TelemetryTile telemetry={core.telemetry} />
-        <PictureTile picture={core.picture} />
+        <PictureTile picture={core.picture} history={core.history} now={snapshot.atMillis} />
         {core.models !== undefined && <ModelsTile models={core.models} />}
+        {core.converter !== undefined && <ConverterTile converter={core.converter} />}
       </div>
       <p className="muted">
         Allocation is not shown per plugin: plugins' workers share threads, so the JVM cannot tell their bytes apart. ECore's share is
@@ -269,16 +272,19 @@ function TelemetryTile({ telemetry: t }: { readonly telemetry: MonitorTelemetry 
 
 /**
  * M11 C4 (ADR-0068 points 8 and 9): where the picture is kept, and with PostgreSQL its backlog and last write. DEGRADED
- * while writes fail; UNAVAILABLE past a limit, while saved changes are refused.
+ * while writes fail; UNAVAILABLE past a limit, while saved changes are refused. M12 C2 (ADR-0073 point 11): its last
+ * section is "History", thinning out old history (`history.ts`), one fact to a line (the UXA's look, 2026-12-13).
  */
-function PictureTile({ picture: p }: { readonly picture: MonitorPicture | undefined }) {
+function PictureTile({ picture: p, history, now }: { readonly picture: MonitorPicture | undefined; readonly history: MonitorHistory | undefined; readonly now: number }) {
+  const parts = historyLine(history, now);
+  const more = parts === undefined ? undefined : { label: 'History', parts };
   if (p === undefined || p.store !== 'postgresql') {
-    return <Tile label="Picture store" value={p?.store === 'memory' ? 'Memory' : 'Files'} note="snapshot and journal in the data folder" />;
+    return <Tile label="Picture store" value={p?.store === 'memory' ? 'Memory' : 'Files'} note="snapshot and journal in the data folder" more={more} />;
   }
   const limits = `refused past ${String(p.maxBacklog)} waiting or ${duration(p.maxAwaySeconds)} away`;
   const written = p.lastWrittenMillis === null ? 'nothing written yet' : `last written ${clock(p.lastWrittenMillis)} in ${String(p.lastWriteMillis)} ms`;
   if (p.state === 'OK') {
-    return <Tile label="Picture store" value="PostgreSQL" note={`${String(p.backlog)} waiting · ${written}`} />;
+    return <Tile label="Picture store" value="PostgreSQL" note={`${String(p.backlog)} waiting · ${written}`} more={more} />;
   }
   const away = p.awaySinceMillis === null ? '' : `away since ${clock(p.awaySinceMillis)} · `;
   // The driver's message goes on with advice ("Check that the hostname and port are correct ..."): its first sentence is enough here.
@@ -287,7 +293,7 @@ function PictureTile({ picture: p }: { readonly picture: MonitorPicture | undefi
   const unavailable = p.state === 'UNAVAILABLE';
   return (
     <Tile label="Picture store" value={unavailable ? 'Unavailable' : 'Degraded'}
-      note={`${away}${String(p.backlog)} waiting · ${why} · ${written} · ${limits}`}>
+      note={`${away}${String(p.backlog)} waiting · ${why} · ${written} · ${limits}`} more={more}>
       <Chip tone={unavailable ? 'error' : 'warning'} label={unavailable ? 'saved changes refused' : 'changes wait in memory'} />
     </Tile>
   );
@@ -298,6 +304,26 @@ function folderWords(m: MonitorModels): string {
   if (m.folder === null) return "No folder of the admin's.";
   const state = m.state === 'READ' ? 'read' : m.state === 'MISSING' ? 'missing' : 'cannot be read';
   return `The admin's folder ${m.folder}: ${state} at ${clock(m.readAtMillis)}. A change takes effect at the next start.`;
+}
+
+/**
+ * CR-0066 (M12 C8): the converter in a tile: its H.264 encoder, with Cisco's credit while its OpenH264 is used (point 4c),
+ * its version and path; or why conversions, or only encoders, are unavailable.
+ */
+function ConverterTile({ converter: c }: { readonly converter: MonitorConverter }) {
+  const where = [c.credit, c.version === '' ? null : c.version, c.path].filter((s): s is string => s !== null).join(' · ');
+  if (c.problem !== null) {
+    return (
+      <Tile label="Converter" value="Unavailable" note={`${c.problem} · ${where}`}>
+        <Chip tone="error" label="conversions unavailable" />
+      </Tile>
+    );
+  }
+  return (
+    <Tile label="Converter" value={c.encoder ?? 'Not checked'} note={c.encoderProblem === null ? where : `${c.encoderProblem} · ${where}`}>
+      {c.encoderProblem !== null && <Chip tone="warning" label="encoders unavailable" />}
+    </Tile>
+  );
 }
 
 /** CR-0063: the 3D models library as a tile: its models, the admin's rules, and a chip while something was refused. */
@@ -352,6 +378,70 @@ function ModelsSection({ models: m }: { readonly models: MonitorModels }) {
   );
 }
 
+/** A server service's failures since the start, e.g. "TIMEOUT 3, BUSY 1"; "none" before the first. */
+function failuresText(s: MonitorService): string {
+  const named = Object.entries(s.failures).map(([reason, n]) => `${reason} ${String(n)}`);
+  if (s.late > 0) named.push(`late ${String(s.late)}`);
+  return named.length === 0 ? 'none' : named.join(', ');
+}
+
+function millis(n: number): string {
+  return n < 10 ? n.toFixed(1) : String(Math.round(n));
+}
+
+/**
+ * SDK 1.14.0 (CR-0067 part 5, ADR-0071 point 9): per server service, its provider, up or down, and its version; its
+ * askers with their reasons; asks a minute, failures by reason, and the median and 95th-percentile answer times.
+ */
+function ServicesSection({ services }: { readonly services: readonly MonitorService[] }) {
+  return (
+    <section className="monitor-section monitor-card" aria-labelledby="monitor-services">
+      <h2 id="monitor-services">Server services</h2>
+      <table className="monitor-table">
+        <caption className="visually-hidden">Server services</caption>
+        <thead>
+          <tr>
+            <th scope="col">Service</th>
+            <th scope="col">Provider</th>
+            <th scope="col">Askers</th>
+            <th scope="col">Asks/min</th>
+            <th scope="col">Failures</th>
+            <th scope="col">Answer time (median, 95%)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {services.map((s) => {
+            const attention = serviceAttention(s);
+            return (
+              <tr key={s.id} className={rowClass(attention)}>
+                <th scope="row">
+                  {s.id}
+                  {s.title !== null && <span className="monitor-state-detail monitor-service-title">{s.title}</span>}
+                  <Mark attention={attention} />
+                </th>
+                <td>
+                  {s.provider === null ? 'not installed' : `${s.provider} ${s.version ?? ''}, ${s.up ? 'up' : 'down'}`}
+                </td>
+                <td>
+                  {s.askers.length === 0 ? <span className="muted">none</span> : s.askers.map((a) => (
+                    <span key={a.plugin} className="monitor-asker">
+                      {a.plugin} {a.range}{a.unmet !== null ? `: ${a.unmet}` : ''}
+                      <span className="monitor-state-detail">{a.reason}</span>
+                    </span>
+                  ))}
+                </td>
+                <td>{s.asksLastMinute}</td>
+                <td>{failuresText(s)}</td>
+                <td>{s.medianMillis === null || s.p95Millis === null ? '–' : `${millis(s.medianMillis)} ms, ${millis(s.p95Millis)} ms`}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 /** A state's chip (icon and word), then its detail as text that wraps: a long detail never widens the chip. */
 function StateCell({ state }: { readonly state: StateChip }) {
   return (
@@ -362,14 +452,27 @@ function StateCell({ state }: { readonly state: StateChip }) {
   );
 }
 
-/** One of the core's tiles (T-203): its label, its value, then a chip or a meter and a note. */
-function Tile({ label, value, note, children }: { readonly label: string; readonly value: string; readonly note?: string; readonly children?: ReactNode }) {
+/** A tile's own small section below its note: a heading and one fact to a part, the first the one that matters most. */
+interface TileMore {
+  readonly label: string;
+  readonly parts: readonly string[];
+}
+
+/** One of the core's tiles (T-203): its label, its value, then a chip or a meter and a note, then its own section if it has one. */
+function Tile({ label, value, note, more, children }: { readonly label: string; readonly value: string; readonly note?: string; readonly more?: TileMore | undefined; readonly children?: ReactNode }) {
+  const moreId = useId();
   return (
     <div className="monitor-tile" role="group" aria-label={label}>
       <span className="monitor-tile-label">{label}</span>
       <span className="monitor-tile-value">{value}</span>
       {children}
       {note !== undefined && <span className="monitor-tile-note">{note}</span>}
+      {more !== undefined && (
+        <div className="monitor-tile-more" role="group" aria-labelledby={moreId}>
+          <div className="monitor-tile-more-label" id={moreId}>{more.label}</div>
+          {more.parts.map((part, i) => <span className="monitor-tile-more-part" key={`${String(i)} ${part}`}>{part}</span>)}
+        </div>
+      )}
     </div>
   );
 }

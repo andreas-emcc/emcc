@@ -70,7 +70,7 @@ class StartOrderTest {
     PluginManifest b = manifest("b", List.of(), List.of("emc2.b"), List.of("emc2.a"));
     StartOrder cycle = StartOrder.of(List.of(a, b, symbology));
     assertThat(ids(cycle)).containsExactly("symbology");
-    assertThat(cycle.rejected().get("a")).isEqualTo("part of a cycle of dependsOn, requires and uses among [a, b]");
+    assertThat(cycle.rejected().get("a")).isEqualTo("part of a cycle of dependsOn, requires, uses and serverServices.uses among [a, b]");
 
     // Only the cycle's members are refused; one that only uses a key of theirs, or lists itself, starts (as plan.ts)
     PluginManifest user = using(dir, "user", List.of(), List.of("emc2.a"));
@@ -92,5 +92,30 @@ class StartOrderTest {
     assertThat(ids(order)).containsExactly("c");
     assertThat(order.rejected()).containsOnlyKeys("a", "b", "d", "loop");
     assertThat(order.rejected().get("b")).contains("cycle");
+  }
+
+  @Test
+  void providersOfServerServicesStartFirstAndAMissingOneIsNoReason() { // SDK 1.14.0, ADR-0071 point 4
+    PluginManifest fmv = ServerServicesTest.manifest("fmv", ServerServicesTest.using("terrain.heights", "^1.0.0"));
+    PluginManifest terrain = ServerServicesTest.manifest("terrain", ServerServicesTest.HEIGHTS);
+    PluginManifest alone = ServerServicesTest.manifest("alone", ServerServicesTest.using("nobody.here", "^1.0.0"));
+
+    StartOrder order = StartOrder.of(List.of(fmv, terrain, alone));
+    assertThat(ids(order)).as("by id where free, the provider before its asker").containsExactly("alone", "terrain", "fmv");
+    assertThat(order.rejected()).isEmpty();
+  }
+
+  @Test
+  void aCycleThroughServerServicesAndDependsOnLeavesItsMembersOut() {
+    PluginManifest a = ServerServicesTest.manifest("a", ServerServicesTest.using("b.s", "^1.0.0"));
+    PluginManifest b = ServerServicesTest.manifest("b", """
+        {"provides": [{"name": "s", "version": "1.0.0", "title": "S", "description": "D", "request": {"type": "object"},
+          "answer": {"type": "object"}}]}""", "a"); // b depends on a; a uses b's service
+    PluginManifest c = ServerServicesTest.manifest("c", null);
+
+    StartOrder order = StartOrder.of(List.of(a, b, c));
+    assertThat(ids(order)).containsExactly("c");
+    assertThat(order.rejected()).containsOnlyKeys("a", "b");
+    assertThat(order.rejected().get("a")).isEqualTo("part of a cycle of dependsOn, requires, uses and serverServices.uses among [a, b]");
   }
 }

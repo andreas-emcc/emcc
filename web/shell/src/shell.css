@@ -391,6 +391,32 @@ body,
   overflow: auto;
 }
 
+/* M12 C5: the other view's holder, hidden while a position is picked on the map, and no box of its own otherwise. */
+.other-view-holder:not([hidden]) {
+  display: contents;
+}
+
+/* M12 C5: the bar over the map while a position is picked (ADR-0075 point 3); its look is the Notice's. */
+.pick-bar {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  max-width: calc(100% - 2rem);
+}
+
+/* M12 C5: the position field (ADR-0075 point 2): its map buttons in a row that wraps; the height below. */
+.field-position-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.field-position-height {
+  display: flex;
+  flex-direction: column;
+}
+
 /* ---- Monitor tab ---- */
 
 /* T-203 (findings L3): the core's numbers as tiles, and a bar with the filter above the plugins. */
@@ -408,6 +434,20 @@ body,
 
 /* A long settings key in a note breaks inside the tile (the UXA's U1, M11). */
 .monitor-tile-note {
+  overflow-wrap: anywhere;
+}
+
+/* A tile's own small section below its note, e.g. the picture tile's History (M12 C2): a column over the tile's whole
+   width, one fact to a line; a long word (a settings key, a database's message) breaks inside the tile. Its look is the
+   UXA's, in shell-look.css. */
+.monitor-tile-more {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.monitor-tile-more-part {
   overflow-wrap: anywhere;
 }
 
@@ -435,6 +475,13 @@ body,
 .monitor-table td:has(> .monitor-state) {
   min-width: 10rem;
   max-width: 22rem;
+}
+
+/* SDK 1.14.0: a server service's title below its id; its askers one per line, each with its manifest's reason below it. */
+.monitor-asker,
+.monitor-asker > .monitor-state-detail,
+.monitor-service-title {
+  display: block;
 }
 
 .monitor-table {
@@ -1265,6 +1312,9 @@ body,
   display: flex;
   flex-direction: column;
   max-width: min(420px, calc(100vw - 48px));
+  /* The review's UX-4: at most 40 % of the window high, scrolling beyond, so no notice leaves the window. */
+  max-height: 40vh;
+  overflow-y: auto;
 }
 
 .notification {
@@ -1330,4 +1380,12 @@ body,
 .field-colour input[type="text"] {
   flex: 1;
   min-width: 0;
+}
+
+/* SDK 1.14.0 (ADR-0072 point 1): a plugin's window page shows its one view alone, filling the window. Its height is the window's,
+   so a view can fill it with height: 100% (PCA-fmv's F3); a taller view scrolls inside it. */
+.window-page {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
 }

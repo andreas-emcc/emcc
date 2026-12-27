@@ -31,12 +31,16 @@ const validator = () => {
   return { ajv, validate };
 };
 
-test('the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.13.0 (the plugin cache, CR-0062; before: the models in the compute task, 1.11.0, and the GeoTIFF calls and the drawn fields, 1.10.0)', () => {
+test('criterion 78: the manifest is valid against the SDK\'s plugin manifest schema and needs SDK 1.14.0 (the server services, CR-0067; before: the plugin cache, 1.13.0, the models in the compute task, 1.11.0, and the GeoTIFF calls and the drawn fields, 1.10.0)', () => {
   const { validate } = validator();
   assert.ok(validate(manifest), JSON.stringify(validate.errors, null, 1));
-  assert.equal(manifest.sdkVersion, '^1.13.0');
+  assert.equal(manifest.sdkVersion, '^1.14.0');
   const [major, minor] = sdkVersion.split('.').map(Number);
-  assert.ok(major === 1 && minor >= 13, `^1.13.0 accepts the SDK ${sdkVersion}`);
+  assert.ok(major === 1 && minor >= 14, `^1.14.0 accepts the SDK ${sdkVersion}`);
+  // M12 F2 (function 51): it uses terrain.heights, softly: not in dependsOn
+  assert.deepEqual(manifest.serverServices.uses.map((u) => [u.service, u.version]), [['terrain.heights', '^1.0.0']]);
+  assert.ok(manifest.serverServices.uses[0].reason.length > 0);
+  assert.equal(manifest.dependsOn, undefined);
   assert.equal(manifest.category, 'data-links');
   assert.deepEqual(manifest.permissions, ['plugin.fmv.view']);
 });
@@ -122,13 +126,23 @@ test('criterion 24 and O1: an output link needs only a name, so a new one has no
   assert.ok(!validate({ name: 'UAV North', direction: 'out', bitErrors: { enabled: true, seed: -1 } }), 'a seed below 0');
   const settings = manifest.settings.properties;
   assert.equal(settings.imageryFolder.default, '%emcc%/settings/imagery');
-  assert.equal(settings.terrainFolder.default, '%emcc%/settings/terrain');
-  assert.deepEqual(manifest.folders.map((f) => [f.id, f.setting]), [['imagery', '/imageryFolder'], ['terrain', '/terrainFolder']]);
+  // M12 F2 (functions 52 and 54): no terrain folder; the wall's limit, 4 by default, 1 to 4 (the owner's AWS B)
+  assert.equal(settings.terrainFolder, undefined);
+  assert.deepEqual(manifest.folders.map((f) => [f.id, f.setting]), [['imagery', '/imageryFolder']]);
+  assert.deepEqual([settings.wallMaxVideos.title, settings.wallMaxVideos.type, settings.wallMaxVideos.default, settings.wallMaxVideos.minimum, settings.wallMaxVideos.maximum],
+    ['Videos on a wall', 'integer', 4, 1, 4]);
+  const settingsAjv = validator().ajv;
+  settingsAjv.addKeyword('x-emc2'); // an annotation, as the data model's examples declare it
+  const check = settingsAjv.compile({ ...manifest.settings, $schema: undefined });
+  const defaults = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, v.default]));
+  assert.ok(check({ ...defaults, terrainFolder: '%emcc%/settings/terrain' }), 'a stored M11 terrainFolder still passes: ' + JSON.stringify(check.errors));
+  for (const n of [1, 4]) assert.ok(check({ ...defaults, wallMaxVideos: n }), `${n} videos`);
+  for (const n of [0, 5, 2.5]) assert.ok(!check({ ...defaults, wallMaxVideos: n }), `${n} videos refused`);
   assert.deepEqual(manifest.compute.threads, 8, 'O3');
 });
 
 test('criterion 22: the manifest declares camera-pose; uav-simulation\'s example pose passes it, a wrong one does not', () => {
-  assert.deepEqual(manifest.channelKinds.map((k) => [k.name, k.title]), [['camera-pose', 'Camera pose']]);
+  assert.deepEqual(manifest.channelKinds.map((k) => [k.name, k.title]), [['camera-pose', 'Camera pose'], ['vehicle-video', 'Vehicle video']]);
   const { ajv } = validator();
   const validate = ajv.compile(manifest.channelKinds[0].payload);
   const pose = {
@@ -156,6 +170,26 @@ test('criterion 22: the manifest declares camera-pose; uav-simulation\'s example
   assert.ok(validate({ ...pose, overlay: true }) && validate({ ...pose, overlay: false }), 'overlay true or false');
   assert.ok(wrong({ overlay: 'yes' }) && wrong({ overlay: 1 }), 'overlay of another type');
   assert.ok(!manifest.channelKinds[0].payload.required.includes('overlay'), 'overlay is optional');
+});
+
+test('criterion 101 (M12 F5, function 62): the manifest declares vehicle-video; an announcement passes it, a port outside 1024 to 65535, a missing on or source and a host do not', () => {
+  const kind = manifest.channelKinds.find((k) => k.name === 'vehicle-video');
+  assert.equal(kind.title, 'Vehicle video');
+  assert.match(kind.description, /127\.0\.0\.1 at the port/);
+  assert.deepEqual(kind.payload.required, ['source', 'name', 'port', 'on']);
+  const { ajv } = validator();
+  const validate = ajv.compile(kind.payload);
+  const item = { source: 'mavlink', name: 'Hawk 1', port: 5600, on: true };
+  assert.ok(validate(item), JSON.stringify(validate.errors));
+  assert.ok(validate({ ...item, on: false }), 'a withdrawal (L1)');
+  assert.ok(validate({ ...item, port: 1024 }) && validate({ ...item, port: 65535 }));
+  const wrong = (patch) => !validate({ ...item, ...patch });
+  assert.ok(wrong({ port: 80 }) && wrong({ port: 70000 }) && wrong({ port: 1023 }) && wrong({ port: 5600.5 }), 'ports outside 1024 to 65535');
+  const { on, ...noOn } = item;
+  const { source, ...noSource } = item;
+  assert.ok(!validate(noOn) && !validate(noSource), 'on and source are required');
+  assert.ok(wrong({ host: '10.0.0.9' }), 'never a host (ADR-0030 point 2)');
+  assert.ok(wrong({ source: 'Mav Link' }) && wrong({ name: '' }) && wrong({ name: 'x'.repeat(129) }));
 });
 
 test("criterion 57 (CR-0059 part 3, function 39): the pose's optional objects, 0 to 32 tracks, each with its id, symbol, position, heading and label", () => {

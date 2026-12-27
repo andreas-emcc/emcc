@@ -61,7 +61,7 @@
   },
   "plugin.fmv.view": {
     "title": "FMV: watch",
-    "allows": "Open the video window of a camera in the FMV panel.",
-    "without": "the Watch icon is not shown in the FMV panel, and a stream that is asked for anyway is refused (\"You may not watch this stream.\"). The list of streams is still visible to everyone who has logged in."
+    "allows": "Watch the video of a camera in the FMV panel: in a floating window, in a video window of its own, and on the wall.",
+    "without": "the Watch icon and the Wall button are not shown in the FMV panel, a wall or video window that is opened anyway says \"You may not watch FMV streams.\", and a stream that is asked for anyway is refused (\"You may not watch this stream.\"). The list of streams is still visible to everyone who has logged in."
   }
 }

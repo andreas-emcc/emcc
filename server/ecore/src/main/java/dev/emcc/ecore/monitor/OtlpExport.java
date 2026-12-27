@@ -1,5 +1,6 @@
 package dev.emcc.ecore.monitor;
 
+import dev.emcc.ecore.history.HistoryStatus;
 import dev.emcc.ecore.plugin.PluginComputes;
 import dev.emcc.ecore.plugin.PluginHost;
 import dev.emcc.ecore.runtime.Cancellable;
@@ -258,6 +259,14 @@ public final class OtlpExport implements AutoCloseable {
     m.gauge("emcc.store.sequence", "1", core.sequenceNo());
     m.gauge("emcc.compute.threads.cap", "{thread}", core.compute().cap());
     m.gauge("emcc.compute.threads.held", "{thread}", core.compute().held());
+    HistoryStatus history = core.history();
+    if (!HistoryStatus.NONE.equals(history.state())) { // ADR-0073 point 11: with PostgreSQL only, where history is kept
+      m.gauge("emcc.history.thinning.running", "1", HistoryStatus.RUNNING.equals(history.state()) ? 1 : 0,
+          "emcc.history.thinning.state", history.state());
+      m.gauge("emcc.history.thinning.partitions", "{partition}", history.partitionsThinned());
+      m.gauge("emcc.history.thinning.events.removed", "{event}", history.rowsRemoved());
+      m.gauge("emcc.history.thinning.freed", "By", history.bytesFreed());
+    }
 
     for (MonitorSnapshot.Worker w : s.coreWorkers()) {
       worker(m, w, CORE);

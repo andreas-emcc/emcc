@@ -39,6 +39,7 @@ import dev.emcc.sdk.model.Position;
 import dev.emcc.sdk.model.SecurityLabel;
 import dev.emcc.sdk.model.Symbol;
 import dev.emcc.sdk.model.SymbolStandard;
+import dev.emcc.sdk.model.TimeAttributes;
 import dev.emcc.sdk.store.Change;
 import dev.emcc.sdk.store.ChangeOutcome;
 import dev.emcc.sdk.store.ObjectQuery;
@@ -87,6 +88,8 @@ public final class LinkWorker implements Handler<LinkMsg> {
   static final Duration STORE_TIMEOUT = Duration.ofSeconds(10);
   static final Duration FAST = Duration.ofMillis(250);
   static final Duration SLOW = Duration.ofSeconds(1);
+  /** The video announcements' repeat (the brief, function 32; M16: half of fmv's 30 s). */
+  static final Duration VIDEO_EVERY = Duration.ofSeconds(5);
   /** The flight model's step (the brief, function 13). */
   static final Duration STEP = Duration.ofMillis(100);
   /** The shortest time between two camera items of a vehicle: at most 10 a second (the brief, function 18; a little below 100 ms for the timer's jitter). */
@@ -119,9 +122,16 @@ public final class LinkWorker implements Handler<LinkMsg> {
   private @Nullable Instant heardAt;
   private boolean wasHeard;
   private boolean up;
+  /** The link's task failed (STPA-6): its vehicles stand still in the model and the picture until the link starts again. */
+  private boolean halted;
   private long answers;
   /** {@code uav-simulation}'s camera-control channel, or null (function 17). */
   private @Nullable ChannelId cameraChannel;
+  /** The channels that take {@code fmv.vehicle-video} (the brief, function 32). */
+  private List<ChannelId> videoChannels = List.of();
+  /** What was announced with {@code on} true and not withdrawn, by the vehicle's settings id. */
+  private final Map<String, Video.Announced> announced = new LinkedHashMap<>();
+  private @Nullable Cancellable videoTimer;
   /** The link's vehicles whose cameras' fields of view are the wrong way round, named for the state, or null. */
   private @Nullable String cameraProblem;
   /** The link's highest classification is not one the server knows: nothing is offered (the brief, function 23), or null. */
@@ -154,6 +164,11 @@ public final class LinkWorker implements Handler<LinkMsg> {
         cameraChannel = m.channel();
         vehicles.values().forEach(this::cameraUp);
       }
+      case LinkMsg.VideoChannels m -> {
+        videoChannels = m.channels();
+        video(false); // a channel that appears gets the announceable vehicles at once (criterion 44)
+      }
+      case LinkMsg.VideoTick m -> video(true);
       case LinkMsg.TaskEvent m when m.session().equals(session) -> taskEvent(m.event());
       case LinkMsg.Up m when m.session().equals(session) -> {
         up = true;
@@ -176,6 +191,14 @@ public final class LinkWorker implements Handler<LinkMsg> {
   // ---- the link's start and stop ----
 
   private void assign(@Nullable LinkConfig next) {
+    if (videoTimer == null) {
+      videoTimer = context.timers().every(VIDEO_EVERY, self(), new LinkMsg.VideoTick());
+    }
+    assignLink(next);
+    video(false); // a vehicle turned on or off, renamed, given another port, removed; a link removed or disabled
+  }
+
+  private void assignLink(@Nullable LinkConfig next) {
     LinkConfig before = link;
     if (next == null) {
       stop();
@@ -219,6 +242,7 @@ public final class LinkWorker implements Handler<LinkMsg> {
     heardAt = null;
     wasHeard = false;
     up = false;
+    halted = false;
     lastStep = null;
     carried.clear();
   }
@@ -413,6 +437,7 @@ public final class LinkWorker implements Handler<LinkMsg> {
       return;
     }
     report("Waiting for the controller", false);
+    videoDetails(); // the new task's details
     timers.add(context.timers().every(FAST, self(), new LinkMsg.Tick(s, true)));
     timers.add(context.timers().every(SLOW, self(), new LinkMsg.Tick(s, false)));
     timers.add(context.timers().every(STEP, self(), new LinkMsg.Step(s)));
@@ -432,8 +457,25 @@ public final class LinkWorker implements Handler<LinkMsg> {
         up = false;
         task = null;
         report("Failed (" + e.reason() + ")", true);
+        halt();
       }
       case ConnectionEvent.Stopped e -> up = false;
+    }
+  }
+
+  /**
+   * The link's task failed (the external review's STPA-6): nothing is saved any more, so each
+   * vehicle is written once more where it is, with speed 0 and the time it was observed, and its
+   * flight model stops. Otherwise the picture would show it moving on at its last speed and course.
+   * A link that is stopped or restarted keeps its vehicles as the brief says (function 16).
+   */
+  private void halt() {
+    halted = true;
+    if (layerId == null || session == null) {
+      return; // no vehicle written yet
+    }
+    for (Vehicle v : vehicles.values()) {
+      write(v);
     }
   }
 
@@ -452,8 +494,9 @@ public final class LinkWorker implements Handler<LinkMsg> {
     MapObject stored = v.stored;
     String dataSource = stored != null ? stored.content().dataSource() : l.name(); // a renamed link's vehicles keep theirs (model rule 14)
     Extensions extensions = stored != null ? stored.content().extensions() : Extensions.empty(); // other namespaces untouched
-    Modifiers modifiers = Modifiers.builder().direction(v.heading >= 360 ? 0 : v.heading).speed(v.groundSpeed).build();
-    MapObjectContent content = new MapObjectContent(MapObjectContent.SYMBOL, DATA_TYPE, dataSource, null, Objects.requireNonNull(layerId),
+    Modifiers modifiers = Modifiers.builder().direction(v.heading >= 360 ? 0 : v.heading).speed(halted ? 0 : v.groundSpeed).build();
+    TimeAttributes time = new TimeAttributes(clock.instant(), null, null); // when the vehicle was where it is written (STPA-6)
+    MapObjectContent content = new MapObjectContent(MapObjectContent.SYMBOL, DATA_TYPE, dataSource, time, Objects.requireNonNull(layerId),
         new Geometry.Point(Position.of(v.longitude, v.latitude, v.height)), new Symbol(SymbolStandard.APP_6D, v.config.sidc(), modifiers), null,
         new ObjectProperties(v.config.name(), null), v.config.label(), extensions).withFieldSet(FIELD_SET);
     List<FieldValue> fields = List.of(new FieldValue(PLUGIN, FIELD, JsonString.of(Vehicle.fieldValue(l.id(), v.config.systemId()))));
@@ -476,6 +519,9 @@ public final class LinkWorker implements Handler<LinkMsg> {
         if (a.event().state() instanceof MapObject o) {
           v.stored = o;
           v.version = o.version();
+        }
+        if (halted && v.dirty) {
+          write(v); // nothing saves after a failure: the halted write that waited goes now
         }
       }
       case ChangeOutcome.Rejected r -> {
@@ -509,7 +555,7 @@ public final class LinkWorker implements Handler<LinkMsg> {
     Instant last = lastStep != null ? lastStep : now;
     lastStep = now;
     double dt = Math.min(1.0, Duration.between(last, now).toNanos() / 1e9);
-    if (dt <= 0) {
+    if (dt <= 0 || halted) {
       return;
     }
     double geoidHeight = Objects.requireNonNull(link).geoidHeight();
@@ -633,6 +679,65 @@ public final class LinkWorker implements Handler<LinkMsg> {
     }
   }
 
+  /**
+   * The vehicles' video announcements to {@code fmv} (the brief, section 10): each vehicle of the
+   * enabled link whose camera is on and whose {@code videoUri} is a port here is announced to every
+   * channel that takes the kind, at once when that is new or changed, and again with {@code repeat}
+   * (every 5 s, M16); a vehicle that no longer is gets one withdrawal. Without such a channel nothing
+   * is sent, and nothing is remembered as announced. A refused item is counted, never fatal.
+   */
+  private void video(boolean repeat) {
+    LinkConfig l = link;
+    Map<String, Video.Announced> want = new LinkedHashMap<>();
+    if (l != null && l.enabled()) {
+      for (VehicleConfig v : l.vehicles()) {
+        UUID id = Video.idOf(v);
+        if (id != null && Video.of(v) instanceof Video.Port p) {
+          want.put(v.id(), new Video.Announced(id, v.name(), p.port(), v.label()));
+        }
+      }
+    }
+    for (var it = announced.entrySet().iterator(); it.hasNext(); ) {
+      var e = it.next();
+      if (!want.containsKey(e.getKey())) {
+        sendVideo(Video.item(e.getValue(), false));
+        it.remove();
+      }
+    }
+    if (!videoChannels.isEmpty()) {
+      want.forEach((id, a) -> {
+        if (repeat || !a.equals(announced.get(id))) {
+          sendVideo(Video.item(a, true));
+          announced.put(id, a);
+        }
+      });
+    }
+    videoDetails();
+  }
+
+  private void sendVideo(DeclaredItem item) {
+    for (ChannelId channel : videoChannels) {
+      try {
+        context.channels().send(channel, item);
+      } catch (IllegalArgumentException e) {
+        count("video announcement refused");
+      }
+    }
+  }
+
+  /** Each vehicle's detail in the link's task (function 33). */
+  private void videoDetails() {
+    LinkConfig l = link;
+    ConnectionRef<LinkInbox> t = task;
+    if (l == null || t == null) {
+      return;
+    }
+    for (VehicleConfig v : l.vehicles()) {
+      Video.Target target = Video.idOf(v) == null ? new Video.NotAnnounced("the vehicle's id is not a UUID") : Video.of(v);
+      t.detail("video " + v.name(), Video.detail(target, !videoChannels.isEmpty()));
+    }
+  }
+
   /** Hands a vehicle over to the link's controller, or takes it back (the brief, function 22). */
   private void handOver(EndpointRequest request, String item, boolean give) {
     Vehicle v = session != null ? vehicles.get(item) : null;
@@ -640,8 +745,12 @@ public final class LinkWorker implements Handler<LinkMsg> {
       Replies.error(request, 409, "The vehicle's link is not running");
       return;
     }
-    if (!give && v.handedOver && !v.onGround()) {
-      v.holdHere(); // taken back: it holds where it is
+    if (!give && v.handedOver) {
+      if (v.onGround()) {
+        v.takenBackOnGround(); // it leaves its mission: a later arm starts nothing (STPA-9)
+      } else {
+        v.holdHere(); // taken back: it holds where it is
+      }
       v.resume = null;
     }
     v.handedOver = give;

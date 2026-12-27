@@ -184,6 +184,39 @@ class CodecTest {
   }
 
   @Test
+  void theSameStreamParserFindsFramesAgainAfterNoise() {
+    // TEST-8 (the external review): recovery was checked only with a new parser. A TCP link keeps one parser, so after
+    // each burst of noise the same parser must find the good frames that follow. Noise can open a frame that seems
+    // MAX_FRAME long (a 0xFD with a large length, or an unknown id skipped whole, as MAVLink's reference parser does), so
+    // at most that many bytes of good frames go with it; every good frame after them is found.
+    var random = new Random(20261213);
+    var parser = new FrameParser();
+    var found = new Found();
+    byte[] good = FrameEncoder.encode(1, 1, 1, filled(Messages.HEARTBEAT, 1));
+    int frames = 40;
+    int mayBeLost = FrameParser.MAX_FRAME / good.length + 2;
+    for (int i = 0; i < 1_000; i++) {
+      byte[] noise = new byte[1 + random.nextInt(300)];
+      random.nextBytes(noise);
+      if (random.nextBoolean()) {
+        noise[random.nextInt(noise.length)] = (byte) 0xFD;
+      }
+      parser.feed(noise, 0, noise.length, found);
+      int before = found.frames.size();
+      for (int n = 0; n < frames; n++) {
+        int split = random.nextInt(good.length); // a stream cuts frames anywhere
+        parser.feed(good, 0, split, found);
+        parser.feed(good, split, good.length - split, found);
+      }
+      int got = found.frames.size() - before;
+      assertThat(got).as("burst %d: good frames found after %d bytes of noise", i, noise.length).isBetween(frames - mayBeLost, frames);
+    }
+    found.frames.clear();
+    parser.feed(good, 0, good.length, found);
+    assertThat(found.frames).as("and the next one at once").hasSize(1);
+  }
+
+  @Test
   void aSignedFrameCarriesTheFirstSixBytesOfTheKeyedHash() throws NoSuchAlgorithmException {
     byte[] key = new byte[32];
     Arrays.fill(key, (byte) 7);

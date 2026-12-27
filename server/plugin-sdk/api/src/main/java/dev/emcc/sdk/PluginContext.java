@@ -43,14 +43,24 @@ public interface PluginContext {
    * manifest's {@code settings} schema (with its defaults for what is not configured). An
    * immutable snapshot; call it again for the values valid now. Users with {@code settings.admin}
    * change them at runtime (SDK v1).
+   *
+   * <p>SDK 1.14.0 (CR-0065): the stored values, validated by ECore against the manifest's settings
+   * schema, with each absent property that has a {@code default} in the schema given that default:
+   * in the settings object and, at any depth, in every object present and every object item of an
+   * array. An absent object without a {@code default} stays absent, a field that the settings form
+   * hides ({@code x-emc2.visibleWhen}) is not filled, and nothing inside a field with a {@code $ref}
+   * is. If the filled values do not match the schema, the stored values come unfilled and ECore
+   * logs a warning. The settings view ({@code GET /api/settings/plugins/{id}}) and the export keep
+   * the stored values.
    */
   JsonObject settings();
 
   /**
-   * Delivers the complete new settings to {@code target} after each accepted change, converted by
-   * {@code toMessage} (plugin code: pure, non-blocking, run in that worker). Always delivered,
-   * whatever the overflow policy. Each message carries the complete settings, so when several are
-   * undelivered only the <b>latest</b> is kept: the worker always ends with the current values.
+   * Delivers the complete new settings, as {@link #settings()} gives them, to {@code target}
+   * after each accepted change, converted by {@code toMessage} (plugin code: pure, non-blocking,
+   * run in that worker). Always delivered, whatever the overflow policy. Each message carries the
+   * complete settings, so when several are undelivered only the <b>latest</b> is kept: the worker
+   * always ends with the current values.
    * The plugin is not restarted; it applies the change itself, e.g. by stopping and starting
    * listeners.
    *
@@ -211,4 +221,15 @@ public interface PluginContext {
    * {@link #folders()} and {@link #compute()} were).
    */
   dev.emcc.sdk.cache.PluginCache cache();
+
+  /**
+   * SDK 1.14.0 (CR-0067 part 2; ADR-0071): the plugin's server services: serve the services its
+   * manifest's {@code serverServices.provides} declares, and ask and watch those its {@code uses}
+   * declares ({@link dev.emcc.sdk.service.Services}). The test kit's {@code FakePluginContext}
+   * gives a {@code FakeServices}.
+   *
+   * <p>Abstract since ECore gives it (C1, 2026-12-13; a default method that threw until then, as
+   * {@link #cache()} was).
+   */
+  dev.emcc.sdk.service.Services services();
 }

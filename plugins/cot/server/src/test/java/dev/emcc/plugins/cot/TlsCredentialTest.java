@@ -87,6 +87,9 @@ class TlsCredentialTest {
     TcpPeer peer = rig.addPeer("tak-north");
     rig.ctx.changeSettings(rig.withLinks(tlsLink("tak-north", peer.port(), "tcp", "\"tlsCredential\":\"nothing-here\"")));
     waitConnected(rig, "tak-north");
+    // The plugin is connected when the system has made the connection; the peer has it when its accept loop has taken it, a moment later
+    // on a busy machine. The count is read after that.
+    peer.awaitConnection(1);
     assertThat(peer.accepted()).isEqualTo(1);
     rig.ctx.changeSettings(rig.withLinks(tlsLink("tak-north", peer.port(), "tcp", "\"tlsCredential\":\"another\"")));
     rig.ctx.runUntilIdle();

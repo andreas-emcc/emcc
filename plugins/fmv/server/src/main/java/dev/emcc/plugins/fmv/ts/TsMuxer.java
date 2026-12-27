@@ -25,6 +25,10 @@ import org.jspecify.annotations.Nullable;
  *       null packets, so that every datagram is 7 × 188 bytes and no picture waits for the next.
  * </ul>
  *
+ * Between the pictures' PCRs the sender puts {@link #pcrOnly} packets on the wire, so that the PCR
+ * comes at least every 100 ms at any frame rate (FW-6; {@code out.PcrKeeper}), each as a datagram of
+ * one packet: the one exception to the 7 × 188 bytes above (the owner's choice, 2026-12-13).
+ *
  * One muxer per stream, owned by the compute task: it keeps the continuity counters and the picture
  * count. Pure code: no I/O, no threads.
  */
@@ -45,6 +49,9 @@ public final class TsMuxer {
   public static final int TABLES_EVERY = 3;
 
   private static final long PTS_WRAP = 1L << 33;
+
+  /** Where the PCR wraps: 2³³ × 300 ticks of 27 MHz. */
+  public static final long PCR_WRAP = PTS_WRAP * 300;
 
   private final int[] continuity = new int[0x2000];
   private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
@@ -150,6 +157,45 @@ public final class TsMuxer {
       at += take;
       first = false;
     }
+  }
+
+  /**
+   * A packet of {@link #VIDEO_PID} with an adaptation field only, carrying a PCR (FW-6): its continuity
+   * counter is the one given, the last one of the PID, since a packet without payload does not count
+   * (ISO/IEC 13818-1 2.4.3.3).
+   *
+   * @param pcr the PCR, 27 MHz, below 2³³ × 300
+   * @param continuity the PID's last continuity counter, 0 to 15
+   */
+  public static byte[] pcrOnly(long pcr, int continuity) {
+    byte[] p = new byte[TsReader.PACKET];
+    Arrays.fill(p, (byte) 0xFF);
+    p[0] = 0x47;
+    p[1] = (byte) (VIDEO_PID >> 8);
+    p[2] = (byte) VIDEO_PID;
+    p[3] = (byte) (0x20 | (continuity & 0xF));
+    p[4] = (byte) (TsReader.PACKET - 5);
+    byte[] field = pcrField(pcr, false);
+    System.arraycopy(field, 1, p, 5, field.length - 1);
+    return p;
+  }
+
+  /** The PCR of the packet at {@code p}, 27 MHz, or {@code -1} when it carries none. */
+  public static long pcrAt(byte[] d, int p) {
+    int afc = (d[p + 3] >> 4) & 3;
+    if ((afc & 2) == 0 || (d[p + 4] & 0xFF) < 7 || (d[p + 5] & 0x10) == 0) {
+      return -1;
+    }
+    long base = ((d[p + 6] & 0xFFL) << 25) | ((d[p + 7] & 0xFFL) << 17) | ((d[p + 8] & 0xFFL) << 9) | ((d[p + 9] & 0xFFL) << 1)
+        | ((d[p + 10] & 0x80L) >> 7);
+    long ext = ((d[p + 10] & 0x01L) << 8) | (d[p + 11] & 0xFFL);
+    return base * 300 + ext;
+  }
+
+  /** Writes a PCR into the packet at {@code p}, which carries one already ({@link #pcrAt} ≥ 0). */
+  public static void pcrAt(byte[] d, int p, long pcr) {
+    byte[] field = pcrField(pcr, false);
+    System.arraycopy(field, 2, d, p + 6, 6);
   }
 
   private static byte[] pcrField(long pcr, boolean keyframe) {

@@ -18,12 +18,15 @@ import org.jspecify.annotations.Nullable;
  * @param core the core
  * @param plugins every plugin, active ones first, in start order
  * @param coreWorkers ECore's own workers (store, persistence, expiry, browser sessions)
+ * @param services SDK 1.14.0 (CR-0067 part 5, ADR-0071 point 9): every server service that is installed or used, by id
  */
-public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, List<Worker> coreWorkers) {
+public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, List<Worker> coreWorkers,
+    List<dev.emcc.ecore.plugin.ServiceHub.ServiceStatus> services) {
 
   public MonitorSnapshot {
     plugins = List.copyOf(plugins);
     coreWorkers = List.copyOf(coreWorkers);
+    services = List.copyOf(services);
   }
 
   /**
@@ -36,10 +39,14 @@ public record MonitorSnapshot(long atMillis, Core core, List<Plugin> plugins, Li
    * @param telemetry the OTLP export's state (M10 C6)
    * @param picture the picture store's state (M11 C4)
    * @param models the 3D models library: the shipped models, the admin's folder, what it refused (CR-0063)
+   * @param history thinning out old history (ADR-0073 point 11, M12 C2): the "History" line of the picture's tile
+   * @param converter the converter: its path, version and H.264 encoder, Cisco's credit while its OpenH264 is used, or why
+   *     conversions or encoders are unavailable (CR-0066 point 4c, M12 C8)
    */
   public record Core(String state, long uptimeSeconds, Jvm jvm, int liveSessions, int layers, int objects, long sequenceNo,
       Compute compute, List<TlsCredential> tls, Telemetry telemetry, Picture picture,
-      dev.emcc.ecore.plugin.model3d.ModelFolder.Report models) {
+      dev.emcc.ecore.plugin.model3d.ModelFolder.Report models, dev.emcc.ecore.history.HistoryStatus history,
+      dev.emcc.ecore.plugin.ConversionHub.ConverterStatus converter) {
 
     public Core {
       tls = List.copyOf(tls);

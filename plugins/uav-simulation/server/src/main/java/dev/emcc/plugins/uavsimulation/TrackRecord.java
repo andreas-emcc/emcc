@@ -18,7 +18,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -108,8 +107,9 @@ final class TrackRecord {
     return n;
   }
 
-  /** A snapshot, read at {@code now}: it replaces everything. */
+  /** A snapshot, read at {@code now}: it replaces everything. A track not moved since keeps its last move's time and climb rate. */
   void replace(List<MapObject> objects, List<Layer> allLayers, long sequence, Instant now) {
+    Map<UUID, Track> before = Map.copyOf(tracks);
     layers.clear();
     tracks.clear();
     for (Layer layer : allLayers) {
@@ -118,7 +118,7 @@ final class TrackRecord {
       }
     }
     for (MapObject object : objects) {
-      keep(object, now, null);
+      keep(object, now, before.get(object.id()));
     }
     sequenceNo = sequence;
     loaded = true;
@@ -161,7 +161,8 @@ final class TrackRecord {
   /**
    * Keeps the object when it is a symbol with a model that the pose can carry; else drops it. An update
    * that leaves the position, direction and speed as they were keeps the time of the last move, as
-   * {@link SimulationCopy} does, so the extrapolation does not start again from an old position.
+   * {@link SimulationCopy} does, so the extrapolation does not start again from an old position. An
+   * air track's height goes on at its climb rate, as a target's does.
    */
   private void keep(MapObject object, Instant now, @Nullable Track held) {
     MapObjectContent c = object.content();
@@ -187,9 +188,8 @@ final class TrackRecord {
     }
     Modifiers m = c.symbol().modifiers();
     Fix fix = new Fix(point.coordinates(), m == null ? null : m.direction(), m == null ? null : m.speed(), now);
-    if (held != null && held.fix().position().equals(fix.position()) && Objects.equals(held.fix().direction(), fix.direction())
-        && Objects.equals(held.fix().speed(), fix.speed())) {
-      fix = held.fix();
+    if (held != null) {
+      fix = fix.after(held.fix());
     }
     tracks.put(object.id(), new Track(object.id(), c.layerId(), object.version(), standard.json(), c.symbol().sidc(), fix,
         policy, c.label().classification(), model.id(), model.length(), air));

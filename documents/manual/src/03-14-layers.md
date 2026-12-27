@@ -21,6 +21,7 @@ The layer at the top of the list is drawn on top on the map. Each row shows:
 | Up and down | Moves the layer up or down in the order |
 | Pencil | Renames the layer |
 | Bin | Deletes the layer |
+| Three dots | Opens a menu with one entry, **Export layer…**: see [Saving a layer to a file](#saving-a-layer-to-a-file) |
 
 Your eyes are part of your [setup](03-08-setups.md): they come back when you restore it.
 
@@ -72,9 +73,68 @@ While a layer is locked:
 
 If someone locks a layer just as you are about to change it, you get a message that the layer is locked, with its name.
 
+## Saving a layer to a file
+
+A whole layer, with all its objects, can be saved to a file and taken to another emcc, or kept as a backup. Click the three dots at the end of the layer's row and choose **Export layer…**.
+
+![The menu of a layer row](images/layers-more-menu.png "The three dots at the end of a row open a menu with Export layer…")
+
+A box tells you what is going to be saved: the layer's name, how many objects it has, the name of the file, and the **highest classification** of the layer and its objects.
+
+![The box that saves a layer](images/layers-export-dialog.png "Export layer: the layer Own forces with its 5 objects, saved as Own forces.emcc-layer.json, highest classification NATO UNCLASSIFIED.")
+
+Click **Export**. Your browser saves the file, which is named after the layer: *Own forces.emcc-layer.json*. Where it goes is up to your browser, usually the Downloads folder. The box then says *Saved as …* and you close it.
+
+- **Everyone who can see the layer can export it**, also a locked layer. It needs no right to edit.
+- **The file is the layer as it is at that moment**, every object with all that the plugins have written on it. What a plugin keeps in an object is saved with it, even when this emcc has no use for it.
+- **The file is not hidden.** The object keeps its security label, and the highest classification of them all is written at the top of the file, and shown in the box so that you know how to handle the file. Every export is written in the server's log with who made it, which layer, how many objects and that classification. emcc does not encrypt the file.
+- **An object that is being moved** is saved where it is now, also when the move has not been stored yet.
+
+## Importing a layer from a file
+
+**Import layer…** is the button after **New layer**, in the Layers panel of the View workspace. It reads a file that **Export layer…** made, in this emcc or another one.
+
+1. Click **Import layer…** and then **Choose file…**, and choose the file. It must be named `….emcc-layer.json`.
+2. emcc **checks the whole file before it does anything**. If it is not good, a red box says *The file was refused; nothing was changed*, and lists what is wrong, with the place in the file where each problem is (the first 100 of them, and how many more there are).
+
+   ![A file that is refused](images/layers-import-refused.png "A file of a newer format: the box says what is wrong and that nothing was changed.")
+
+   The usual reasons are a file that is not JSON, a file from a newer emcc (*the file's format version 2 is newer than this emcc reads*), a file with a wrong value in an object, such as a longitude of 300, a file with more objects or more bytes than the administrator allows (see below), and a file that has not been through **Export layer…** at all. The box lists the first 100 problems. A file with more ends the list with *and more problems: the check stopped here*: mend what is listed and choose the file again.
+3. If the file is good, the box shows what is in it, and a way to import it.
+
+   ![The box before an import](images/layers-import-preview.png "A file with three warnings, and the two ways to import it.")
+
+   It names the layer, its objects and the highest classification. **The labels are kept as they are in the file**: emcc does not change an object's classification when it imports it. Under that, warnings, where there are any:
+
+   - *Plugins not installed here*: the file has data of a plugin that this emcc does not have. It is kept in the objects and not touched, and it is there again when the plugin is installed.
+   - *Written with other plugin versions*: a plugin of this emcc is of another version than the one that wrote the file.
+   - *Data types no plugin here declares*: the objects get the default behaviour of a data type.
+   - Another warning in the same way for kinds of relations, sets of fields and annotations that this emcc does not know.
+
+4. Choose **how**, and click **Import**:
+
+   - **A copy: a new layer with new ids.** Always possible. A new layer is made, with the same name as the old one, and every object gets a new identity. The relations between the objects of the file are made again between the new objects. The layer is placed in View and is not made active. Identities that the objects have for other systems, such as a track number, are **left out** of the copy, because they must be unique. The copy is the right choice for taking a layer to another emcc, and for making a second version of a layer in this one. Rename it with the pencil.
+   - **The ids kept: importing again updates the layer.** The objects keep their own identities. If this emcc has the layer already, the layer and its objects are brought into line with the file: the box says how many objects are **new**, how many are **changed**, how many are **unchanged**, and how many **are removed**, which are objects of the layer that the file does not have. When any are removed a warning says so, since they are deleted. If this emcc does not have the layer, it is made with its old identity. It is refused, with the reason in the box, when the layer is **locked**, when a layer of that identity is in another workspace (*the layer Own forces with the file's id is in the workspace …*), and when the file has an object whose identity is held by an object of **another layer** (*1 object of the file is an object of another layer*, and under it the identities, as far as you may see that layer).
+
+   ![The ids kept, with objects removed](images/layers-import-keepids.png "Importing again: one new object, one changed, three unchanged, and one that the file lacks, which is going to be deleted, with the warning.")
+
+   When one of the two cannot be used, the box says why under it, and the other is chosen.
+
+5. The box follows the import: *Importing Own forces: 120 of 5 000 changes applied*, with a bar, and at the end the result.
+
+   ![The end of an import](images/layers-import-done.png "The import is done: 5 objects created.")
+
+   The import is done in small steps, so that everyone else goes on working meanwhile. The new layer and its objects appear on the maps of the others as they are made, like any other change.
+
+**If an import stops**, the box says so, and how far it had got: *The import stopped after 1 200 of 5 000 changes: …* and the reason, for example that the picture store does not answer. The objects that were made stay. With **the ids kept** you can import the same file again: it completes the layer, and what was done is not done twice.
+
+**Who may import.** You need the right to edit layers and the right to edit objects, and to see the workspace. Without them the button is switched off with the hint *You may not import layers*, and the server refuses a file from you before it reads it. Every object is made as you, with your rights, the same checks as for an object that you draw yourself: a locked layer is not changed, and the picture store being away stops the import.
+
+**Limits.** An administrator sets how large a file may be, how many objects it may have, how many values of JSON it may hold (by default **10 million**, or less on a server with little memory; 100 000 ordinary objects are about 7.2 million), and how many checks and imports may run at once: by default **64 MB**, **100 000 objects**, **one check or import for each user** and **two on the whole server**. A file that is chosen while another check or import of yours runs, or while the server has two, is refused with a message that says so, and you try again when one ends. The Administrators Manual has them in [Layer files](../admin/02-11-layer-files.md).
+
 ## Who may change layers
 
-Creating, renaming, reordering, deleting and locking need permission to edit layers. Without it these buttons are switched off with the hint "You may not change layers". The lock button then shows the state, disabled, with the title "You may not change this layer". Everyone can see the list, switch layers on and off for themselves, and choose the active layer.
+Creating, renaming, reordering, deleting and locking need permission to edit layers; importing a layer needs permission to edit objects too. Without it these buttons are switched off with the hint "You may not change layers". The lock button then shows the state, disabled, with the title "You may not change this layer". Everyone can see the list, switch layers on and off for themselves, and choose the active layer.
 
 ## Opening a layer's objects
 

@@ -387,7 +387,8 @@ export class OpenLayersEngine implements Engine {
         return [x ?? 0, y ?? 0];
       },
       (event) => {
-        this.emitPointer(event.type, event.pixel);
+        // The router's event as it is: its `primary` says whether a press can grab, and the controller reads it.
+        this.emit(event);
       },
     );
   }

@@ -90,8 +90,15 @@ export type AccessUnit = {
   data: Buffer | null;
 };
 
+/** A transport packet with an adaptation field only (no payload) that carries a PCR. */
+function pcrOnly(packet: Buffer): boolean {
+  return packet[0] === 0x47 && ((packet[3] >> 4) & 0x3) === 0x2 && packet[4] >= 7 && (packet[5] & 0x10) !== 0;
+}
+
 export type Tap = {
   datagrams: number;
+  /** Datagrams of one packet with a PCR and no payload (fmv's PCR keeper, M12 FW-6): counted, never bad. */
+  pcrDatagrams: number;
   badDatagrams: string[];
   continuityGaps: number;
   /** PES packets whose header did not parse (no start code 00 00 01, or a header longer than the packet). */
@@ -137,7 +144,7 @@ export async function startTap(port: number, forward: number): Promise<Tap> {
   const pes = new Map<number, { parts: Buffer[]; pts: number | null; rai: boolean }>();
   let recording = false;
   const tap: Tap = {
-    datagrams: 0, badDatagrams: [], continuityGaps: 0, badPes: 0, sets: [], units: [], pats: 0, pmts: 0, lastAt: 0, pids: new Set(),
+    datagrams: 0, pcrDatagrams: 0, badDatagrams: [], continuityGaps: 0, badPes: 0, sets: [], units: [], pats: 0, pmts: 0, lastAt: 0, pids: new Set(),
     record: (on) => { recording = on; },
     close: () => new Promise((resolve) => socket.close(() => resolve())),
   };
@@ -153,7 +160,10 @@ export async function startTap(port: number, forward: number): Promise<Tap> {
     socket.send(datagram, forward, '127.0.0.1');
     tap.datagrams++;
     tap.lastAt = Date.now();
-    if (datagram.length !== 7 * 188) tap.badDatagrams.push(`${datagram.length} bytes`);
+    // 7 x 188 bytes, or (M12, PCA-fmv's FW-6, the owner's choice of 2026-12-13) one packet of the sender's PCR keeper:
+    // an adaptation field only, with a PCR, at least every 100 ms between pictures.
+    if (datagram.length === 188 && pcrOnly(datagram)) tap.pcrDatagrams++;
+    else if (datagram.length !== 7 * 188) tap.badDatagrams.push(`${datagram.length} bytes`);
     for (let p = 0; p + 188 <= datagram.length; p += 188) {
       const packet = datagram.subarray(p, p + 188);
       if (packet[0] !== 0x47) {
@@ -245,10 +255,11 @@ export function makeImagery(folder: string): void {
 
 // ---------------------------------------------------------------- the server
 
-export async function installedBrowser(): Promise<Browser | null> {
+/** An installed Edge or Chrome (they play H.264); `headless: false` shows its windows (one spec's opt-in, EMC2_HEADED). */
+export async function installedBrowser({ headless = true }: { headless?: boolean } = {}): Promise<Browser | null> {
   for (const channel of ['msedge', 'chrome']) {
     try {
-      return await chromium.launch({ channel });
+      return await chromium.launch({ channel, headless });
     } catch {
       // not installed
     }
@@ -256,10 +267,13 @@ export async function installedBrowser(): Promise<Browser | null> {
   return null;
 }
 
-export async function json(server: OwnServer, method: string, path: string, body?: unknown): Promise<any> {
+/** A server to call: an own server, or one in the login mode with a session's headers (lib/login's `cookieOf`). */
+export type ApiTarget = { readonly baseUrl: string; readonly headers?: Record<string, string> };
+
+export async function json(server: ApiTarget, method: string, path: string, body?: unknown): Promise<any> {
   const response = await fetch(`${server.baseUrl}${path}`, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: { ...server.headers, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -267,7 +281,18 @@ export async function json(server: OwnServer, method: string, path: string, body
   return text === '' ? null : JSON.parse(text);
 }
 
-export async function fmvSettings(server: OwnServer, change: (values: State) => State): Promise<State> {
+/**
+ * fmv's ground (M12 F2): from `terrain`'s server service `terrain.heights`, so the height data goes into terrain's
+ * height data folder (fmv's own `terrainFolder` is gone). Sets the folder, other settings kept, and waits until
+ * terrain's index is ready.
+ */
+export async function terrainGround(server: ApiTarget, folder: string): Promise<void> {
+  const { values } = await json(server, 'GET', '/api/settings/plugins/terrain');
+  await json(server, 'PUT', '/api/settings/plugins/terrain', { ...values, heightDataFolder: folder });
+  await expect.poll(async () => (await json(server, 'GET', '/api/plugins/terrain/status')).state, { timeout: 30_000, message: 'terrain\'s index is built' }).toBe('ready');
+}
+
+export async function fmvSettings(server: ApiTarget, change: (values: State) => State): Promise<State> {
   const { values } = await json(server, 'GET', '/api/settings/plugins/fmv');
   await json(server, 'PUT', '/api/settings/plugins/fmv', change(values));
   return (await json(server, 'GET', '/api/settings/plugins/fmv')).values;
@@ -310,7 +335,7 @@ export type Flight = {
  * A simulator track in Simulation flying `route` at `altitude`, and a uav-simulation camera on it, fixed, sending to
  * the fmv output link `outLinkId`; both started. `live` sees every workspace.
  */
-export async function flyCamera(server: OwnServer, live: LiveClient, outLinkId: string, flight: Flight): Promise<{ trackId: string; cameraId: string; camera: () => Promise<State> }> {
+export async function flyCamera(server: ApiTarget, live: LiveClient, outLinkId: string, flight: Flight): Promise<{ trackId: string; cameraId: string; camera: () => Promise<State> }> {
   const layer = createLayer('ITA UAV', { workspace: 'simulator.simulation' });
   await applied(live, layer);
   const track = createSymbol(layer.entityId, 0, { name: 'Hawk 1' }) as any;

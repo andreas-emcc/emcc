@@ -8,7 +8,8 @@ emcc is a web-based command and control system. A server, which you run, keeps o
 
 | Part | What it is about |
 |---|---|
-| [Installation](02-00-installation.md) | The folders of a release, how to start the server and what each `.bat` file does, the Windows service, Java and ffmpeg, the threads of the plugins, plugins from others, and keeping the picture in PostgreSQL instead of files |
+| [What's new](00-00-whats-new.md) | What the newest release adds for an administrator: the Linux release, Cisco's OpenH264, the upgrade, thinning, and the settings and limits of the new features |
+| [Installation](02-00-installation.md) | The folders of a release, how to start the server and what each `.bat` file does, the Windows service, Java and ffmpeg, the threads of the plugins, plugins from others, keeping the picture in PostgreSQL instead of files, your own 3D models, heights from a WMS server, and upgrading to a new release |
 | [Settings files](03-00-settings-files.md) | Every file that an administrator edits by hand: where it is and what it holds |
 | [Login and rights](04-00-login-rights.md) | How users log in through Keycloak (OpenID Connect), how groups give rights, step by step in Keycloak, every right of every part of emcc, and what another OpenID Connect system must give emcc |
 | [Certificates](05-00-certificates.md) | TLS for the HTTPS server, and the client certificates for connecting to a TAK Server |
@@ -18,9 +19,9 @@ emcc is a web-based command and control system. A server, which you run, keeps o
 
 ## What this book assumes
 
-- **Windows on the server.** The release is for Windows x64 only. A Linux release, with its own service unit, comes later; where this book says something about Linux, it is because the server's code already has it.
+- **Windows or Linux on the server.** There is a release for Windows x64 and one for Linux x64, tried on Rocky Linux 10.3 (compatible with RHEL 10). The book says where the two differ: the start script, the service, and H.264 video, which needs Cisco's OpenH264 on Linux. See [What's new](00-00-whats-new.md).
 - **Administrator rights** on that computer, for certificates, folder permissions and the service.
-- **A new release.** Upgrading an installed release to a newer one is not described here: it comes in a later release of this book. Two things help meanwhile. What you have set in Settings can be saved to a file and applied again: see [Export and import](../src/05-25-export-import.md). And after an upgrade the users need **only to reload the page** in the ordinary way: the server tells the browser when a file has changed, so no forced reload (Ctrl+F5) and no clearing of the browser's cache is needed.
+- **A new release.** To upgrade an installed release to the next one, you unpack the new release beside the old one and run its upgrade tool: see [Upgrading to a new release](02-09-upgrading.md). What you have set in Settings can also be saved to a file and applied again: see [Export and import](../src/05-25-export-import.md). After an upgrade the users need **only to reload the page** in the ordinary way: the server tells the browser when a file has changed, so no forced reload (Ctrl+F5) and no clearing of the browser's cache is needed.
 - **The users** need only a browser and the address of the server.
 - **Your own infrastructure.** emcc runs on what you already have: your own Java if you prefer, your own ffmpeg, Keycloak or another OpenID Connect identity system, and the TAK Server you run. See [Java and ffmpeg](02-04-java-ffmpeg.md) and [Login and rights](04-00-login-rights.md).
 
@@ -50,7 +51,7 @@ A first installation goes in this order. Each step can be tested before the next
 
 When you report a problem, or before you replace a release with a newer one, you need to know which release runs. There are two ways to read it.
 
-- **The help menu.** Click the `?` button at the right end of the top bar. The line at the bottom of the menu names the release, for example `emcc M11 · 2026-12-11 · d02cd1a47`: the name, the build day and the build number. See [The user interface](../src/02-00-ui-overview.md). Every user has it.
+- **The help menu.** Click the `?` button at the right end of the top bar. The line at the bottom of the menu names the release, for example `emcc M12 · 2026-12-26 · bd8371491`: the name, the build day and the build number. See [The user interface](../src/02-00-ui-overview.md). Every user has it.
 - **The address `/api/health`.** Open `/api/health` on the server's address in a browser, or ask for it with any tool that fetches a web page. It needs no login, so it works also when the login is down or you do not have an account. The answer is one line of JSON. For a release it looks like this, here laid out over several lines:
 
 ```
@@ -58,11 +59,11 @@ When you report a problem, or before you replace a release with a newer one, you
   "status": "UP",
   "ecore": "RUNNING",
   "version": {
-    "name": "M11",
-    "date": "2026-12-11",
-    "commit": "d02cd1a47",
+    "name": "M12",
+    "date": "2026-12-26",
+    "commit": "bd8371491",
     "dirty": false,
-    "sdk": "1.13.0"
+    "sdk": "1.14.0"
   },
   "manual": true,
   "adminManual": true,

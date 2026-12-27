@@ -1,11 +1,13 @@
 package dev.emcc.app;
 
 import java.net.http.HttpClient;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -169,12 +171,13 @@ class OidcConfiguration {
   /** Renews an expiring access token with the refresh token ({@link LoginRenewal}). */
   @Bean
   OAuth2AuthorizedClientManager authorizedClientManager(ClientRegistrationRepository registrations,
-      OAuth2AuthorizedClientRepository authorizedClients) {
+      OAuth2AuthorizedClientRepository authorizedClients, ObjectProvider<Clock> clocks) {
     RestClientRefreshTokenTokenResponseClient refresh = new RestClientRefreshTokenTokenResponseClient();
     refresh.setRestClient(tokenRestClient());
     DefaultOAuth2AuthorizedClientManager manager = new DefaultOAuth2AuthorizedClientManager(registrations, authorizedClients);
     manager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder().authorizationCode()
-        .refreshToken(r -> r.accessTokenResponseClient(refresh)).build());
+        .refreshToken(r -> r.accessTokenResponseClient(refresh).clock(clocks.getIfAvailable(Clock::systemUTC))) // LoginRenewal's
+        .build());
     return manager;
   }
 }

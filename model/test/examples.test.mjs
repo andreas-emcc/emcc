@@ -35,6 +35,8 @@ const PREFIXES = [
   ['change-rejection-', 'urn:emc2:schema:change-rejection'],
   ['manifest-', 'urn:emc2:schema:plugin-manifest'],
   ['object-', 'urn:emc2:schema:map-object'],
+  // Data model 1.14.0 (CR-0068 part 2): before 'layer', which it starts with
+  ['layer-file', 'urn:emc2:schema:layer-file'],
   ['layer', 'urn:emc2:schema:layer'],
   ['model-table', 'urn:emc2:schema:model-table'],
 ];
@@ -123,6 +125,14 @@ const INVALID = {
   'manifest-data-type-field-set-bad-id.json': { path: '/dataTypes/0/fieldSets/0', keyword: 'pattern' },
   'manifest-data-type-too-many-field-sets.json': { path: '/dataTypes/0/fieldSets', keyword: 'maxItems' },
   'manifest-data-type-sensor-report-not-boolean.json': { path: '/dataTypes/0/sensorReport', keyword: 'type' },
+  // Data model 1.14.0 (CR-0067; ADR-0071): server services
+  'manifest-server-service-without-answer.json': { path: '/serverServices/provides/0', keyword: 'required' },
+  'manifest-server-service-request-bytes-over-4-mib.json': { path: '/serverServices/provides/0/requestBytes', keyword: 'maximum' },
+  'manifest-server-service-use-two-dots.json': { path: '/serverServices/uses/0/service', keyword: 'pattern' },
+  // Data model 1.14.0 (CR-0068 part 2; ADR-0074 point 1): the layer file
+  'layer-file-object-without-label.json': { path: '/objects/1/content', keyword: 'required' },
+  'layer-file-format-version-2.json': { path: '/formatVersion', keyword: 'const' },
+  'layer-file-object-with-version.json': { path: '/objects/0', keyword: 'additionalProperties' },
 };
 
 test('every schema compiles in strict mode', () => {
@@ -552,4 +562,162 @@ test('the presets and the drawn field have their documented shape and leave vali
   assert.ok(validate({ source: { url: 'https://wms.example/wms', layer: 'ortho' }, outputs: [{ id, name: 'down', width: 640, height: 360, rate: 10, bitrate: 500 }] }), JSON.stringify(validate.errors));
   assert.equal(validate({ source: { layer: 'ortho' } }), false, 'a drawn field is still validated');
   assert.equal(validate({ outputs: [{ id, name: 'down', width: 100 }] }), false, 'a field a preset sets is still validated');
+});
+
+// Data model 1.14.0 (CR-0065 part 2, owner ARI A): a value of the form
+// $defs/steppedFade requires on always and its three other fields only while
+// on is true, so an off fade stored as { on: false } is of the form and
+// { on: true } alone is not. The valid example's own settings schema declares
+// the same form, with its default on.
+test('an off stepped fade may lack its three fields, an on one may not', () => {
+  const form = ajv.getSchema('urn:emc2:schema:plugin-manifest#/$defs/steppedFade');
+  assert.ok(form, 'the steppedFade form compiles');
+  const { settings, dataTypes } = read(join(root, 'examples/valid/manifest-data-type-fade-setting-off.json'));
+  assert.equal(dataTypes[0].fadeSetting, '/detectionFade');
+  const settingsAjv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true });
+  settingsAjv.addKeyword({ keyword: 'x-emc2', schemaType: 'object' });
+  const plugin = settingsAjv.compile(settings.properties.detectionFade);
+  const on = { on: true, fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 };
+  assert.deepEqual(settings.default.detectionFade, on, 'the plugin\'s default is on');
+  for (const [name, validate] of [['$defs/steppedFade', form], ['the example\'s settings schema', plugin]]) {
+    const ok = (value, why) => assert.ok(validate(value), `${name}, ${why}: ${JSON.stringify(validate.errors)}`);
+    const refused = (value, keyword, why) => {
+      assert.equal(validate(value), false, `${name}, ${why}`);
+      assert.ok(validate.errors.some((e) => e.keyword === keyword), `${name}, ${why}: ${JSON.stringify(validate.errors)}`);
+    };
+    ok(on, 'an on fade with its three fields');
+    ok({ on: false }, 'an off fade alone');
+    ok({ on: false, fromSeconds: 0, stepPercent: 50, invisibleAtSeconds: 1 }, 'an off fade that keeps its three fields');
+    refused({ on: true }, 'required', 'an on fade alone');
+    refused({ on: true, fromSeconds: 10, stepPercent: 5 }, 'required', 'an on fade without invisibleAtSeconds');
+    refused({ fromSeconds: 10, stepPercent: 5, invisibleAtSeconds: 100 }, 'required', 'a fade without on');
+    refused({ on: false, colour: '#ff0000' }, 'additionalProperties', 'an unknown field');
+  }
+});
+
+// Data model 1.14.0 (CR-0067; ADR-0071, owner AUG A): serverServices. The
+// schema's own limits, and model rule 25 as a reference check: ECore refuses a
+// manifest that breaks it, and the invalid-by-rule examples each break it once.
+const SERVICE_SCHEMA_MAX = 65536;
+function rule25Problems(manifest) {
+  const problems = [];
+  const services = manifest.serverServices ?? {};
+  const names = (services.provides ?? []).map((p) => p.name);
+  names.filter((n, i) => names.indexOf(n) !== i).forEach((n) => problems.push(`provides: ${n} twice`));
+  const used = (services.uses ?? []).map((u) => u.service);
+  used.filter((n, i) => used.indexOf(n) !== i).forEach((n) => problems.push(`uses: ${n} twice`));
+  used.filter((n) => n.split('.')[0] === manifest.id).forEach((n) => problems.push(`uses: ${n} is its own`));
+  const refs = (node, at) => {
+    if (node === null || typeof node !== 'object') return;
+    if (typeof node.$ref === 'string' && !node.$ref.startsWith('#')) problems.push(`${at}: $ref ${node.$ref} is not inside the schema`);
+    for (const [k, v] of Object.entries(node)) refs(v, `${at}/${k}`);
+  };
+  (services.provides ?? []).forEach((p, i) => {
+    for (const part of ['request', 'answer']) {
+      const at = `/serverServices/provides/${i}/${part}`;
+      refs(p[part], at);
+      if (Buffer.byteLength(JSON.stringify(p[part]), 'utf8') > SERVICE_SCHEMA_MAX) problems.push(`${at}: over 64 KiB`);
+      if (!problems.some((x) => x.startsWith(at))) {
+        try { new Ajv2020({ strict: false, allowUnionTypes: true }).compile(p[part]); } catch (e) { problems.push(`${at}: ${e.message}`); }
+      }
+    }
+  });
+  return problems;
+}
+
+test('server services: the valid example keeps rule 25, and each rule-25 example breaks it', () => {
+  assert.deepEqual(rule25Problems(read(join(root, 'examples/valid/manifest-server-services.json'))), []);
+  const byRule = list('examples/invalid-by-rule').filter((f) => f.startsWith('rule-25-'));
+  assert.deepEqual(byRule, ['rule-25-manifest-server-service-name-twice.json', 'rule-25-manifest-server-service-own-use.json', 'rule-25-manifest-server-service-remote-ref.json']);
+  for (const f of byRule) {
+    assert.equal(rule25Problems(read(join(root, 'examples/invalid-by-rule', f))).length, 1, f);
+  }
+});
+
+test('server services: the schema\'s own limits', () => {
+  const validate = ajv.getSchema('urn:emc2:schema:plugin-manifest');
+  const base = read(join(root, 'examples/valid/manifest-server-services.json'));
+  const withServices = (serverServices) => ({ ...base, serverServices });
+  const provider = base.serverServices.provides[0];
+  const use = base.serverServices.uses[0];
+  const ok = (m, why) => assert.ok(validate(m), `${why}: ${JSON.stringify(validate.errors)}`);
+  const refused = (m, why) => assert.equal(validate(m), false, why);
+  ok(withServices({ provides: [provider] }), 'provides alone');
+  ok(withServices({ uses: [use] }), 'uses alone');
+  ok(withServices({ provides: [{ ...provider, requestBytes: 4194304, answerBytes: 16777216 }] }), 'the largest sizes');
+  ok(withServices({ provides: [{ ...provider, requestBytes: 0, answerBytes: 0 }] }), 'sizes of 0');
+  refused({ ...base, serverServices: {} }, 'neither provides nor uses');
+  refused(withServices({ provides: [] }), 'an empty provides');
+  refused(withServices({ uses: [use], links: [] }), 'an unknown key');
+  refused(withServices({ provides: Array.from({ length: 17 }, (_, i) => ({ ...provider, name: `s${i}` })) }), '17 services provided');
+  ok(withServices({ provides: Array.from({ length: 16 }, (_, i) => ({ ...provider, name: `s${i}` })) }), '16 services provided');
+  refused(withServices({ uses: Array.from({ length: 33 }, (_, i) => ({ ...use, service: `p${i}.s` })) }), '33 uses');
+  ok(withServices({ uses: Array.from({ length: 32 }, (_, i) => ({ ...use, service: `p${i}.s` })) }), '32 uses');
+  refused(withServices({ provides: [{ ...provider, answerBytes: 16777217 }] }), 'answerBytes over 16 MiB');
+  refused(withServices({ provides: [{ ...provider, request: { type: 'array' } }] }), 'a request that is not an object schema');
+  refused(withServices({ provides: [{ ...provider, name: 'Heights' }] }), 'a name with a capital');
+  refused(withServices({ provides: [{ ...provider, version: '^1.0.0' }] }), 'a provided version that is a range');
+  refused(withServices({ provides: [{ ...provider, title: '' }] }), 'an empty title');
+  refused(withServices({ provides: [{ ...provider, extra: true }] }), 'an unknown key in a provided service');
+  for (const range of ['1.0.0', '^1.0.0', '~1.2.0', '>=2.0.0']) ok(withServices({ uses: [{ ...use, version: range }] }), `the range ${range}`);
+  refused(withServices({ uses: [{ ...use, version: '1.x' }] }), 'a range outside sdkVersion\'s grammar');
+  for (const id of ['emc2.map-view', 'terrain', 'terrain.heights.v2', 'Terrain.heights', '.heights']) refused(withServices({ uses: [{ ...use, service: id }] }), `the id ${id}`);
+  refused(withServices({ uses: [{ service: use.service, version: use.version }] }), 'a use without a reason');
+});
+
+// Data model 1.14.0 (CR-0068 part 2; ADR-0074, owner AUM A): the layer file.
+// Model rule 26 as a reference check (ECore's import refuses a file that breaks
+// it, whole), and the schema's own limits.
+function rule26Problems(file) {
+  const problems = [];
+  file.objects.forEach((o, i) => {
+    if (o.content.layerId !== file.layer.id) problems.push(`/objects/${i}/content/layerId: not the layer's id`);
+  });
+  const ids = [file.layer.id, ...file.objects.map((o) => o.id)];
+  ids.filter((id, i) => ids.indexOf(id) !== i).forEach((id) => problems.push(`id ${id} twice`));
+  const policies = file.highestClassification.map((h) => h.policy.toLowerCase());
+  policies.filter((p, i) => policies.indexOf(p) !== i).forEach((p) => problems.push(`policy ${p} twice`));
+  const plugins = file.plugins.map((p) => p.id);
+  plugins.filter((p, i) => plugins.indexOf(p) !== i).forEach((p) => problems.push(`plugin ${p} twice`));
+  return problems;
+}
+
+test('layer file: the valid examples keep rule 26, and each rule-26 example breaks it', () => {
+  for (const f of ['layer-file.json', 'layer-file-empty.json']) assert.deepEqual(rule26Problems(read(join(root, 'examples/valid', f))), [], f);
+  const byRule = list('examples/invalid-by-rule').filter((f) => f.startsWith('rule-26-'));
+  assert.deepEqual(byRule, ['rule-26-layer-file-id-twice.json', 'rule-26-layer-file-layer-id-differs.json']);
+  for (const f of byRule) assert.equal(rule26Problems(read(join(root, 'examples/invalid-by-rule', f))).length, 1, f);
+  const file = read(join(root, 'examples/valid/layer-file.json'));
+  assert.equal(rule26Problems({ ...file, highestClassification: [{ policy: 'NATO', classification: 'SECRET' }, { policy: 'nato', classification: 'RESTRICTED' }] }).length, 1, 'a policy twice, ignoring case');
+  assert.equal(rule26Problems({ ...file, plugins: [...file.plugins, { id: 'cot' }] }).length, 1, 'a plugin twice');
+});
+
+test('layer file: the schema\'s own limits', () => {
+  const validate = ajv.getSchema('urn:emc2:schema:layer-file');
+  const file = read(join(root, 'examples/valid/layer-file.json'));
+  const ok = (f, why) => assert.ok(validate(f), `${why}: ${JSON.stringify(validate.errors)}`);
+  const refused = (f, why) => assert.equal(validate(f), false, why);
+  const object = file.objects[1];
+  ok({ ...file, objects: [{ ...object, annotations: undefined }].map(({ annotations, ...o }) => o) }, 'an object without annotations');
+  ok({ ...file, objects: [{ ...object, annotations: [{ kind: 'later' }, 3] }] }, 'annotations are not checked in format 1');
+  ok({ ...file, plugins: [{ id: 'nvg' }] }, 'a plugin without a version');
+  refused({ ...file, format: 'emcc-layers' }, 'another format');
+  refused({ ...file, formatVersion: 0 }, 'format version 0');
+  refused({ ...file, dataModel: '1.14' }, 'a data model that is not semver');
+  refused({ ...file, highestClassification: [] }, 'no highest classification');
+  refused({ ...file, highestClassification: Array.from({ length: 17 }, (_, i) => ({ policy: `P${i}`, classification: 'X' })) }, '17 policies');
+  refused({ ...file, layer: { ...file.layer, version: 2 } }, 'a layer with a version');
+  refused({ ...file, layer: { ...file.layer, content: { ...file.layer.content, version: 2 } } }, 'a version inside the layer\'s content');
+  refused({ ...file, objects: [{ ...object, content: { ...object.content, version: 2 } }] }, 'a version inside an object\'s content');
+  const { label, ...unlabelled } = file.layer.content;
+  refused({ ...file, layer: { ...file.layer, content: unlabelled } }, 'a layer without a label');
+  for (const key of ['type', 'dataType', 'dataSource', 'layerId', 'geometry']) {
+    const { [key]: _gone, ...rest } = object.content;
+    refused({ ...file, objects: [{ ...object, content: rest }] }, `an object without ${key}`);
+  }
+  refused({ ...file, objects: [{ ...object, content: { ...object.content, geometry: { type: 'Point', coordinates: [62.39, 17.31, 0, 1] } } }] }, 'a geometry the object schema refuses');
+  refused({ ...file, extra: true }, 'an unknown key');
+  const schema = read(join(root, 'schemas/layer-file.schema.json'));
+  assert.equal(schema.properties.objects.maxItems, 100000);
+  assert.equal(schema.$defs.semver.pattern, read(join(root, 'schemas/plugin-manifest.schema.json')).$defs.semver.pattern, 'the manifest\'s semver');
 });

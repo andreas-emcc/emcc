@@ -17,6 +17,11 @@ final class ViewshedWorker implements Handler<ComputeMsg> {
         ViewshedJob job = run.job();
         run.replyTo().reply(HeightMap.run(run.requestId(), job.field(), job.params(), job.budgetNanos()));
       }
+      case ComputeMsg.RunHeights run -> {
+        HeightsJob job = run.job();
+        run.replyTo().reply(BoxHeights.run(run.requestId(), job.field(), job.box(), job.budgetNanos()));
+      }
+      case ComputeMsg.RunPoints run -> run.replyTo().reply(PointsComputed.run(run.requestId(), run.job()));
     }
   }
 }

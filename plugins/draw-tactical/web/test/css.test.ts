@@ -22,6 +22,11 @@ describe('the look (criterion 15)', () => {
     expect(selectors.filter((x) => !x.startsWith('.draw-tactical-') && !x.startsWith('@'))).toEqual([]);
   });
 
+  it('aligns a list row to the top, so the remove button sits beside the input and not beside a fault line under it (UXA, 2026-12-12)', () => {
+    const rule = /\.draw-tactical-list-row\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/align-items:\s*flex-start/);
+  });
+
   it('the check finds what it should: a literal colour, a fixed length and a foreign class', () => {
     const findings = checkLookCss('.draw-tactical-x { color: #fff; padding: 12px; }\n.other { margin: 0; }', { pluginId: 'draw-tactical' });
     expect(findings.map((f) => f.rule).sort()).toEqual(['class', 'colour', 'length']);

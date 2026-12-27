@@ -31,7 +31,53 @@ Above the list is the field **Find a setting**. Write a part of a category's nam
 - **Declared fields.** The page of a plugin that adds fields to objects ends with a list of them: their names, what they mean and their limits. Users see them as field sets in [Symbol properties](03-10-symbol-properties.md).
 - **Lists of simple values.** Some settings are plain lists, for example the preferred background maps. Each entry has its field and the buttons **Up**, **Down** and **Remove**. **Add** adds a new entry. A list of entries with several fields, for example the Filter of an NVG link, shows each entry as a folded section: a saved entry starts folded, a new one is open, and its arrow opens or folds it.
 - **Colours.** A setting that is a colour has a colour box, which opens your browser's colour picker, and a field beside it where you type the colour as `#RRGGBB`. The two follow each other. A colour that is not six hexadecimal digits after the `#` is refused.
+- **Positions.** A setting that is a position has a box that reads any format, three buttons that take the position from the map, and for some a height. See "Fields for a position" below.
 - **Fields that do not apply.** A field that the choice above it does not use may be shown dimmed, with a line that says when it is used (in Cursor on Target, for example, Address is used only for udp and multicast). Some fields appear only for the choice that uses them.
+
+## Fields for a position
+
+A setting that is a position has a field of its own. emcc has two: **Start centre** of the [2D map view](05-05-map-view.md#the-start-view), and **Home** of each vehicle of [MAVLink](05-26-mavlink.md#the-vehicles). A plugin from others can have one too. The field stores the position in decimal degrees, WGS84, longitude first, whatever you write in it.
+
+![The field of the start centre](images/settings-position-field.png "The Start centre of the 2D map view: the box in the user's own format, the position that is stored, and the three buttons.")
+
+- **The box.** It shows the position in the format that you chose in [Coordinates](03-04-coordinates.md). Write or paste a position in any format that **Go to** reads: decimal degrees, degrees, minutes and seconds, UTM or MGRS. The text is read when you leave the box or press Enter, and the box then shows the position again in your format. *Tried: decimal degrees, DMS, UTM and MGRS, each for the same place near Sundsvall, which gave the same position within a metre.*
+- **Latitude comes first, as in Go to.** Two numbers without the letters N, S, E and W are read **latitude first**: `17.31, 62.39` is latitude 17.31, longitude 62.39, not the place that you may have meant, and both are possible positions, so nothing warns you. Write the letters, `62.39 N 17.31 E`, or look at the line under the box, which says what was understood. *Tried: `17.31, 62.39` gave "Longitude 62.390000°, latitude 17.310000°".*
+- **The line under the box** is the position that is stored: "Longitude 17.310000°, latitude 62.390000° (WGS84)". It shows six decimals, about 0.1 m. A position that you pick on the map is stored with all its digits. A setting that is not set says so, or says which default applies.
+- **A text that is not a position** marks the box in red and says why, for example *Not a position*, with examples of what is read. The line under the box keeps the last position that was read, and **Save** is off while the box holds the text. Write a text that is read to take the mark away. *Tried with the text `hello`.*
+
+![A text that is not a position](images/settings-position-error.png "The box after text that is not a position: it is marked and the examples are given. The line under it still has the last position.")
+
+- **Without the coordinates plugin** the box reads only decimal degrees, **longitude first**, as `17.31, 62.39`, and says so under the box. This is the other way round from the box with the plugin. *Not tried: the plugin was installed in every test.*
+
+### Taking the position from the map
+
+Under the box are three buttons. They use the map of the workspace that you had open last: View or Simulation, each has its own map. They are not there if the 2D map view plugin is not installed.
+
+- **Map centre** takes the centre of that map as it is now. *Tried: on a map that had not been moved it gave the start centre.*
+- **Selected object** takes the position of the object that is selected on the map: a symbol's own position, and for a shape or a graphic the centre of the box around it, for a circle or an ellipse its centre. If no object is selected the field says *No object is selected on the map.*, and if more than one is, it says how many and asks you to select one. *Tried with no object and with one symbol selected. Not tried: several objects, and a shape.*
+- **Pick on map** shows the map of that workspace with a bar, *Click the position for Start centre. Esc cancels.*, and a **Cancel** button. Click the map and you are back in Settings, with everything that you had not saved still in the form and the field filled in. Esc, **Cancel** and a click on a tab at the top end the pick without taking a position. *Tried: Esc and a click on the View tab, which each left the field as it was. Not tried: the Cancel button.* A pick works from inside the form of a link too: *tried from a new link that was not saved, which kept its name, its vehicle and the vehicle's height.*
+
+![Pick on map](images/settings-position-pick.png "While a position is picked: the map, and the bar that says which field it is for.")
+
+- **Before a map has been shown.** A browser that opens straight into Settings has shown no map yet. The three buttons are dimmed, and the page says *No workspace has been shown since the start: show one once, and its map can give the position.* Click **View** once, then go back to Settings.
+
+![The buttons before a map has been shown](images/settings-position-nomap.png "A page that was opened straight into Settings: the three buttons are dimmed and a line says why.")
+
+### The height
+
+A position that has a height, such as **Home**, has two more things under the buttons: **Height**, in metres above the ellipsoid (HAE, not above sea level), and the check box **Height from the terrain**.
+
+![A position with a height](images/settings-position-home.png "Home of a vehicle: the position was written, and the height came from the Terrain plugin's height data.")
+
+- **The check box is on** each time the form is opened, as long as the Terrain plugin is installed and running. It is not stored. While it is on, every new position, whether written or taken from the map, fills in the height from the height data of [Terrain](05-20-terrain.md). *Tried with the Sundsvall height data: 62.39 N 17.31 E gave 25 m.*
+- **A height that you type** turns the check box off, and the height stays when you change the position. If you tick the box again, the height of the position as it is now replaces what you typed.
+- **Where Terrain has no height,** the height that was there is kept, and the field says *The terrain has no height here: the height is kept; type it if it is wrong.* The box stays ticked. Look at the height after a move far from your data: a height from the old place stays. *Tried at 45 N 10 E and at 77 N, both outside the height data, where the earlier 25 m stayed.*
+- **Without the Terrain plugin** the check box is dimmed and the page says to type the height. *Not tried.*
+- **Terrain's height is taken as it is,** as the height above the ellipsoid, the same way as the camera of the FMV plugin takes it, see [The ground of the simulated cameras](../admin/02-10-terrain-wms.md#the-ground-of-the-simulated-cameras). Emcc does not convert it to or from the height above sea level.
+
+![A position outside the height data](images/settings-position-noheight.png "The same field at 45 N 10 E, outside the height data: the old height is kept and the field says so.")
+
+The lookup needs only that you are logged in. It does not need the permission to use Terrain, so an administrator who fills in a vehicle's Home does not need it. See [Heights in the settings forms](../admin/02-10-terrain-wms.md#heights-in-the-settings-forms) in the Administrators Manual.
 
 ## Lists of links
 

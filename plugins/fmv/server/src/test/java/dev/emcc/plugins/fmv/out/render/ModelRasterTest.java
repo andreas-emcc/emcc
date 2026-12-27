@@ -5,8 +5,8 @@ import static org.assertj.core.api.Assertions.within;
 
 import dev.emcc.plugins.fmv.out.Pose;
 import dev.emcc.plugins.fmv.out.geo.LocalFrame;
-import dev.emcc.plugins.fmv.out.terrain.DtedCell;
-import dev.emcc.plugins.fmv.out.terrain.DtedFiles;
+import dev.emcc.plugins.fmv.out.terrain.GroundGrid;
+import dev.emcc.plugins.fmv.out.terrain.Grounds;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.model.Symbol;
@@ -227,8 +227,7 @@ class ModelRasterTest {
     Pose pose = oblique(20);
     Renderer.FrameCentre c = Renderer.centre(pose, new Terrain(), GroundFallback.SEA_LEVEL);
     assertThat(c).isNotNull();
-    Terrain hill = new Terrain();
-    hill.put(DtedCell.parse(DtedFiles.cell(17, 62, 121, (i, j) -> 136)));
+    Terrain hill = Grounds.covering(GroundGrid.COARSE, 17, 62, 18, 63, (lon, lat) -> 136); // as terrain.heights answers it
     Map<String, ModelRaster.Kept> meshes = library(PAD);
     byte[] onHill = black();
     draw(pose, meshes, hill, List.of(ground("pad", c.lon(), c.lat(), 0, 0)), onHill);

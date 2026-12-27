@@ -10,7 +10,7 @@ import { LiveClient } from '../../lib/live.mjs';
 import { withM0 } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
 import { freeUdpPort } from '../../lib/udp-peer.mjs';
-import { flyCamera, fmvSettings, json, states, type State } from '../../lib/uav';
+import { flyCamera, fmvSettings, json, states, type State, terrainGround } from '../../lib/uav';
 import { pluginState } from '../../lib/udp-ports';
 import { startWmsDouble } from '../../lib/wms-double.mjs';
 
@@ -64,10 +64,10 @@ test('fmv\'s WMS tiles in its plugin cache (C8, F3; CR-0062): past the old bound
         const imagery = testInfo.outputPath('imagery');
         mkdirSync(imagery, { recursive: true });
         const outPort = await freeUdpPort();
+        await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
         const values = await fmvSettings(server, (v) => ({
           ...v,
           imageryFolder: imagery,
-          terrainFolder: DTED,
           wms: { ...v.wms, enabled: true, url: wms.url, layer: 'ita:land', crs: 'EPSG:3857', format: 'image/png', tilePixels: 256, metresPerPixel: 0.25, requestsAtOnce: 12, cacheMegabytes: 250 },
           links: [{ name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort }],
         }));
@@ -141,10 +141,10 @@ test('the plugin cache\'s drive reserve (C8, F3; CR-0062, owner APQ A): with les
         const imagery = testInfo.outputPath('imagery');
         mkdirSync(imagery, { recursive: true });
         const outPort = await freeUdpPort();
+        await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
         const values = await fmvSettings(server, (v) => ({
           ...v,
           imageryFolder: imagery,
-          terrainFolder: DTED,
           wms: { ...v.wms, enabled: true, url: wms.url, layer: 'ita:land', crs: 'EPSG:3857', format: 'image/png', tilePixels: 256, metresPerPixel: 0.25, requestsAtOnce: 12, cacheMegabytes: 250 },
           links: [{ name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort }],
         }));

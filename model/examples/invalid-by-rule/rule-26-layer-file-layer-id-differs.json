@@ -1,0 +1,146 @@
+{
+  "format": "emcc-layer",
+  "formatVersion": 1,
+  "dataModel": "1.14.0",
+  "exportedAt": "2026-12-13T09:30:00.000Z",
+  "plugins": [
+    {
+      "id": "cot",
+      "version": "1.6.0"
+    },
+    {
+      "id": "draw-symbols",
+      "version": "1.3.1"
+    }
+  ],
+  "highestClassification": [
+    {
+      "policy": "NATO",
+      "classification": "RESTRICTED"
+    }
+  ],
+  "layer": {
+    "id": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f01",
+    "content": {
+      "name": "Sundsvall patrol",
+      "drawOrder": 12.5,
+      "visible": true,
+      "label": {
+        "policyIdentifier": {
+          "name": "NATO"
+        },
+        "classification": "UNCLASSIFIED"
+      }
+    }
+  },
+  "objects": [
+    {
+      "id": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f11",
+      "meta": {
+        "created": {
+          "at": "2026-12-13T08:00:00.000Z",
+          "by": {
+            "plugin": "cot",
+            "system": "tak-north"
+          }
+        },
+        "modified": {
+          "at": "2026-12-13T09:10:00.000Z",
+          "by": {
+            "plugin": "cot",
+            "system": "tak-north"
+          }
+        },
+        "externalRef": {
+          "system": "cot",
+          "id": "ANDROID-358240051111110"
+        }
+      },
+      "content": {
+        "type": "core.symbol",
+        "dataType": "core.general",
+        "dataSource": "link",
+        "layerId": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f01",
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            17.3069,
+            62.3908
+          ]
+        },
+        "symbol": {
+          "standard": "APP-6D",
+          "sidc": "10031000001211000000"
+        },
+        "label": {
+          "policyIdentifier": {
+            "name": "NATO"
+          },
+          "classification": "RESTRICTED"
+        },
+        "properties": {
+          "name": "Patrol 1"
+        },
+        "relations": [
+          {
+            "kind": "draw-symbols.follows",
+            "objectId": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f12"
+          }
+        ],
+        "extensions": {
+          "cot": {
+            "type": "a-f-G-U-C-I",
+            "how": "m-g"
+          },
+          "draw-symbols": {
+            "note": "Kept with the layer"
+          }
+        }
+      },
+      "annotations": []
+    },
+    {
+      "id": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f12",
+      "meta": {
+        "created": {
+          "at": "2026-12-13T08:30:00.000Z",
+          "by": {
+            "plugin": "draw-symbols",
+            "user": "3f2c9a10-5d7e-4b8a-9c41-2e6f8d0a7b15"
+          }
+        },
+        "modified": {
+          "at": "2026-12-13T08:30:00.000Z",
+          "by": {
+            "plugin": "draw-symbols",
+            "user": "3f2c9a10-5d7e-4b8a-9c41-2e6f8d0a7b15"
+          }
+        }
+      },
+      "content": {
+        "type": "core.symbol",
+        "dataType": "core.general",
+        "dataSource": "manual",
+        "layerId": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f99",
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            17.2954,
+            62.4012
+          ]
+        },
+        "symbol": {
+          "standard": "APP-6D",
+          "sidc": "10031000001211000000"
+        },
+        "label": {
+          "policyIdentifier": {
+            "name": "NATO"
+          },
+          "classification": "UNCLASSIFIED"
+        }
+      },
+      "annotations": []
+    }
+  ]
+}

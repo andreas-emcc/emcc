@@ -2,15 +2,56 @@
   "id": "terrain",
   "name": "Terrain",
   "version": "0.1.0",
-  "sdkVersion": "^1.10.0",
+  "sdkVersion": "^1.14.0",
   "kind": "utility",
   "category": "geometoc",
   "icon": "Mountain",
   "requires": ["emc2.map-view"],
   "uses": ["emc2.coordinates"],
+  "provides": ["emc2.heights"],
   "server": { "entryClass": "dev.emcc.plugins.terrain.TerrainPlugin" },
   "web": { "entry": "index.js", "css": ["terrain.css"] },
+  "serverServices": {
+    "provides": [
+      {
+        "name": "heights",
+        "version": "1.0.0",
+        "title": "Terrain heights",
+        "description": "A grid of ground heights over a box in WGS84, from DTED, GeoTIFF and the WMS, finest first. 32-bit floats, little endian, row 0 north, metres above mean sea level as the sources give them, NaN for no data. At most 1024 x 1024 posts. Answers at once from what terrain holds; incomplete while WMS tiles are fetched. The heights carry no labels.",
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["west", "south", "east", "north", "columns", "rows"],
+          "properties": {
+            "west": { "type": "number", "minimum": -180, "maximum": 180 },
+            "south": { "type": "number", "minimum": -90, "maximum": 90 },
+            "east": { "type": "number", "minimum": -180, "maximum": 180 },
+            "north": { "type": "number", "minimum": -90, "maximum": 90 },
+            "columns": { "type": "integer", "minimum": 2, "maximum": 1024 },
+            "rows": { "type": "integer", "minimum": 2, "maximum": 1024 }
+          }
+        },
+        "answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["columns", "rows", "spacingMetres", "incomplete", "partlyWithoutData"],
+          "properties": {
+            "columns": { "type": "integer", "minimum": 2, "maximum": 1024 },
+            "rows": { "type": "integer", "minimum": 2, "maximum": 1024 },
+            "spacingMetres": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+            "incomplete": { "type": "boolean" },
+            "partlyWithoutData": { "type": "boolean" }
+          }
+        },
+        "answerBytes": 4194304
+      }
+    ]
+  },
   "permissions": ["plugin.terrain.use"],
+  "internet": {
+    "hosts": [],
+    "reason": "Heights from a WMS an admin names in the WMS heights settings, off by default. No host is contacted by default; the host comes only from that setting, and the tiles are kept so that viewsheds and the camera work offline."
+  },
   "folders": [
     {
       "id": "heights",
@@ -23,7 +64,8 @@
     "x-emc2": {
       "groups": [
         { "id": "height-data", "label": "Height data", "description": "Where the DTED height data is, and how much memory the parsed cells may use.", "properties": ["heightDataFolder", "cacheMegabytes"] },
-        { "id": "line-of-sight", "label": "Viewshed and height map", "description": "How viewsheds and height maps are computed, and the limits on one request.", "properties": ["refractionCoefficient", "maxRange", "maxCells", "timeoutSeconds"] }
+        { "id": "line-of-sight", "label": "Viewshed and height map", "description": "How viewsheds and height maps are computed, and the limits on one request.", "properties": ["refractionCoefficient", "maxRange", "maxCells", "timeoutSeconds"] },
+        { "id": "wms-heights", "label": "WMS heights", "description": "An optional third source of heights beside DTED and GeoTIFF: a WMS server's layer served as BIL32, fetched by the server part only and kept so that viewsheds work offline. Off by default; the local files work without it.", "properties": ["wms"], "advanced": true }
       ]
     },
     "properties": {
@@ -78,6 +120,277 @@
         "maximum": 2048,
         "default": 256,
         "x-emc2": { "hint": "Memory for the parsed height cells; the least recently used go first", "unit": "MB" }
+      },
+      "wms": {
+        "title": "WMS heights",
+        "description": "Heights from a WMS server as BIL32 (32-bit floats), a third source beside DTED and GeoTIFF: the finest source with a height at a point gives it, a local file before the WMS on a tie. Tiles are fetched when a viewshed or height map needs them and kept so that ground already seen works offline. Only the server contacts the host, and only the address below. Off by default.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled"
+        ],
+        "default": {
+          "enabled": false,
+          "version": "1.3.0",
+          "crsCodes": [
+            "EPSG:4326",
+            "EPSG:3006"
+          ],
+          "byteOrder": "big",
+          "noData": -9999,
+          "metresPerPost": 10,
+          "requestsAtOnce": 4,
+          "timeoutSeconds": 8,
+          "cacheMegabytes": 512
+        },
+        "x-emc2": {
+          "hint": "Off by default; the local height files work without it"
+        },
+        "properties": {
+          "enabled": {
+            "title": "Fetch from a WMS",
+            "description": "On: tiles the kept ones and the local files lack are fetched from the server below. Off: no request is made, but Get layers still asks the saved server; the tiles already kept are still used.",
+            "type": "boolean",
+            "default": false,
+            "x-emc2": {
+              "hint": "Off: no request is made; the tiles already kept are still used"
+            }
+          },
+          "url": {
+            "title": "Server",
+            "description": "The WMS server's address, http or https, without the request's parameters or a user name, e.g. https://example.org/wms. Only this setting names the host.",
+            "type": "string",
+            "pattern": "^https?://[^\\s?#@\"<>\\\\^`{|}]+$",
+            "maxLength": 2048,
+            "x-emc2": {
+              "hint": "http or https, without parameters",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "version": {
+            "title": "WMS version",
+            "description": "The WMS version asked for. 1.3.0 lists EPSG:4326 and EPSG:3006 with latitude or northing first in a BBOX, 1.1.1 with longitude or easting first; the server part knows both.",
+            "enum": [
+              "1.3.0",
+              "1.1.1"
+            ],
+            "default": "1.3.0",
+            "x-emc2": {
+              "hint": "1.3.0 or 1.1.1",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "layer": {
+            "title": "Layer",
+            "description": "The WMS layer's name, as GetCapabilities lists it. Get layers asks the saved server for its layers (save a new address first); below it, the tiles kept and why the server does not work, if it does not.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-emc2": {
+              "field": "wms-layer",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "crsCodes": {
+            "title": "Coordinate systems",
+            "description": "EPSG codes in order of preference. The first that the layer offers and that terrain converts is asked for: EPSG:4326 and EPSG:3006 (SWEREF 99 TM) in this version. A code not converted or not offered is named in the Monitor and skipped.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^EPSG:[0-9]{1,9}$"
+            },
+            "default": [
+              "EPSG:4326",
+              "EPSG:3006"
+            ],
+            "x-emc2": {
+              "hint": "In order of preference; EPSG:4326 and EPSG:3006 are converted",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "token": {
+            "title": "Access token",
+            "description": "The name of an access token in the server's credentials (emc2.http.credentials.<name>.token), sent as Authorization: Bearer. Empty: none. The token itself is never a setting.",
+            "type": "string",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
+            "default": "",
+            "x-emc2": {
+              "hint": "A token's name in the server's credentials; empty: none",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "source": {
+            "title": "Source",
+            "description": "What the data is and who made it, for the Monitor. May be empty; the Monitor then says it is not given.",
+            "type": "string",
+            "maxLength": 256,
+            "default": "",
+            "x-emc2": {
+              "hint": "For the Monitor; may be empty",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "licence": {
+            "title": "Licence",
+            "description": "The data's licence, for the Monitor. May be empty; the Monitor then says it is not given.",
+            "type": "string",
+            "maxLength": 256,
+            "default": "",
+            "x-emc2": {
+              "hint": "For the Monitor; may be empty",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "byteOrder": {
+            "title": "Byte order",
+            "description": "The byte order of the server's BIL32 answers: big (the default of the module's own layers) or little. The server's layer sets it; a wrong one gives heights outside -500 to 9 000 m, and the Monitor then says to check the byte order.",
+            "enum": [
+              "big",
+              "little"
+            ],
+            "default": "big",
+            "x-emc2": {
+              "hint": "Set on the server per layer; the wrong one gives nonsense heights",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "noData": {
+            "title": "No-data value",
+            "description": "The value the server's layer gives where it has no height. NaN, 32768 and -32768, and any height outside -500 to 9 000 m, are no data too.",
+            "type": "number",
+            "default": -9999,
+            "x-emc2": {
+              "hint": "NaN, 32768 and heights outside -500 to 9 000 m are no data too",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "metresPerPost": {
+            "title": "Finest spacing",
+            "description": "The finest level's spacing between heights, in whole metres; each coarser level doubles it, up to 1 000 m. Best equal to the layer's own resolution. In EPSG:4326 it is that many metres of latitude and the same angle of longitude.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 10,
+            "x-emc2": {
+              "hint": "Best the layer's own resolution",
+              "unit": "m",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "requestsAtOnce": {
+            "title": "Requests at once",
+            "description": "How many tile requests may be under way at once; at most 10 are started a second.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 4,
+            "x-emc2": {
+              "hint": "At most 10 are started a second",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "timeoutSeconds": {
+            "title": "Server timeout",
+            "description": "How long one call to the server may take. Not a viewshed's own timeout, which is set above.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 8,
+            "x-emc2": {
+              "hint": "One call to the server",
+              "unit": "s",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          },
+          "cacheMegabytes": {
+            "title": "Tile cache",
+            "description": "The size of the cache that keeps the fetched tiles; the least recently used go first. Keep it small enough for the drive: the cache refuses new tiles while the drive has less than 1 GB free.",
+            "type": "integer",
+            "minimum": 10,
+            "default": 512,
+            "x-emc2": {
+              "hint": "The least recently used tiles go first",
+              "unit": "MB",
+              "width": "short",
+              "visibleWhen": {
+                "property": "enabled",
+                "in": [
+                  true
+                ]
+              }
+            }
+          }
+        }
       }
     }
   }

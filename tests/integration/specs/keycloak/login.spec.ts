@@ -75,11 +75,23 @@ test('"Log out" ends the session on the server and at Keycloak, and comes back t
   });
 });
 
+// The reads that may answer 401 once per page as the login ends: fmv's panel lists, read every 2 s, stop at
+// their first 401 (PCA-fmv, 7a98d4edc). One per page and read is accepted in M12 (owner AXR A; the shell
+// clears the main page's panels in M13); a second would be a read that goes on. The same rule as m12-wall's.
+const RACE = /\/api\/plugins\/fmv\/(streams|vehicle-links)$/;
+
 test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live picture closed with 4401, the shell asks to log in again; other users go on', async ({ browser }, testInfo) => {
   await withLoginServer(testInfo, browser, realm(), async ({ realm, logIn, api, live }) => {
     const editor = await logIn('editor');
     const editorAgain = await logIn('editor');
     const admin = await logIn('admin');
+    // Every 401 the pages get from here on, by page and path (the admin's: none).
+    const answers401: string[] = [];
+    for (const [name, { page }] of [['editor\'s first', editor], ['editor\'s second', editorAgain], ['admin\'s', admin]] as const) {
+      page.on('response', (response) => {
+        if (response.status() === 401) answers401.push(`${new URL(response.url()).pathname} (${name} page)`);
+      });
+    }
     const editorLive = await live(editor.context);
     const adminLive = await live(admin.context);
     expect(await realm.sessionsOf('editor'), 'two sessions at Keycloak').toHaveLength(2);
@@ -95,6 +107,14 @@ test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live p
     }
     expect((await api(editor.context, '/api/session')).status, 'the editor\'s session').toBe(401);
     expect((await api(editorAgain.context, '/api/session')).status, 'the editor\'s second session').toBe(401);
+    // Long enough for a read every 2 s to come twice more.
+    await editor.page.waitForTimeout(5_000);
+    testInfo.annotations.push({ type: '401 after the logout', description: answers401.join(', ') || 'none' });
+    expect(answers401.filter((a) => !RACE.test(a.replace(/ \(.*\)$/, ''))), 'no 401 but fmv\'s list reads').toEqual([]);
+    const perPage = new Map<string, number>();
+    for (const a of answers401) perPage.set(a, (perPage.get(a) ?? 0) + 1);
+    expect([...perPage].filter(([, n]) => n > 1), 'at most one 401 per page and read').toEqual([]);
+    expect(answers401.filter((a) => a.endsWith('(admin\'s page)')), 'no 401 on the admin\'s page').toEqual([]);
 
     // The admin goes on.
     expect((await api(admin.context, '/api/session')).status, 'the admin\'s session').toBe(200);
@@ -107,7 +127,7 @@ test('Keycloak\'s back-channel logout ends that user\'s sessions at once: live p
     await expect.poll(() => isLoginPage(editor.page, realm)).toBe(true);
     await fillLoginForm(editor.page, realm, 'editor');
     await expectStatus(editor.page, 'Live picture', 'Live picture: connected');
-  });
+  }, { allowConsoleErrors: /^Failed to load resource: the server responded with a status of 401/ });
 });
 
 test('a server with a wrong client secret shows a page that the login did not succeed, not a redirect loop', async ({ browser }, testInfo) => {
@@ -130,7 +150,9 @@ test('a server with a wrong client secret shows a page that the login did not su
       await expect(page.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/');
       // It stays there: no further navigation back to Keycloak.
       const count = documents.length;
-      await page.waitForTimeout(1_500); // nothing to wait for: proving that nothing happens
+      // A fixed wait, kept (TEST-5): the failure page has no live socket, the probe or a page of emc2's shell, so there is
+      // no barrier to add. A late navigation would need more than 1.5 s after the page showed.
+      await page.waitForTimeout(1_500);
       expect(documents.length, `no navigation after the failure page (${documents.join(' → ')})`).toBe(count);
       expect(documents.filter((url) => isLoginUrl(url, realm.issuer)).length, 'Keycloak\'s login page shown once').toBe(1);
       expect((await realm.events('CODE_TO_TOKEN_ERROR')).length, 'Keycloak refused the code exchange').toBeGreaterThanOrEqual(1);

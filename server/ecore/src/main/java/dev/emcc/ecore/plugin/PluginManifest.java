@@ -71,6 +71,8 @@ import tools.jackson.databind.JsonNode;
  *     payload schema self-contained and compiled (model rule 23); empty if it declares none
  * @param compute SDK 1.9.0 (CR-0048 point 5, ADR-0064 point 1): the compute threads it declares and
  *     why, or {@code null} for none
+ * @param serverServices SDK 1.14.0 (CR-0067 part 1, ADR-0071): the server services it provides and
+ *     uses, model rule 25 checked and each schema compiled; {@link ServerServices#NONE} without the key
  */
 public record PluginManifest(
     String id,
@@ -102,7 +104,8 @@ public record PluginManifest(
     @Nullable JsonNode symbolPalettes,
     @Nullable String icon,
     List<ChannelKind> channelKinds,
-    @Nullable Compute compute) {
+    @Nullable Compute compute,
+    ServerServices serverServices) {
 
   /** The manifest's file name in a plugin folder. */
   public static final String FILE = "plugin.json";
@@ -159,7 +162,7 @@ public record PluginManifest(
       @Nullable String entryClass, @Nullable WebPart web, JsonObject settings) {
     return new PluginManifest(id, name, version, sdkVersion, kind, dependsOn, provides, requires, required, internet,
         entryClass, web, settings, List.of(), List.of(), List.of(), null, null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-        null, null, null, List.of(), null);
+        null, null, null, List.of(), null, ServerServices.NONE);
   }
 
   /**
@@ -296,7 +299,8 @@ public record PluginManifest(
         tree.has("icon") ? tree.get("icon").asString() : null, // SDK 1.8.0 (CR-0043 part D): passed on, as the category
         channelKinds(id, tree.get("channelKinds")),
         tree.has("compute") // SDK 1.9.0: the schema checked its shape (1 to 64 threads, a reason)
-            ? new Compute(tree.get("compute").get("threads").intValue(), tree.get("compute").get("reason").asString()) : null);
+            ? new Compute(tree.get("compute").get("threads").intValue(), tree.get("compute").get("reason").asString()) : null,
+        ServerServices.parse(id, tree.get("serverServices"))); // SDK 1.14.0: rule 25 checked there
   }
 
   /**

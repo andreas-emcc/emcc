@@ -1,9 +1,11 @@
 // The entry module ("web.entry" in plugin.json, built to dist/index.js). The shell imports it and
 // calls activate(ctx) once, with a 10 s timeout. The panel is added at once for a user who may use
 // the tools (the server checks every call anyway); the map view comes from `requires`.
-import { COORDINATES, EVERY_WORKSPACE, MAP_VIEW, definePlugin, pluginIcon, type CoordinateService } from '@emc2/plugin-sdk';
+import { COORDINATES, EVERY_WORKSPACE, HEIGHTS, MAP_VIEW, definePlugin, pluginIcon, type CoordinateService } from '@emc2/plugin-sdk';
 import { DEFAULT_MAX_RANGE, TerrainController } from './controller.ts';
 import { TerrainPanel } from './TerrainPanel.tsx';
+import { createHeightService } from './heights.ts';
+import { WmsLayerField, createWmsSourceStore } from './WmsFields.tsx';
 import './terrain.css';
 
 /** The panel's icon: the manifest's `icon` (a test keeps the two the same). */
@@ -20,6 +22,15 @@ function maxRangeOf(settings: Readonly<Record<string, unknown>>): number {
 
 export default definePlugin({
   async activate(ctx) {
+    // `emc2.heights` (M12, function 18): the settings form's "Height from the terrain". Any logged-in user may use it (the endpoint needs a
+    // login only, ASU A), so it is provided before the permission is looked at, and in the main page only: a window page shows its view alone.
+    if (ctx.windows?.current == null) {
+      ctx.services.provide(HEIGHTS, createHeightService(ctx.serverBase));
+    }
+    // The WMS heights' layer field in Settings (M12, function 17; SDK 1.10.0 drawn fields): an admin needs it whether or not they use the tools,
+    // and the server part checks settings.admin on its endpoints. Without this web part the shell shows a text field.
+    const wmsSource = createWmsSourceStore(ctx.serverBase);
+    ctx.ui.addSettingsField({ name: 'wms-layer', component: (p) => <WmsLayerField {...p} store={wmsSource} /> });
     if (!ctx.user.has(PERMISSION)) {
       // Users without the permission do not see the panel (the brief's function 1).
       ctx.status.set('OK', `no panel: the user lacks ${PERMISSION}`);

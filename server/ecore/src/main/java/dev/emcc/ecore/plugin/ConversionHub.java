@@ -115,6 +115,19 @@ public final class ConversionHub {
   public record ConversionStatus(String plugin, String stream, String kind, String state, long bytesIn, long bytesOut, long dropped,
       long lostOutputs, long cpuMillis, String detail) {}
 
+  /**
+   * The converter as the Monitor's converter line shows it (CR-0066 point 4c; M12 C8).
+   *
+   * @param path its absolute path
+   * @param version its version line; empty when it was not run or did not answer
+   * @param encoder the H.264 encoder used ({@code h264_mf}, {@code libopenh264}, {@code libx264}), or {@code null}
+   * @param credit Cisco's credit while its OpenH264 is used, else {@code null}
+   * @param problem why every conversion is unavailable, or {@code null}
+   * @param encoderProblem why every encoder is unavailable, or {@code null}
+   */
+  public record ConverterStatus(String path, String version, @Nullable String encoder, @Nullable String credit,
+      @Nullable String problem, @Nullable String encoderProblem) {}
+
   private enum State { WAITING, RUNNING, STOPPING, STOPPED, FAILED }
 
   private final WorkerRuntime runtime;
@@ -132,6 +145,10 @@ public final class ConversionHub {
   private final @Nullable String unavailable;
   /** SDK 1.9.0: what it found wrong for encoders, or {@code null} (the MCA's B4). */
   private final @Nullable String encoderUnavailable;
+  /** CR-0066 point 3: the H.264 encoder the start check chose; {@code h264_mf} without a check (tests of the rest). */
+  private final ConverterCheck.Encoder encoder;
+  /** The Monitor's converter line (M12 C8). */
+  private final ConverterStatus converter;
   /** Removes a working folder: {@code null} when it is gone, else why not (tests: one that refuses at first). */
   private volatile Function<Path, @Nullable String> remover = ConverterCheck::remove;
 
@@ -155,7 +172,19 @@ public final class ConversionHub {
     ConverterCheck.@Nullable Result checked = checker == null ? null : checkConverter(checker);
     this.unavailable = checked == null ? null : checked.problem();
     this.encoderUnavailable = checked == null ? null : checked.encoderProblem();
+    ConverterCheck.Encoder chosen = checked == null ? null : checked.encoder();
+    this.encoder = chosen == null ? ConverterCheck.Encoder.H264_MF : chosen;
+    String path = limits.ffmpeg().toAbsolutePath().toString();
+    String none = checker != null && checked == null ? "there is no converter at " + path + " (emc2.conversions.ffmpeg)" : null;
+    this.converter = checked == null ? new ConverterStatus(path, "", null, null, none, none)
+        : new ConverterStatus(path, checked.version(), chosen == null ? null : chosen.ffmpegName, checked.credit(), checked.problem(),
+            checked.encoderProblem());
     this.timer = checkTimers ? scheduleChecks(runtime) : null;
+  }
+
+  /** The converter as the Monitor shows it (M12 C8; CR-0066 point 4c: Cisco's credit while its OpenH264 is used). */
+  public ConverterStatus converter() {
+    return converter;
   }
 
   /** The start check (M9 C5): logs the converter and its version, or why conversions or encoders will be unavailable. */
@@ -164,11 +193,13 @@ public final class ConversionHub {
       LOG.warn("No converter at {}: every conversion fails as unavailable (emc2.conversions.ffmpeg)", limits.ffmpeg().toAbsolutePath());
       return null; // the start's own check says so, as before
     }
-    ConverterCheck.Result r = ConverterCheck.check(limits.ffmpeg(), checker);
+    ConverterCheck.Result r = ConverterCheck.check(limits.ffmpeg(), limits.openh264(), checker);
     if (r.problem() != null) {
       LOG.warn("Conversions unavailable: {}", r.problem());
     } else {
-      LOG.info("Converter {}: {}", limits.ffmpeg().toAbsolutePath(), r.version());
+      ConverterCheck.Encoder e = Objects.requireNonNull(r.encoder()); // no problem: it has one
+      LOG.info("Converter {}: {}; H.264 encoder {}{}", limits.ffmpeg().toAbsolutePath(), r.version(), e.ffmpegName,
+          r.credit() == null ? "" : " (" + r.credit() + ")");
     }
     if (r.encoderProblem() != null && !r.encoderProblem().equals(r.problem())) {
       LOG.warn("Encoders unavailable: {}", r.encoderProblem());
@@ -211,8 +242,8 @@ public final class ConversionHub {
 
   /**
    * The command for a spec: the converter, then fixed arguments, pipes only (owner C2; Windows one thread, Linux nice).
-   * {@code h264_mf} is Windows' own H.264 encoder (CR-0045, owner VN A: Windows x64 only); the Linux release (M9)
-   * chooses its encoder again, and until then a conversion there fails as {@code EXITED} with ffmpeg's words.
+   * The H.264 encoder is the one the start check chose ({@link #encoderArguments}): {@code h264_mf}, Windows' own
+   * (CR-0045, owner VN A), on Windows; Cisco's OpenH264 on Linux (CR-0066); x264 in an admin's own ffmpeg.
    */
   List<String> command(ConversionSpec spec) {
     List<String> command = new ArrayList<>();
@@ -225,13 +256,17 @@ public final class ConversionHub {
     command.addAll(List.of("-hide_banner", "-loglevel", "error",
         // no single block above 64 MiB and at most 16 input streams, whatever the input claims (SRA's M9-S3)
         "-max_alloc", Long.toString(MAX_ALLOC),
+        // keep "-threads 1" here, before -i: one decoder thread turns slice threading off, so CVE-2026-145314 (a heap
+        // write in the MPEG-1/2 decoder, which needs slice threading) is out of reach while a release ships an ffmpeg
+        // before 9.0.3; 9.0.3 and 9.1 fix it (SRA's S1 for M11)
         "-copyts", "-threads", "1",
         "-probesize", "500000", "-analyzeduration", "1000000", "-max_streams", Integer.toString(MAX_STREAMS),
         // the decoder trusts the picture size the input claims: a larger one ends the process, not takes gigabytes (SRA, M8)
         "-max_pixels", Long.toString(limits.maxPixels()),
         "-f", "mpegts", "-i", "pipe:0",
-        "-map", "0:v:0", "-map", "0:d?",
-        "-c:v", "h264_mf", "-b:v", Long.toString(spec.bitrate()),
+        "-map", "0:v:0", "-map", "0:d?"));
+    command.addAll(encoderArguments(spec.bitrate()));
+    command.addAll(List.of(
         // the keyframes by the input's time only: h264_mf's own GOP (25 pictures at 1280x720, the ITA's T4) put out of reach
         "-g", Integer.toString(NO_GOP), "-force_key_frames", "expr:gte(t,n_forced*" + spec.keyframeSeconds() + ")",
         "-bf", "0", "-threads", "1",
@@ -242,10 +277,10 @@ public final class ConversionHub {
 
   /**
    * SDK 1.9.0 (CR-0050 point 1; M9 C10): an encoder's command: raw I420 pictures of the spec's size and rate in, one
-   * H.264 Annex B elementary stream out, pipes only. {@code h264_mf} as for conversions, without B-frames, its GOP from
+   * H.264 Annex B elementary stream out, pipes only. The H.264 encoder as for conversions, without B-frames, its GOP from
    * the keyframe interval ({@link #gopOf}), with a keyframe forced on each GOP's first picture. Tagged <b>BT.709, limited range</b> (the MCA's order, PCA-fmv's finding) twice: the encoder's
    * colour options, and the {@code h264_metadata} filter writing the same into the SPS's VUI whatever the encoder writes,
-   * which also puts an access unit delimiter before every picture ({@link AccessUnits} splits on them; owner, C10).
+   * with an access unit delimiter before every picture (h264_mf writes its own, the filter adds it for the others) ({@link AccessUnits} splits on them; owner, C10).
    */
   List<String> encoderCommand(EncoderSpec spec) {
     int gop = gopOf(spec);
@@ -261,16 +296,34 @@ public final class ConversionHub {
         // tagged on the input too: untagged, ffmpeg puts a scaler in (YUV to RGB to YUV for every picture; the MCA's B4)
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-i", "pipe:0",
         // one output picture per input picture, never duplicated or dropped: each unit takes its picture's time in order
-        "-an", "-fps_mode", "passthrough", "-c:v", "h264_mf", "-b:v", Long.toString(spec.bitrate()),
+        "-an", "-fps_mode", "passthrough"));
+    command.addAll(encoderArguments(spec.bitrate()));
+    command.addAll(List.of(
         // an IDR exactly every gop pictures, none between: the GOP and the forced keyframes on the same count (the ITA's T4:
         // without -g h264_mf kept its own 25 at 1280x720)
         "-g", Integer.toString(gop), "-force_key_frames", "expr:eq(mod(n," + gop + "),0)", "-bf", "0", "-threads", "1",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        // h264_mf ignores the colour options in its SPS: only this writes the VUI; it writes one AUD per picture itself
-        // (aud=insert gave two, every second unit empty; the MCA's B4)
-        "-bsf:v", "h264_metadata=video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+        // h264_mf ignores the colour options in its SPS: only this writes the VUI. h264_mf writes one AUD per picture itself
+        // (aud=insert gave two, every second unit empty; the MCA's B4); OpenH264 and x264 write none, so the filter adds it
+        "-bsf:v", "h264_metadata=" + (encoder == ConverterCheck.Encoder.H264_MF ? "" : "aud=insert:")
+            + "video_full_range_flag=0:colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
         "-flush_packets", "1", "-f", "h264", "pipe:1"));
     return List.copyOf(command);
+  }
+
+  /**
+   * CR-0066 point 3 (M12 C8): the H.264 encoder the start check chose, at the spec's bit rate. OpenH264 by bit rate, as
+   * its default is by quality, and never skipping a picture (each must give one unit); x264 (an admin's own ffmpeg) fast
+   * and without look-ahead, as a live stream needs. The rest (keyframes, no B-frames, one thread, the colour data) is the
+   * same for all.
+   */
+  List<String> encoderArguments(long bitrate) {
+    String rate = Long.toString(bitrate);
+    return switch (encoder) {
+      case H264_MF -> List.of("-c:v", "h264_mf", "-b:v", rate);
+      case LIBOPENH264 -> List.of("-c:v", "libopenh264", "-b:v", rate, "-rc_mode", "bitrate", "-allow_skip_frames", "0");
+      case LIBX264 -> List.of("-c:v", "libx264", "-b:v", rate, "-preset", "veryfast", "-tune", "zerolatency");
+    };
   }
 
   /**

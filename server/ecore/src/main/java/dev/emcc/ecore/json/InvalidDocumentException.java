@@ -18,6 +18,14 @@ public final class InvalidDocumentException extends IllegalArgumentException {
     this.problems = List.copyOf(problems.size() > MAX_PROBLEMS ? problems.subList(0, MAX_PROBLEMS) : problems);
   }
 
+  /**
+   * What a client is told (the review's FORM-40, as {@code PluginEndpoints} does): ": " and the first problem's text, without
+   * the parser's message, which may quote the document; empty when there is no problem.
+   */
+  public String firstProblem() {
+    return problems.isEmpty() ? "" : ": " + problems.getFirst().problem();
+  }
+
   /** What is wrong where, at most {@value #MAX_PROBLEMS} entries. */
   public List<Problem> problems() {
     return problems;

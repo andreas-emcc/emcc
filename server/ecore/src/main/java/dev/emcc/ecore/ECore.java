@@ -1,10 +1,14 @@
 package dev.emcc.ecore;
 
+import dev.emcc.ecore.history.HistoryThinning;
+import dev.emcc.ecore.layers.LayerFileLimits;
+import dev.emcc.ecore.layers.LayerImports;
 import dev.emcc.ecore.json.ModelJson;
 import dev.emcc.ecore.live.LiveGateway;
 import dev.emcc.ecore.monitor.Allocation;
 import dev.emcc.ecore.monitor.Monitor;
 import dev.emcc.ecore.monitor.OtlpExport;
+import dev.emcc.ecore.persistence.DataFolderLock;
 import dev.emcc.ecore.persistence.FileStore;
 import dev.emcc.ecore.persistence.MemoryStore;
 import dev.emcc.ecore.persistence.PersistMsg;
@@ -12,6 +16,7 @@ import dev.emcc.ecore.persistence.PersistenceWorker;
 import dev.emcc.ecore.persistence.PictureHealthBoard;
 import dev.emcc.ecore.persistence.PictureStore;
 import dev.emcc.ecore.persistence.PictureStores;
+import dev.emcc.ecore.persistence.ReleaseMarker;
 import dev.emcc.ecore.plugin.PluginHost;
 import dev.emcc.ecore.plugin.PluginStatuses;
 import dev.emcc.ecore.plugin.model3d.ModelFolder;
@@ -28,6 +33,7 @@ import dev.emcc.ecore.persistence.ConfigStore;
 import dev.emcc.ecore.persistence.Configuration;
 import dev.emcc.ecore.persistence.PluginCacheStore;
 import dev.emcc.ecore.persistence.PluginDocumentStore;
+import dev.emcc.ecore.persistence.PostgresSettings;
 import dev.emcc.ecore.persistence.UserDocumentStore;
 import dev.emcc.ecore.store.DataTypes;
 import dev.emcc.ecore.store.DeclaredFields;
@@ -79,6 +85,7 @@ public final class ECore implements AutoCloseable {
   static final String STORE_OWNER = "core-store";
   static final String PERSISTENCE_OWNER = "core-persistence";
   static final String EXPIRY_OWNER = "core-expiry";
+  static final String LAYER_FILES_OWNER = "core-layer-files";
   private static final Duration DRAIN_TIMEOUT = Duration.ofSeconds(10);
   private static final Logger LOG = LoggerFactory.getLogger(ECore.class);
 
@@ -90,6 +97,12 @@ public final class ECore implements AutoCloseable {
   private final Workspaces workspaces = new Workspaces();
   private final AtomicReference<State> state = new AtomicReference<>(State.NEW);
   private volatile @Nullable Running running;
+  /** ADR-0076 (M12 C6): held from the start until the stop, while there is a data folder. */
+  private volatile @Nullable DataFolderLock dataFolderLock;
+  /** ADR-0073 (M12 C2): thinning out old history, while the picture is in PostgreSQL. */
+  private volatile @Nullable HistoryThinning history;
+  /** ADR-0074 (M12 C4): layer files, while ECore runs. */
+  private volatile @Nullable LayerFiles layerFiles;
 
   /** What exists while ECore runs. */
   private record Running(
@@ -119,6 +132,13 @@ public final class ECore implements AutoCloseable {
   public void start() {
     if (!state.compareAndSet(State.NEW, State.RUNNING)) {
       throw new IllegalStateException("ECore can only be started once; state is " + state.get());
+    }
+    try {
+      claimDataFolder();
+    } catch (RuntimeException e) {
+      releaseDataFolder();
+      state.set(State.STOPPED);
+      throw e;
     }
     WorkerRuntime runtime = WorkerRuntime.start(
         config.runtime().listener(RuntimeListener.all(List.of(config.runtime().listener(), statuses))));
@@ -201,6 +221,19 @@ public final class ECore implements AutoCloseable {
       // Data model rule 14: stored objects keep a data type no plugin declares, with the default behaviour.
       storedDataTypes.stream().filter(t -> !dataTypes.isAvailable(t)).forEach(t -> LOG.warn(
           "Stored objects have the data type {}, which no loaded plugin declares; they keep it and get the default behaviour", t));
+      PostgresSettings database = config.picture().database();
+      if (database != null) { // ADR-0073 (M12 C2): only with PostgreSQL, since the file store keeps no history
+        HistoryThinning thinning = HistoryThinning.start(runtime, config.thinning(), database, config.clock());
+        history = thinning;
+        monitor.history(thinning::status);
+      }
+      // ADR-0074 (M12 C4): layer files, with their jobs in a worker of their own
+      Owner layerFilesOwner = runtime.owner(LAYER_FILES_OWNER);
+      LayerFileLimits fileLimits = config.layerFiles();
+      WorkerHandle<LayerImports.Msg> imports = layerFilesOwner.spawn(WorkerOptions.<LayerImports.Msg>of("layer-imports",
+          () -> new LayerImports(objectStore, fileLimits.perUser(), fileLimits.onServer())));
+      layerFiles = new LayerFiles(json, objectStore, imports, workspaces, plugins, dataTypes, declaredFields,
+          config.classificationOrders(), fileLimits, config.clock());
       if (otlp != null) {
         otlp.start(); // M10 C6: last, once everything it reports runs
       }
@@ -214,8 +247,33 @@ public final class ECore implements AutoCloseable {
           pictureStore.close();
         }
       }
+      releaseDataFolder();
       state.set(State.STOPPED);
       throw e;
+    }
+  }
+
+  /**
+   * ADR-0076 (M12 C6): before anything reads the data folder, its lock (another emcc on it stops the start) and then
+   * {@code release.json}. Without a data folder (tests), neither.
+   */
+  private void claimDataFolder() {
+    Path folder = config.dataDirectory();
+    if (folder == null) {
+      return;
+    }
+    ReleaseMarker.Release release = config.release();
+    dataFolderLock = DataFolderLock.take(folder, release == null ? "unknown" : release.name(), config.clock().instant());
+    if (release != null) {
+      ReleaseMarker.update(folder, release, json);
+    }
+  }
+
+  private void releaseDataFolder() {
+    DataFolderLock lock = dataFolderLock;
+    dataFolderLock = null;
+    if (lock != null) {
+      lock.close();
     }
   }
 
@@ -251,6 +309,7 @@ public final class ECore implements AutoCloseable {
     if (r != null) {
       shutdown(r);
     }
+    releaseDataFolder(); // last: everything is written
     LOG.info("ECore stopped");
   }
 
@@ -259,6 +318,12 @@ public final class ECore implements AutoCloseable {
     OtlpExport otlp = r.otlp();
     if (otlp != null) {
       otlp.close(); // first: nothing is sent about a stopping ECore
+    }
+    HistoryThinning thinning = history;
+    history = null;
+    layerFiles = null;
+    if (thinning != null) {
+      thinning.stop(); // ADR-0073: a copy under way is left; the next run drops it, and its day is whole
     }
     r.plugins().stop();
     r.runtime().owner(LiveGateway.OWNER).stop();
@@ -378,6 +443,20 @@ public final class ECore implements AutoCloseable {
    */
   public SettingsTransfer settingsTransfer() {
     return running().settingsTransfer();
+  }
+
+  /**
+   * ADR-0074 (M12 C4): layer files' export and import, for the edge.
+   *
+   * @throws IllegalStateException if ECore is not running
+   */
+  public LayerFiles layerFiles() {
+    running();
+    LayerFiles files = layerFiles;
+    if (files == null) {
+      throw new IllegalStateException("ECore is not running");
+    }
+    return files;
   }
 
   /** The status of every plugin, also while ECore is not running. */

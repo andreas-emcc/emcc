@@ -87,7 +87,7 @@ A window of its own that shows the incoming videos in a grid:
 
 ## Part B. Thinning out old history
 
-**Moved to M13** (owner ASV B, 2026-12-10). ADR-0073 is accepted for M13, and the design below stands for it.
+**Moved to M13** (owner ASV B, 2026-12-10). ADR-0073 is accepted for M13, and the design below stands for it. **Back in M12** since AUR C (2026-12-12). Where B4 and ADR-0073 differ, the ADR rules: it is amended in place since (points 3, 7, 8 and 9; AUR C, AUW, AUY), e.g. a day whose copy has begun is always finished, and `max-duration` only stops new days from starting.
 
 ### B1. What is asked (owner ANE, 2026-12-06)
 PostgreSQL's event table is kept with no limit since M11. M12 thins old data by removing some measurements between others, so old history becomes less detailed and smaller.
@@ -130,7 +130,7 @@ PostgreSQL's event table is kept with no limit since M11. M12 thins old data by 
 6. **The record:** a small table, `history_thinning`, holds one row per partition and band applied: the day, the interval, when, the rows and bytes before and after.
 7. **When and how:**
    - ECore's own history worker (ADR-0004), with a timer, starts at `emc2.history.thinning.at` (02:00 server time by default) and works for at most `max-duration` (2 h by default). What is left goes on the next night;
-   - **it uses a second database connection,** for old partitions only, so the persistence worker's writes go on meanwhile. ADR-0068 point 8 ("one worker writes") is amended for it;
+   - **it uses a second database connection,** for old partitions (and, since ARK-7, the days ahead: ADR-0073 point 7, amended), so the persistence worker's writes go on meanwhile. ADR-0068 point 8 ("one worker writes") is amended for it;
    - a database that goes away (ADR-0068 point 9) stops the run, and the next night resumes it.
 8. **Settings (ECore's, in `settings/emcc.properties`):**
    - `emc2.history.thinning.enabled` (true; ASK);

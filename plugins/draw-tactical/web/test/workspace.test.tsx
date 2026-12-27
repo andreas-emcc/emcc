@@ -146,7 +146,7 @@ describe('criterion 13: permissions', () => {
     const panel = await showGraphicsPanel(browser);
     await chooseGraphic('Phase Line').catch(() => undefined);
     expect(toolButton().disabled).toBe(true);
-    expect(screen.getByText('You may not edit objects')).toBeTruthy();
+    expect(screen.getAllByText('You may not edit objects')).toHaveLength(2); // the warning at the top, and the status in the foot (M12)
     expect(inputOf(panel, 'Name').disabled).toBe(true);
     fireEvent.click(toolButton());
     await settle();
@@ -165,7 +165,7 @@ describe('criterion 13: permissions', () => {
     const { browser } = await open(['objects.edit'], { shown: SIMULATION.id });
     await showGraphicsPanel(browser);
     expect(toolButton().disabled).toBe(true);
-    expect(screen.getByText('You may not edit objects in Simulation')).toBeTruthy();
+    expect(screen.getAllByText('You may not edit objects in Simulation')).toHaveLength(2); // the warning at the top, and the status in the foot (M12)
   });
 
   it('without an active layer the tool is off with the hint', async () => {
@@ -173,7 +173,7 @@ describe('criterion 13: permissions', () => {
     await showGraphicsPanel(browser);
     await chooseGraphic('Phase Line');
     expect(toolButton().disabled).toBe(true);
-    expect(screen.getByText('Select or create a layer in the layer panel')).toBeTruthy();
+    expect(screen.getAllByText('Select or create a layer in the layer panel')).toHaveLength(2); // the warning at the top, and the status in the foot (M12)
   });
 
   it('a PERMISSION_DENIED rejection on an edit is shown, and the panel keeps the input', async () => {

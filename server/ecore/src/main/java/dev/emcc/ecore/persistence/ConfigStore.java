@@ -27,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
  * <pre>{@code
  * {"format": "emc2-config/1",
  *  "pluginSettings": {"<plugin-id>": {...}},
+ *  "pluginSettingsVersions": {"<plugin-id>": "1.2.0"},
  *  "dataTypes": {"<data-type-id>": {"expiresAfterSeconds": 300, "fadeWhenExpired": true, "removeAfterExpirySeconds": 3600}},
  *  "defaultLook": "chart-room",
  *  "displayDefaults": {"symbolSize": 40, "labels": ["name"]},
@@ -63,13 +64,17 @@ public final class ConfigStore {
    * @param labeling the premade labels as an admin saved them ({@code Labeling}, checked before), or null for none
    * @param computeThreads SDK 1.9.0 (ADR-0064 point 4, PQ1 A): the compute threads an admin allows a plugin, by
    *     plugin id; a plugin missing here gets its declaration
+   * @param pluginSettingsVersions CR-0069 part 4: the plugin's manifest version that stored each plugin's settings, by
+   *     plugin id; a plugin missing here had them stored by a release before M12, which kept none
    */
   public record Config(Map<String, JsonObject> pluginSettings, Map<String, Behaviour> dataTypes, @Nullable String defaultLook,
-      @Nullable JsonObject displayDefaults, @Nullable JsonObject labeling, Map<String, Integer> computeThreads) {
-    public static final Config EMPTY = new Config(Map.of(), Map.of(), null, null, null, Map.of());
+      @Nullable JsonObject displayDefaults, @Nullable JsonObject labeling, Map<String, Integer> computeThreads,
+      Map<String, String> pluginSettingsVersions) {
+    public static final Config EMPTY = new Config(Map.of(), Map.of(), null, null, null, Map.of(), Map.of());
 
     public Config {
       pluginSettings = Map.copyOf(pluginSettings);
+      pluginSettingsVersions = Map.copyOf(pluginSettingsVersions);
       dataTypes = Map.copyOf(dataTypes);
       computeThreads = Map.copyOf(computeThreads);
     }
@@ -78,38 +83,56 @@ public final class ConfigStore {
     public Config withComputeThreads(String pluginId, int threads) {
       Map<String, Integer> changed = new LinkedHashMap<>(computeThreads);
       changed.put(Objects.requireNonNull(pluginId, "pluginId"), threads);
-      return new Config(pluginSettings, dataTypes, defaultLook, displayDefaults, labeling, changed);
+      return new Config(pluginSettings, dataTypes, defaultLook, displayDefaults, labeling, changed, pluginSettingsVersions);
     }
 
+    /** The plugin's settings, with the version that stored them unchanged. */
     public Config withPluginSettings(String pluginId, JsonObject settings) {
       Map<String, JsonObject> changed = new LinkedHashMap<>(pluginSettings);
       changed.put(Objects.requireNonNull(pluginId, "pluginId"), Objects.requireNonNull(settings, "settings"));
-      return new Config(changed, dataTypes, defaultLook, displayDefaults, labeling, computeThreads);
+      return new Config(changed, dataTypes, defaultLook, displayDefaults, labeling, computeThreads, pluginSettingsVersions);
+    }
+
+    /**
+     * CR-0069 part 4: the plugin's settings and the plugin's manifest version that stores them.
+     *
+     * @param version the version, or null to keep none (stored by an earlier release)
+     */
+    public Config withPluginSettings(String pluginId, JsonObject settings, @Nullable String version) {
+      Map<String, String> versions = new LinkedHashMap<>(pluginSettingsVersions);
+      if (version == null) {
+        versions.remove(pluginId);
+      } else {
+        versions.put(pluginId, version);
+      }
+      return new Config(withPluginSettings(pluginId, settings).pluginSettings, dataTypes, defaultLook, displayDefaults, labeling,
+          computeThreads, versions);
     }
 
     public Config withBehaviour(String dataType, Behaviour behaviour) {
       Map<String, Behaviour> changed = new LinkedHashMap<>(dataTypes);
       changed.put(Objects.requireNonNull(dataType, "dataType"), Objects.requireNonNull(behaviour, "behaviour"));
-      return new Config(pluginSettings, changed, defaultLook, displayDefaults, labeling, computeThreads);
+      return new Config(pluginSettings, changed, defaultLook, displayDefaults, labeling, computeThreads, pluginSettingsVersions);
     }
 
     /** Without a configured behaviour for {@code dataType}: the manifest's defaults apply again. */
     public Config withoutBehaviour(String dataType) {
       Map<String, Behaviour> changed = new LinkedHashMap<>(dataTypes);
       changed.remove(Objects.requireNonNull(dataType, "dataType"));
-      return new Config(pluginSettings, changed, defaultLook, displayDefaults, labeling, computeThreads);
+      return new Config(pluginSettings, changed, defaultLook, displayDefaults, labeling, computeThreads, pluginSettingsVersions);
     }
 
     public Config withDefaultLook(String look) {
-      return new Config(pluginSettings, dataTypes, Objects.requireNonNull(look, "look"), displayDefaults, labeling, computeThreads);
+      return new Config(pluginSettings, dataTypes, Objects.requireNonNull(look, "look"), displayDefaults, labeling, computeThreads, pluginSettingsVersions);
     }
 
     public Config withDisplayDefaults(JsonObject defaults) {
-      return new Config(pluginSettings, dataTypes, defaultLook, Objects.requireNonNull(defaults, "defaults"), labeling, computeThreads);
+      return new Config(pluginSettings, dataTypes, defaultLook, Objects.requireNonNull(defaults, "defaults"), labeling, computeThreads, pluginSettingsVersions);
     }
 
     public Config withLabeling(JsonObject premade) {
-      return new Config(pluginSettings, dataTypes, defaultLook, displayDefaults, Objects.requireNonNull(premade, "premade"), computeThreads);
+      return new Config(pluginSettings, dataTypes, defaultLook, displayDefaults, Objects.requireNonNull(premade, "premade"), computeThreads,
+          pluginSettingsVersions);
     }
   }
 
@@ -158,9 +181,16 @@ public final class ConfigStore {
         }
         compute.put(e.getKey(), e.getValue().intValue());
       }
+      Map<String, String> versions = new LinkedHashMap<>();
+      for (Map.Entry<String, JsonNode> e : root.path("pluginSettingsVersions").properties()) { // CR-0069; absent before M12
+        if (!e.getValue().isString()) {
+          throw new IllegalStateException("pluginSettingsVersions." + e.getKey() + " is not a string");
+        }
+        versions.put(e.getKey(), e.getValue().stringValue());
+      }
       return new Config(settings, dataTypes, look != null && look.isString() ? look.stringValue() : null,
           display != null && display.isObject() ? (JsonObject) ModelJson.toJsonValue(display) : null,
-          labeling != null && labeling.isObject() ? (JsonObject) ModelJson.toJsonValue(labeling) : null, compute);
+          labeling != null && labeling.isObject() ? (JsonObject) ModelJson.toJsonValue(labeling) : null, compute, versions);
     } catch (IOException e) {
       throw new UncheckedIOException("cannot read " + file, e);
     } catch (RuntimeException e) {
@@ -203,6 +233,10 @@ public final class ConfigStore {
     if (!config.computeThreads().isEmpty()) {
       ObjectNode compute = root.putObject("computeThreads");
       config.computeThreads().forEach(compute::put);
+    }
+    if (!config.pluginSettingsVersions().isEmpty()) {
+      ObjectNode versions = root.putObject("pluginSettingsVersions");
+      config.pluginSettingsVersions().forEach(versions::put);
     }
     try {
       PluginDocumentStore.write(file, root.toString());

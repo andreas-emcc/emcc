@@ -40,7 +40,9 @@ function server(schema: unknown = SCHEMA, values: unknown = VALUES, ...answers: 
     stored = body;
     return Promise.resolve(Response.json({ values: stored }));
   });
-  return { calls, services: settingsServices(doFetch) };
+  /** Another browser saved `values`: what the next read gets. */
+  const storeElsewhere = (values: unknown) => { stored = values; };
+  return { calls, services: settingsServices(doFetch), storeElsewhere };
 }
 
 function show(services: ViewServices, pluginId = 'coordinates') {
@@ -249,16 +251,18 @@ describe('a plugin\'s settings tab', () => {
   });
 
   it('follows values saved elsewhere; with edits open it keeps them and says so', async () => {
-    const { services } = server();
+    const { services, storeElsewhere } = server();
     await showForm(services);
     await screen.findByLabelText(/^Mgrs precision\*?$/);
+    storeElsewhere({ ...VALUES, mgrsPrecision: 2 });
     act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, mgrsPrecision: 2 }); });
-    expect(value('Mgrs precision')).toBe('2');
+    await waitFor(() => { expect(value('Mgrs precision')).toBe('2'); });
     expect(screen.queryByRole('alert')).toBeNull();
 
     fireEvent.change(input('Mgrs precision'), { target: { value: '4' } });
+    storeElsewhere({ ...VALUES, mgrsPrecision: 1 });
     act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, mgrsPrecision: 1 }); });
-    expect(screen.getByRole('alert').textContent).toContain('Someone else saved these settings while you were editing.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Someone else saved these settings while you were editing.');
     expect(value('Mgrs precision')).toBe('4');
 
     fireEvent.click(screen.getByRole('button', { name: 'Take their values' }));
@@ -266,13 +270,65 @@ describe('a plugin\'s settings tab', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('takes values that arrive while the form is loading over the older answer', async () => {
-    let answer: (r: Response) => void = () => undefined;
-    const services = settingsServices(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  it('reads the stored values again at a settings message while loading; only the newest answer counts', async () => {
+    const answers: ((r: Response) => void)[] = [];
+    const services = settingsServices((input) => (pathOf(input) === '/api/plugins' ? Promise.resolve(Response.json([]))
+      : new Promise<Response>((resolve) => { answers.push(resolve); })));
     show(services);
+    await waitFor(() => { expect(answers).toHaveLength(1); });
     act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, mgrsPrecision: 4 }); });
-    answer(Response.json({ schema: SCHEMA, values: VALUES }));
+    await waitFor(() => { expect(answers).toHaveLength(2); });
+    answers[1]?.(Response.json({ schema: SCHEMA, values: { ...VALUES, mgrsPrecision: 4 } }));
     await waitFor(() => { expect(value('Mgrs precision')).toBe('4'); });
+    await act(async () => {
+      answers[0]?.(Response.json({ schema: SCHEMA, values: VALUES })); // the older answer, late
+      await Promise.resolve();
+    });
+    expect(value('Mgrs precision')).toBe('4');
+  });
+
+  it('says why when the newest read fails before the form is shown (the review of the CR-0065 fix)', async () => {
+    const answers: ((r: Response) => void)[] = [];
+    const services = settingsServices((input) => (pathOf(input) === '/api/plugins' ? Promise.resolve(Response.json([]))
+      : new Promise<Response>((resolve) => { answers.push(resolve); })));
+    show(services);
+    await waitFor(() => { expect(answers).toHaveLength(1); });
+    act(() => { services.shared.settingsChanged('coordinates', VALUES); });
+    await waitFor(() => { expect(answers).toHaveLength(2); });
+    answers[1]?.(new Response('', { status: 500 }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The server answered HTTP 500; nothing was changed.');
+  });
+
+  it('keeps the shown values and asks for a reload when a read after a settings message fails', async () => {
+    const { services } = server(SCHEMA, VALUES, Response.json({ schema: SCHEMA, values: VALUES }), new Response('', { status: 500 }));
+    await showForm(services);
+    await screen.findByLabelText(/^Mgrs precision\*?$/);
+    act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, mgrsPrecision: 2 }); });
+    expect((await screen.findByRole('alert')).textContent).toBe('These settings changed on the server, but they could not be '
+      + 'read again: The server answered HTTP 500; nothing was changed. Reload the page before you save.');
+    expect(value('Mgrs precision')).toBe('5');
+
+    act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, mgrsPrecision: 3 }); }); // a read that works
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
+  });
+
+  it('shows what is stored, not the defaults a settings message carries (CR-0065 part 1 point 3, the ITA)', async () => {
+    const fade = { type: 'object', title: 'Fade', properties: { on: { type: 'boolean' }, steps: { type: 'integer' } },
+      required: ['on'], default: { on: true, steps: 3 } };
+    const schema = { ...SCHEMA, properties: { ...SCHEMA.properties, fade } };
+    const { calls, services } = server(schema, VALUES);
+    await showForm(services);
+    expect(await screen.findByText("Fade: the plugin's default.")).toBeTruthy();
+
+    // The plugin and the browsers get the defaults filled in; the stored values stay as they are.
+    act(() => { services.shared.settingsChanged('coordinates', { ...VALUES, fade: { on: true, steps: 3 } }); });
+    await waitFor(() => { expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2); });
+    expect(screen.getByText("Fade: the plugin's default.")).toBeTruthy();
+
+    fireEvent.change(input('Mgrs precision'), { target: { value: '3' } });
+    fireEvent.click(save());
+    await screen.findByText('Saved.');
+    expect(calls.at(-1)?.body).toEqual({ ...VALUES, mgrsPrecision: 3 }); // no copy of the default
   });
 
   it('edits lists of objects: entries are added, named, moved and removed', async () => {
@@ -334,6 +390,30 @@ describe('a plugin\'s settings tab', () => {
     expect(await screen.findByRole('button', { name: 'Vehicle 1: Hawk 1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Move Vehicle 2 up' })).toBeTruthy();
     expect(document.body.textContent).not.toContain('Vehicles 1');
+  });
+
+  it('hides a nested list\'s item id and keeps its value; a new entry gets none, for ECore to fill in (the UDA, mavlink)', async () => {
+    const schema = {
+      type: 'object',
+      properties: { link: { type: 'object', properties: {
+        vehicles: {
+          type: 'array', title: 'Vehicles', 'x-emc2': { item: { name: 'name', noun: 'vehicle', id: 'id' } },
+          items: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string', title: 'Id', readOnly: true }, name: { type: 'string', title: 'Name' } } },
+        },
+      } } },
+    };
+    const { calls, services } = server(schema, { link: { vehicles: [{ id: 'v-1', name: 'Hawk 1' }] } });
+    await showForm(services, 'mavlink');
+    fireEvent.click(await screen.findByRole('button', { name: 'Vehicle 1: Hawk 1', expanded: false }));
+    const hawk = within(screen.getByRole('group', { name: 'Vehicle 1: Hawk 1' }));
+    expect(hawk.queryByLabelText(/^Id\*?$/)).toBeNull();
+    fireEvent.change(hawk.getByLabelText(/^Name\*?$/), { target: { value: 'Hawk 9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Vehicles' }));
+    const fresh = within(screen.getByRole('group', { name: 'Vehicle 2' }));
+    expect(fresh.queryByLabelText(/^Id\*?$/)).toBeNull();
+    fireEvent.change(fresh.getByLabelText(/^Name\*?$/), { target: { value: 'Owl' } });
+    fireEvent.click(save());
+    await waitFor(() => { expect(calls.at(-1)?.body).toEqual({ link: { vehicles: [{ id: 'v-1', name: 'Hawk 9' }, { name: 'Owl' }] } }); });
   });
 
   it('marks required values, and keeps focus on the list when entries are added, moved and removed', async () => {

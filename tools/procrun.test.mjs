@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  ACCOUNT, installScript, PROCRUN_VERSION, procrunFiles, procrunNotice, PRUNSRV_SHA256, SERVICE, STOP_TIMEOUT_S,
+  ACCOUNT, installScript, JVM_OPTIONS, PROCRUN_VERSION, procrunFiles, procrunNotice, PRUNSRV_SHA256, SERVICE, STOP_TIMEOUT_S,
   uninstallScript, ZIP_SHA512,
 } from './procrun.mjs';
 
@@ -41,7 +41,8 @@ test('the service starts delayed, as the virtual account, and restarts with a ba
 
 test('no secret and no command-line login in the service\'s definition (ADR-0060, ADR-0063 point 3)', () => {
   for (const s of [installScript(), uninstallScript()]) {
-    assert.ok(!/--StartParams|--JvmOptions|client-secret=[^.]|password/i.test(s.replace(/client-secret=\./g, '')), s);
+    // The one JVM option is DRIFT-3's end on OutOfMemoryError; nothing else goes on the JVM's command line.
+    assert.ok(!/--StartParams|--JvmOptions|client-secret=[^.]|password/i.test(s.replace(/client-secret=\./g, '').replace(JVM_OPTIONS, '')), s);
     assert.ok(!s.includes('--emc2.login'));
   }
   // The login is checked in the settings, the secret in its credentials file.
@@ -78,4 +79,19 @@ test('procrunFiles checks the binary\'s hash; the notice carries NOTICE and the 
   assert.match(notice, /Apache Commons Daemon \(procrun\) 1\.6\.1/);
   assert.match(notice, /Apache-2\.0/);
   assert.match(notice, /Version 2\.0/);
+});
+
+test('out of memory, the service\'s JVM ends so that Windows restarts it (DRIFT-3)', () => {
+  assert.equal(JVM_OPTIONS, '--JvmOptions=-XX:+ExitOnOutOfMemoryError');
+  const s = installScript();
+  assert.ok(s.includes(`  ${JVM_OPTIONS} ^`));
+  assert.ok(s.includes('sc failureflag emcc 1'), 'a stop with an error code counts as a failure');
+});
+
+test('double-clicked, both scripts wait for a key; the install names a hidden .txt ending (UX-2)', () => {
+  for (const s of [installScript(), uninstallScript()]) {
+    const lines = s.split('\r\n');
+    assert.ok(lines.includes('call :main %*') && lines.includes('call :clicked'), 'tools/bat-click.mjs, always');
+  }
+  assert.ok(installScript().includes('if exist settings\\emcc.properties.txt echo Found settings\\emcc.properties.txt'));
 });

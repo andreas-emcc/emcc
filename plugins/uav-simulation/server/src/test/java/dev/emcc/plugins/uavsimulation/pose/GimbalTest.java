@@ -18,7 +18,7 @@ class GimbalTest {
   private static final Position CAMERA = Position.of(17.30, 62.40, 1000.0);
 
   private static Aim aim(Pointing pointing, double heading) {
-    return Gimbal.point(pointing, CAMERA, heading, T0, Duration.ZERO, null, null).aim();
+    return Gimbal.point(pointing, CAMERA, heading, T0, Duration.ZERO, null, null, null).aim();
   }
 
   @Test
@@ -94,7 +94,7 @@ class GimbalTest {
     Pointing.TrackObject mode = new Pointing.TrackObject(0);
     for (int ms = 0; ms <= 1500; ms += 40) {
       Instant time = T0.plusMillis(ms);
-      Gimbal.Pointed p = Gimbal.point(mode, CAMERA, 0, time, Duration.ofMillis(ms), target, null);
+      Gimbal.Pointed p = Gimbal.point(mode, CAMERA, 0, time, Duration.ofMillis(ms), target, null, null);
       Position there = Geodesy.direct(start, 90, 20 * ms / 1000.0);
       LookAngles expected = LookAngles.between(17.30, 62.40, 1000, there.longitude(), there.latitude(), 0);
       assertThat(p.targetGone()).isFalse();
@@ -102,8 +102,8 @@ class GimbalTest {
       assertThat(p.aim().depression()).as("at %d ms", ms).isCloseTo(expected.depression(), within(0.05));
     }
     // By hand, flat: 100 m west at 0 s (depression atan(1000 / 100)), 80 m west at 1 s.
-    Aim first = Gimbal.point(mode, CAMERA, 0, T0, Duration.ZERO, target, null).aim();
-    Aim second = Gimbal.point(mode, CAMERA, 0, T0.plusSeconds(1), Duration.ofSeconds(1), target, null).aim();
+    Aim first = Gimbal.point(mode, CAMERA, 0, T0, Duration.ZERO, target, null, null).aim();
+    Aim second = Gimbal.point(mode, CAMERA, 0, T0.plusSeconds(1), Duration.ofSeconds(1), target, null, null).aim();
     assertThat(first.azimuth()).isCloseTo(270, within(0.05));
     assertThat(first.depression()).isCloseTo(Math.toDegrees(Math.atan(10)), within(0.05));
     assertThat(second.depression()).isCloseTo(Math.toDegrees(Math.atan(12.5)), within(0.05));
@@ -115,9 +115,9 @@ class GimbalTest {
     Position east = Geodesy.direct(Position.of(17.30, 62.40), 90, 1000);
     Fix withAltitude = new Fix(Position.of(east.longitude(), east.latitude(), 1000.0), null, null, T0);
     Fix without = new Fix(Position.of(east.longitude(), east.latitude()), null, null, T0);
-    double level = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 0, T0, Duration.ZERO, withAltitude, null).aim().depression();
-    double setting = Gimbal.point(new Pointing.TrackObject(1000), CAMERA, 0, T0, Duration.ZERO, without, null).aim().depression();
-    double ground = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 0, T0, Duration.ZERO, without, null).aim().depression();
+    double level = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 0, T0, Duration.ZERO, withAltitude, null, null).aim().depression();
+    double setting = Gimbal.point(new Pointing.TrackObject(1000), CAMERA, 0, T0, Duration.ZERO, without, null, null).aim().depression();
+    double ground = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 0, T0, Duration.ZERO, without, null, null).aim().depression();
     assertThat(level).isCloseTo(0, within(0.01)).isEqualTo(setting);
     assertThat(ground).isCloseTo(45, within(0.05));
   }
@@ -126,10 +126,10 @@ class GimbalTest {
   @DisplayName("Criterion 9: a target gone keeps the last angles, and says so (U7)")
   void targetGoneKeepsTheLastAim() {
     Aim last = new Aim(123.4, 56.7);
-    Gimbal.Pointed gone = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 80, T0, Duration.ofSeconds(9), null, last);
-    assertThat(gone).isEqualTo(new Gimbal.Pointed(last, true));
-    Gimbal.Pointed neverSeen = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 80, T0, Duration.ZERO, null, null);
-    assertThat(neverSeen).isEqualTo(new Gimbal.Pointed(Aim.DEFAULT, true));
+    Gimbal.Pointed gone = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 80, T0, Duration.ofSeconds(9), null, last, null);
+    assertThat(gone).isEqualTo(new Gimbal.Pointed(last, true, null));
+    Gimbal.Pointed neverSeen = Gimbal.point(new Pointing.TrackObject(0), CAMERA, 80, T0, Duration.ZERO, null, null, null);
+    assertThat(neverSeen).isEqualTo(new Gimbal.Pointed(Aim.DEFAULT, true, null));
   }
 
   @Test
@@ -139,14 +139,14 @@ class GimbalTest {
     double[][] expected = {{0, 315}, {2, 335}, {4.5, 0}, {9, 45}, {11, 25}, {13.5, 0}, {18, 315}, {22.5, 0}, {27, 45}};
     for (double[] e : expected) {
       Duration since = Duration.ofMillis(Math.round(e[0] * 1000));
-      Aim a = Gimbal.point(s, CAMERA, 200, T0, since, null, null).aim();
+      Aim a = Gimbal.point(s, CAMERA, 200, T0, since, null, null, null).aim();
       double off = Math.abs(a.azimuth() - e[1]);
       assertThat(Math.min(off, 360 - off)).as("at %s s", e[0]).isLessThan(0.01);
       assertThat(a.depression()).isEqualTo(30);
     }
     // Never the long way round: every frame of a period stays inside the sector.
     for (int ms = 0; ms <= 18_000; ms += 40) {
-      double az = Gimbal.point(s, CAMERA, 0, T0, Duration.ofMillis(ms), null, null).aim().azimuth();
+      double az = Gimbal.point(s, CAMERA, 0, T0, Duration.ofMillis(ms), null, null, null).aim().azimuth();
       assertThat(az >= 315 - 1e-9 || az <= 45 + 1e-9).as("%s at %d ms", az, ms).isTrue();
     }
   }
@@ -168,7 +168,7 @@ class GimbalTest {
   void refusesWhatTheGeometryCannotUse() {
     assertThatThrownBy(() -> new Pointing.TrackPoint(62.4, 117.3, 0)).as("lon, lat order").isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> new Pointing.FixedAngles(0, 91)).isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> Gimbal.point(new Pointing.FixedAngles(0, 0), Position.of(17.3, 62.4), 0, T0, Duration.ZERO, null, null))
+    assertThatThrownBy(() -> Gimbal.point(new Pointing.FixedAngles(0, 0), Position.of(17.3, 62.4), 0, T0, Duration.ZERO, null, null, null))
         .isInstanceOf(NullPointerException.class);
   }
 }

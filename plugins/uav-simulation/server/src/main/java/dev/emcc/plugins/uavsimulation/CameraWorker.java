@@ -2,6 +2,7 @@ package dev.emcc.plugins.uavsimulation;
 
 import dev.emcc.plugins.uavsimulation.pose.Aim;
 import dev.emcc.plugins.uavsimulation.pose.Command;
+import dev.emcc.plugins.uavsimulation.pose.Easing;
 import dev.emcc.plugins.uavsimulation.pose.Fix;
 import dev.emcc.plugins.uavsimulation.pose.Footprint;
 import dev.emcc.plugins.uavsimulation.pose.Platform;
@@ -71,8 +72,8 @@ final class CameraWorker implements Handler<CameraMsg> {
   static final String KIND = "fmv.camera-pose";
 
   /** C5: the platform heights {@code fmv}'s schema takes ({@code platform.position[2]}, its brief's 10.1), metres HAE. */
-  static final double MIN_SEND_HEIGHT = -1_000;
-  static final double MAX_SEND_HEIGHT = 20_000;
+  static final double MIN_SEND_HEIGHT = Fix.LOWEST;
+  static final double MAX_SEND_HEIGHT = Fix.HIGHEST;
 
   /** U1: the most cameras. */
   static final int MAX_CAMERAS = 50;
@@ -119,6 +120,8 @@ final class CameraWorker implements Handler<CameraMsg> {
     Instant startedAt = Instant.EPOCH;
     /** The previous frame's aim without the sway, so Track an object's kept aim does not wander. */
     @Nullable Aim last;
+    /** Track an object's easing after its target's updates (BEJ A); {@code null} at a start and after a change of target, mode or platform. */
+    @Nullable Easing easing;
     /** The micro sway while the camera runs with it on (M10 plan point 8), else {@code null}. */
     @Nullable Sway sway;
     /** The latest pose's payload (Q4 A); the label goes beside it, as it will go with the channel item. */
@@ -612,8 +615,9 @@ final class CameraWorker implements Handler<CameraMsg> {
       target = t == null ? null : t.fix();
     }
     Duration sinceStart = Duration.between(c.startedAt, now);
-    Pose.Computed computed = Pose.at(c.id.toString(), setup, platform, target, now, sinceStart, c.last);
+    Pose.Computed computed = Pose.at(c.id.toString(), setup, platform, target, now, sinceStart, c.last, c.easing);
     c.last = computed.pose().aim();
+    c.easing = computed.easing();
     Pose pose = c.sway == null ? computed.pose() : computed.pose().swayed(c.sway.at(sinceStart.toNanos() / 1e9));
     // CR-0055 and CR-0059 part 3 point 7: a change of the overlay or the 3D models reaches the next pose
     JsonObject payload = PoseJson.of(pose, c.settings.overlay(), c.settings.models() ? objects(c, pose, now) : null, c.settings.modelSoftness());
@@ -724,6 +728,7 @@ final class CameraWorker implements Handler<CameraMsg> {
     halt(c);
     c.startedAt = clock.instant();
     c.last = null;
+    c.easing = null;
     c.targetGone = false;
     c.refused = false;
     c.refusalLogged = false;
@@ -1280,6 +1285,9 @@ final class CameraWorker implements Handler<CameraMsg> {
       c.near = List.of(); // function 22: the near list is made again from the new platform's position at the next pose
       c.nearAt = null;
     }
+    if (settings.mode() != c.settings.mode() || !Objects.equals(settings.target(), c.settings.target()) || !Objects.equals(platform, c.platform)) {
+      c.easing = null; // BEJ A: a new aim is taken at once
+    }
     c.platform = platform;
     c.platformGone = platform != null && at == null;
     if (at != null) {
@@ -1290,9 +1298,11 @@ final class CameraWorker implements Handler<CameraMsg> {
       // Function 8: a new frame rate restarts the timer; the sweep's phase still counts from the start (B2).
       Instant started = c.startedAt;
       Aim last = c.last;
+      Easing easing = c.easing;
       run(c, ctx);
       c.startedAt = started;
       c.last = last;
+      c.easing = easing;
     } else if (c.running() && newSway) {
       c.sway = sway(c); // from the next pose (M10 plan point 8); its time still counts from the start
     }

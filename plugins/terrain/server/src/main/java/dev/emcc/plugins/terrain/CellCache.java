@@ -17,6 +17,9 @@ final class CellCache {
   /** A window of a GeoTIFF file: its path and the region of the file it holds, with the step. */
   record WindowKey(String path, GeoTiffRegion region) {}
 
+  /** A tile of the WMS (function 14), decoded: its place on the grid says which. */
+  record WmsKey(WmsGrid.Tile tile) {}
+
   private record Held(Object value, long bytes) {}
 
   private final Map<Object, Held> entries = new LinkedHashMap<>(16, 0.75f, true);
@@ -58,6 +61,28 @@ final class CellCache {
 
   void put(WindowKey key, GeoTiffResult.Raster window) {
     store(key, window, window.samples().size());
+  }
+
+  /** The decoded WMS tile, which becomes the most recently used; {@code null} when it is not held. */
+  GeoTiffResult.@Nullable Raster tile(WmsGrid.Tile tile) {
+    Held held = entries.get(new WmsKey(tile));
+    return held == null ? null : (GeoTiffResult.Raster) held.value();
+  }
+
+  /** Drops the WMS tiles held: they belong to a host, layer and data setting that changed (function 14). */
+  void dropTiles() {
+    Iterator<Map.Entry<Object, Held>> it = entries.entrySet().iterator();
+    while (it.hasNext()) {
+      Map.Entry<Object, Held> e = it.next();
+      if (e.getKey() instanceof WmsKey) {
+        bytes -= e.getValue().bytes();
+        it.remove();
+      }
+    }
+  }
+
+  void put(WmsGrid.Tile tile, GeoTiffResult.Raster raster) {
+    store(new WmsKey(tile), raster, raster.samples().size());
   }
 
   /** Whether {@code held} has every sample {@code wanted} asks for. */

@@ -104,6 +104,7 @@ STANAG 4607 does not report objects. It reports what one radar saw in one look, 
 **G9. Recorded times are history.**
 - Recordings carry their own days, often years old. Since expiry counts from `time.observed` (G4), their detections would expire as they arrive.
 - In: the link setting `time` decides. `as-recorded` (the default) keeps the times; `as-received` shifts the link's times so that its newest dwell is now. Replays (the ESA's playback, the ITA's tests) use `as-received`.
+- A replay may begin again: from M12 a time more than 30 s behind the link's newest sets the offset afresh, so the new pass is now too, and is counted (`time re-anchored`). The README's "The time `as-received`" has the rule and its limits.
 
 **G10. Values have fixed sizes, such as the 109-minute revisit.**
 

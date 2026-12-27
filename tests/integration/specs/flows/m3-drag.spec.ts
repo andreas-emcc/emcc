@@ -2,6 +2,7 @@
 // Quick run of this file alone: node tests/integration/run.mjs --skip-build -- specs/flows/m3-drag.spec.ts
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { isMarker, pageQuiet } from '../../lib/barrier';
 import { createLayer, LiveClient } from '../../lib/live.mjs';
 import { bottomPanel, drag, frameSymbol, mapCentre, mapPane, nextEvent, placeSymbols, positionAt, userPause, withM0, type LonLat, type Point } from '../../lib/m0';
 import { pickAt, viewport } from '../../lib/perf';
@@ -145,7 +146,7 @@ async function selectAt(page: Page, id: string, point: Point): Promise<void> {
 /**
  * Selects the object under `press` with a click, then drags from there to `release` at a user's
  * pace. Resolves with the one update the page sent for it; fails on none or more than one, also
- * within 1.5 s after the first, and on any change request for another object.
+ * within 1.5 s after the first and up to the page's barrier, and on any change request for another object.
  */
 async function dragOnce(page: Page, sent: Request[], id: string, press: Point, release: Point): Promise<Request> {
   await selectAt(page, id, press);
@@ -153,8 +154,8 @@ async function dragOnce(page: Page, sent: Request[], id: string, press: Point, r
   const before = sent.length;
   await drag(page, press, release);
   await expect.poll(() => sent.slice(before).length, { message: 'an update sent' }).toBeGreaterThan(0);
-  await page.waitForTimeout(1_500); // no second update may follow: a fixed wait, the absence is the check
-  const after = sent.slice(before);
+  await pageQuiet(page, 1_500); // no second update may follow: the wait, then the page's own barrier (TEST-5)
+  const after = sent.slice(before).filter((r) => !isMarker(r));
   expect(after.map((r) => `${r.operation} ${r.entityId}`), 'one update, for the dragged object only').toEqual([`update ${id}`]);
   return after[0];
 }
@@ -271,8 +272,8 @@ test('draw-shapes 27: Escape while the drag only waits clears the selection; Esc
     }
     await page.keyboard.press('Escape');
     await page.mouse.up();
-    await page.waitForTimeout(1_500); // nothing may be sent: a fixed wait, the absence is the check
-    expect(sent.slice(before), 'nothing sent after Escape during the drag').toEqual([]);
+    await pageQuiet(page, 1_500); // nothing may be sent: the wait, then the page's own barrier (TEST-5)
+    expect(sent.slice(before).filter((r) => !isMarker(r)), 'nothing sent after Escape during the drag').toEqual([]);
     expect(await selection(page), 'the shape stays selected').toEqual([circle.entityId]);
   }, { probe: true });
 });
@@ -308,8 +309,8 @@ test('draw-shapes 30, draw-symbols 35: a shape selected after a symbol gets the 
     const before = sent.length;
     await placeSymbols(page, 'Infantry', [at(c, -60, 120)]);
     await expect.poll(() => sent.slice(before).length, { message: 'a symbol placed' }).toBeGreaterThan(0);
-    await page.waitForTimeout(1_500); // nothing else may be sent: a fixed wait, the absence is the check
-    expect(sent.slice(before).map((r) => `${r.operation} ${r.source?.plugin}`), 'only the placed symbol').toEqual(['create draw-symbols']);
+    await pageQuiet(page, 1_500); // nothing else may be sent: the wait, then the page's own barrier (TEST-5)
+    expect(sent.slice(before).filter((r) => !isMarker(r)).map((r) => `${r.operation} ${r.source?.plugin}`), 'only the placed symbol').toEqual(['create draw-symbols']);
   }, { probe: true });
 });
 

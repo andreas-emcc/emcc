@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -239,6 +240,46 @@ public final class UserDocumentStore {
 
   private Index index(String key) {
     return indexes.computeIfAbsent(key, this::readIndex);
+  }
+
+  /** What the upgrade tool's dry run found: the users' folders, their documents, and the documents that cannot be read. */
+  public record Checked(int users, int documents, List<String> unreadable) {}
+
+  /**
+   * The upgrade tool's dry run (ADR-0076 point 2): reads every user's every document as {@link #get} does, and writes
+   * nothing. An unreadable one is named by its path below {@value #FOLDER}, which holds no user id (only its hash).
+   */
+  public Checked checkReadOnly() {
+    if (directory == null || !Files.isDirectory(directory)) {
+      return new Checked(0, 0, List.of());
+    }
+    int users = 0;
+    int documents = 0;
+    List<String> unreadable = new ArrayList<>();
+    try (Stream<Path> folders = Files.list(directory)) {
+      for (Path u : folders.filter(Files::isDirectory).sorted().toList()) {
+        String folder = u.getFileName().toString();
+        if (!folder.startsWith("u-")) {
+          continue;
+        }
+        users++;
+        String key = folder.substring(2);
+        for (Map.Entry<String, Map<String, Integer>> namespace : readIndex(key).sizes.entrySet()) {
+          for (String name : namespace.getValue().keySet()) {
+            documents++;
+            Path file = file(key, namespace.getKey(), name);
+            try {
+              json.parse(Files.readString(file, StandardCharsets.UTF_8));
+            } catch (IOException | InvalidDocumentException e) {
+              unreadable.add(directory.relativize(file).toString().replace('\\', '/'));
+            }
+          }
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot list the user documents in " + directory, e);
+    }
+    return new Checked(users, documents, List.copyOf(unreadable));
   }
 
   private Index readIndex(String key) {

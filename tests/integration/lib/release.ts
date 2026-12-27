@@ -60,15 +60,17 @@ export type Run = { child: ChildProcess; closed: Promise<unknown>; port: number;
 
 /**
  * Starts the release with its start script, `args` (e.g. -standalone) and `port`, from its folder; resolves when it
- * is up.
+ * is up. `https`: the folder's settings/credentials/https.properties turns HTTPS on (checked over https://, trusted
+ * through run.mjs's NODE_EXTRA_CA_CERTS). `portArg: false`: the port is not passed, so the release takes it from its
+ * settings/emcc.properties (`port` must be that one).
  */
-export async function startRelease(folder: string, port: number, name: string, args: string[] = []): Promise<Run> {
+export async function startRelease(folder: string, port: number, name: string, args: string[] = [], { https = false, portArg = true }: { https?: boolean; portArg?: boolean } = {}): Promise<Run> {
   const script = isWindows ? 'start.bat' : 'start.sh';
   expect(existsSync(join(folder, script)), `${script} in the release (is EMC2_RELEASE_ZIP the zip of this platform?)`).toBe(true);
   // `.\start.bat`: cmd does not look in the current folder when NoDefaultCurrentDirectoryInExePath is set.
   const child = isWindows
-    ? spawnGroup('cmd.exe', ['/d', '/c', `.\\${script}`, ...args, String(port)], { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawnGroup(`./${script}`, [...args, String(port)], { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] });
+    ? spawnGroup('cmd.exe', ['/d', '/c', `.\\${script}`, ...args, ...(portArg ? [String(port)] : [])], { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawnGroup(`./${script}`, [...args, ...(portArg ? [String(port)] : [])], { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = closedOf(child);
   const consoleFile = test.info().outputPath(`${name}-console.log`);
   const copy = createWriteStream(consoleFile);
@@ -100,7 +102,7 @@ export async function startRelease(folder: string, port: number, name: string, a
     },
   };
   const deadline = Date.now() + START_MS;
-  while (!(await isUp(`http://127.0.0.1:${port}`))) {
+  while (!(await isUp(`${https ? 'https' : 'http'}://127.0.0.1:${port}`))) {
     if (exited) throw new Error(`the release exited during start-up, see ${consoleFile}`);
     if (Date.now() > deadline) {
       killTree(child.pid);

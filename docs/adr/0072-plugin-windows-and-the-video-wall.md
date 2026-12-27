@@ -1,6 +1,6 @@
 # ADR-0072: Windows of a plugin's own views, served by the shell, and the FMV video wall
 
-- Status: **Accepted** (owner, AST A, 2026-12-10; proposed by the ACA the same day), for M12. After the owner's answers ASF A, ASG A, ASH A and ASI A with a note (2026-12-10, in the ACA's session). The options are in `docs/architecture/m12-wall-history-layers.md`, Part A.
+- Status: **Accepted** (owner, AST A, 2026-12-10; proposed by the ACA the same day), for M12. After the owner's answers ASF A, ASG A, ASH A and ASI A with a note (2026-12-10, in the ACA's session). The options are in `docs/architecture/m12-wall-history-layers.md`, Part A. **Point 7 amended in place by the owner** (AUI B, 2026-12-12, through the MCA, after PCA-fmv's measurement F4; the default 4 and the top 5 by the owner's answer the same day, in the ACA's session): `wallMaxVideos` is 4 by default, from 1 to 5, because a browser keeps at most six connections to emcc. **The top lowered to 4** (owner AWS B, 2026-12-20, through the MCA): from 1 to 4, so that a full wall and a pop-out leave the main window one connection.
 - Date: 2026-12-10
 - Deciders: Owner (advised by the ACA)
 - Extends: ADR-0057 (FMV in, the stream channel), ADR-0027 (each user's own data), ADR-0031 (the shell's workspace). Closes part of the plugin gap analysis' G21 (a page of a plugin's own without the map).
@@ -44,11 +44,12 @@ The shell has one entry page and no window API. Gap G21, "no page of a plugin's 
    - **per user,** in `fmv`'s user documents (ADR-0027): the videos on the wall (by link id, with the name as the fallback), the mode, the grid's layout and the focus video;
    - **per browser:** the windows' sizes and positions.
 6. **The right** (ASH A): `plugin.fmv.view`, checked by ECore on every stream, as now. Without it the wall's button is hidden and the window says why. No new permission.
-7. **The limit** (ASI A):
-   - `fmv`'s setting `wallMaxVideos`, 9 by default, from 1 to 16. It caps the count, and the layout chooses the axes;
-   - popped-out windows count apart;
-   - **measured in M12:** 4, 9 and 16 streams of 720p H.264 at 25 frames a second, about 4 Mbit/s, on the reference PC in Chrome, Edge and Firefox: the CPU, the GPU decoder and the dropped frames, written in `fmv`'s README. If 16 does not hold, the setting's top is lowered;
-   - **the browser's own cap** is far above it: Chromium blocks new players past about 75 per page or window, as Chrome 92's intervention was reported. No current official figure was found.
+7. **The limit** (ASI A; **amended in place**, owner AUI B, 2026-12-12, and the owner's answer the same day in the ACA's session; the top lowered to 4 by AWS B, 2026-12-20):
+   - `fmv`'s setting `wallMaxVideos`, **4 by default, from 1 to 4** (was 9, from 1 to 16; from 1 to 5 until AWS B). It caps the count, and the layout chooses the axes;
+   - **why:** emcc serves HTTP/1.1, and a browser keeps at most six connections to one host and port, shared by all its windows and tabs. Each playing video holds one for as long as it plays. A wall of at most 4 and a pop-out leave the main window one, for its requests. A wall of 5 and a pop-out would take all six, so the top is 4 (AWS B);
+   - popped-out windows count apart from the limit, but share the same six connections: a video that finds none free waits until one is, and the Administrators Manual says so;
+   - **measured in M12** (F4, `fmv`'s README): 4, 9 and 16 streams of 720p H.264 at 25 frames a second, about 4 Mbit/s, on the reference PC in Chrome, Edge and Firefox. 4 and 9 played in all three; 16 dropped about 11 % of the frames in Chrome and Edge. The reference PC has no GPU, so a hardware decoder's load was not measured;
+   - **lifting the limit** needs more than six streams per browser: `docs/architecture/wall-connections.md` proposes how, for M13.
 8. **The server's viewer limits stand** (`emc2.streams.viewers-per-stream` 8, `emc2.streams.viewers` 32): each wall video is a viewer, and the Administrators Manual says how to size them for walls. An MPEG-2 source still costs one ffmpeg, however many watch it.
 
 ## Alternatives considered

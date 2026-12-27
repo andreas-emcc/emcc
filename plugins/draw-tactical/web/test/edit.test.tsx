@@ -1,6 +1,6 @@
 // Brief functions 5, 6 and 8; acceptance criteria 5 (the amplifiers in the edit panel), 7, 8 and 10:
 // Edit, the edit panel, reshaping, and no Delete of its own.
-import { fireEvent, within, type RenderResult } from '@testing-library/react';
+import { act, fireEvent, within, type RenderResult } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { changeRequests } from '@emc2/plugin-sdk';
 import type { ChangeRequest, DataType, Geometry, MapObject } from '@emc2/plugin-sdk';
@@ -200,27 +200,65 @@ describe('criterion 5: amplifiers in the edit panel', () => {
     const { server, fan } = world();
     const browser = await open(server);
     const panel = await editGraphic(browser, fan.id);
-    expect(inputOf(panel, 'AM Distances (metres) (required) 1').value).toBe('5000');
-    await typeAndEnter(inputOf(panel, 'AM Distances (metres) (required) 1'), '-1');
+    expect(inputOf(panel, 'Distance 1').value).toBe('5000');
+    await typeAndEnter(inputOf(panel, 'Distance 1'), '-1');
     expect(within(panel.container).getByText(/Each value must be from 0 to 20 000 000 metres/)).toBeDefined();
-    await typeAndEnter(inputOf(panel, 'AN Azimuths (degrees) (required) 2'), '400');
+    await typeAndEnter(inputOf(panel, 'Azimuth 2'), '400');
     expect(within(panel.container).getByText(/Each value must be from 0 to 360 degrees/)).toBeDefined();
     expect(updates(server)).toHaveLength(0);
-    await typeAndEnter(inputOf(panel, 'AM Distances (metres) (required) 1'), '');
+    await typeAndEnter(inputOf(panel, 'Distance 1'), '');
+    expect(updates(server)).toHaveLength(0);
+    expect(inputOf(panel, 'Distance 1').getAttribute('aria-invalid')).toBe('true'); // left empty: marked, and nothing is sent (owner AUJ A)
+    expect(stored(server, fan).symbol?.modifiers).toEqual({ distances: [5000], azimuths: [30, 120] });
+  });
+
+  it('marks an emptied required amplifier only once the user has left it empty (owner AUJ A), and sends nothing', async () => {
+    const { server, fan } = world();
+    const browser = await open(server);
+    const panel = await editGraphic(browser, fan.id);
+    const distance = inputOf(panel, 'Distance 1');
+    fireEvent.change(distance, { target: { value: '' } });
+    expect(distance.getAttribute('aria-invalid')).toBeNull(); // still being edited
+    fireEvent.blur(distance);
+    await settle();
+    expect(distance.getAttribute('aria-invalid')).toBe('true');
+    expect(within(panel.container).getByText('Required')).toBeTruthy();
+    expect(inputOf(panel, 'Azimuth 1').getAttribute('aria-invalid')).toBeNull(); // the other required field was not left empty
     expect(updates(server)).toHaveLength(0);
     expect(stored(server, fan).symbol?.modifiers).toEqual({ distances: [5000], azimuths: [30, 120] });
+  });
+
+  it('a try belongs to the graphic: another graphic in the edit panel starts unmarked', async () => {
+    const { server, ops, fan } = world();
+    const other = server.seed(
+      graphicObject(ops.id, {
+        geometry: { type: 'MultiPoint', coordinates: [[17.5, 59.0]] },
+        symbol: { standard: 'APP-6D', sidc: FAN_SIDC, modifiers: { distances: [7000], azimuths: [10] } },
+      }),
+    );
+    const browser = await open(server);
+    const panel = await editGraphic(browser, fan.id);
+    fireEvent.change(inputOf(panel, 'Distance 1'), { target: { value: '' } });
+    fireEvent.blur(inputOf(panel, 'Distance 1'));
+    expect(inputOf(panel, 'Distance 1').getAttribute('aria-invalid')).toBe('true');
+    await act(async () => {
+      await browser.ctx.runObjectAction('edit', [other.id]); // the same panel, now showing the other graphic
+    });
+    await settle();
+    expect(inputOf(panel, 'Distance 1').value).toBe('7000');
+    expect(inputOf(panel, 'Distance 1').getAttribute('aria-invalid')).toBeNull();
   });
 
   it('saves valid numbers as numbers, ring by ring in the order given', async () => {
     const { server, fan } = world();
     const browser = await open(server);
     const panel = await editGraphic(browser, fan.id);
-    await typeAndEnter(inputOf(panel, 'AN Azimuths (degrees) (required) 2'), '360');
+    await typeAndEnter(inputOf(panel, 'Azimuth 2'), '360');
     expect(stored(server, fan).symbol?.modifiers).toEqual({ distances: [5000], azimuths: [30, 360] });
-    fireEvent.click(within(panel.container).getByRole('button', { name: 'Add value to AM Distances (metres) (required)' }));
-    await typeAndEnter(inputOf(panel, 'AM Distances (metres) (required) 2'), '9000,5');
+    fireEvent.click(within(panel.container).getByRole('button', { name: 'Add distance' }));
+    await typeAndEnter(inputOf(panel, 'Distance 2'), '9000,5');
     expect(stored(server, fan).symbol?.modifiers?.distances).toEqual([5000, 9000.5]);
-    fireEvent.click(within(panel.container).getByRole('button', { name: 'Remove AM Distances (metres) (required) 1' }));
+    fireEvent.click(within(panel.container).getByRole('button', { name: 'Remove distance 1' }));
     await settle();
     expect(stored(server, fan).symbol?.modifiers?.distances).toEqual([9000.5]);
   });

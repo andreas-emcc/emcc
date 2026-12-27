@@ -1,6 +1,7 @@
 // Tests for tools/zip.mjs: the written zip is read back with a small independent reader.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -96,4 +97,49 @@ test('listFiles walks nested folders and returns sorted relative paths', (t) => 
   writeFileSync(join(dir, 'z', '1'), '');
   writeFileSync(join(dir, 'a'), '');
   assert.deepEqual(listFiles(dir), ['a', 'z/1']);
+});
+
+/** Each entry's "made by" system and external attributes from the central directory: { name: { system, attrs } }. */
+function centralAttributes(file) {
+  const zip = readFileSync(file);
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let at = zip.readUInt32LE(end + 16);
+  const out = {};
+  for (let i = 0; i < zip.readUInt16LE(end + 10); i++) {
+    const nameLength = zip.readUInt16LE(at + 28);
+    out[zip.subarray(at + 46, at + 46 + nameLength).toString('utf8')] = { system: zip.readUInt8(at + 5), attrs: zip.readUInt32LE(at + 38) };
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  return out;
+}
+
+test('with unixMode the entries are Unix ones with their permissions; without, MS-DOS ones as before', (t) => {
+  const dir = tempDir(t);
+  mkdirSync(join(dir, 'runtime', 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'start.sh'), '#!/bin/sh\n');
+  writeFileSync(join(dir, 'runtime', 'bin', 'java'), 'x');
+  writeFileSync(join(dir, 'README.txt'), 'read me');
+  const out = tempDir(t, 'emc2-zip-out-');
+  const exec = (f) => (f.endsWith('.sh') || f.startsWith('runtime/bin/') ? 0o755 : 0o644);
+  zipDirectory(dir, join(out, 'u.zip'), 'p', new Date(2026, 11, 20), { unixMode: exec });
+  const unix = centralAttributes(join(out, 'u.zip'));
+  assert.deepEqual(unix['p/start.sh'], { system: 3, attrs: (0o100755 << 16) >>> 0 });
+  assert.deepEqual(unix['p/runtime/bin/java'], { system: 3, attrs: (0o100755 << 16) >>> 0 });
+  assert.deepEqual(unix['p/README.txt'], { system: 3, attrs: (0o100644 << 16) >>> 0 });
+  assert.equal(readZip(join(out, 'u.zip'))['p/start.sh'].toString(), '#!/bin/sh\n', 'the contents are unchanged');
+  zipDirectory(dir, join(out, 'd.zip'), 'p', new Date(2026, 11, 20));
+  assert.deepEqual(centralAttributes(join(out, 'd.zip'))['p/start.sh'], { system: 0, attrs: 0 });
+});
+
+test('unzip keeps the execute bit of a Unix zip', { skip: process.platform === 'win32' ? 'Linux only' : false }, (t) => {
+  const dir = tempDir(t);
+  writeFileSync(join(dir, 'start.sh'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'README.txt'), 'read me', { mode: 0o644 });
+  const out = tempDir(t, 'emc2-zip-out-');
+  zipDirectory(dir, join(out, 'u.zip'), 'p', new Date(), { unixMode: (_, st) => st.mode });
+  const r = spawnSync('unzip', ['-q', join(out, 'u.zip'), '-d', out]);
+  if (r.error) return t.skip('no unzip');
+  assert.equal(r.status, 0);
+  assert.equal(statSync(join(out, 'p', 'start.sh')).mode & 0o777, 0o755);
+  assert.equal(statSync(join(out, 'p', 'README.txt')).mode & 0o777, 0o644);
 });

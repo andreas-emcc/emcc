@@ -686,7 +686,8 @@ class PluginControllerTest {
     assertThat(put("/api/user-documents/core/Setup", "1", null).statusCode()).as("a name in capitals").isEqualTo(400);
     HttpResponse<String> notJson = put("/api/user-documents/core/x", "{not json", null);
     assertThat(notJson.statusCode()).isEqualTo(400);
-    assertThat(notJson.body()).contains("the body is not JSON");
+    assertThat(notJson.body()).contains("the body is not valid JSON: Unexpected character")
+        .as("the first problem, not the parser's message with its excerpt (FORM-40)").doesNotContain("Source", "line: 1");
     HttpResponse<String> large = put("/api/user-documents/core/x", "\"" + "x".repeat(256 * 1024) + "\"", null);
     assertThat(large.statusCode()).isEqualTo(413);
     assertThat(large.body()).contains("more than 262144");
@@ -830,7 +831,7 @@ class PluginControllerTest {
   }
 
   /** The compiled classes of the test plugin's package, so they load in the plugin's own class loader. */
-  private static void writeJar(Path jar) throws IOException {
+  static void writeJar(Path jar) throws IOException { // also the upgrade test's hook plugin
     Path classes;
     try {
       classes = Path.of(EchoPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());

@@ -95,6 +95,11 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
   private final StoreCounts counts;
   /** Whether saved changes are refused: the picture's store is past its limit (C4). */
   private boolean unavailable;
+  /**
+   * Whether the request applied now comes through ECore's import path ({@link StoreMsg.ImportBatch},
+   * ADR-0074 point 6): set only while {@link #importBatch} runs, in this worker.
+   */
+  private boolean importing;
 
   public ObjectStore(PictureState state, WorkerRuntime runtime, Clock clock, DataTypes dataTypes) {
     this(state, runtime, clock, dataTypes, new StoreCounts());
@@ -141,6 +146,9 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       case StoreMsg.GetObjects get -> get.replyTo().reply(objects(get.ids(), get.workspaces()));
       case StoreMsg.GetLayerPage get -> get.replyTo().reply(layerPage(get.layerId(), get.page(), get.pageSize(), get.workspaces()));
       case StoreMsg.RemoveExpired remove -> remove.replyTo().reply(removeExpired(remove.byDataType(), remove.max()));
+      case StoreMsg.GetLayerContents get -> get.replyTo().reply(layerContents(get.layerId(), get.workspaces()));
+      case StoreMsg.CheckImport check -> check.replyTo().reply(importTargets(check.layerId(), check.objects(), check.externalRefs()));
+      case StoreMsg.ImportBatch batch -> batch.replyTo().reply(importBatch(batch.requests(), batch.user()));
       case StoreMsg.Find find -> {
         GeoArea area = find.area();
         Set<UUID> layers = layersIn(find.workspaces());
@@ -159,6 +167,63 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
           find.replyTo().reply(new PictureSnapshot(state.sequenceNo(), layers(layers), found));
         }
       }
+    }
+  }
+
+  /** {@link StoreMsg.GetLayerContents}: the layer and all its objects, or no layer outside {@code workspaces}. */
+  LayerContents layerContents(UUID layerId, @Nullable Set<String> workspaces) {
+    Layer layer = state.layer(layerId);
+    if (layer == null || !inWorkspaces(layerId, workspaces)) {
+      return new LayerContents(state.sequenceNo(), null, List.of());
+    }
+    return new LayerContents(state.sequenceNo(), layer, state.layerPage(layerId, 0, Math.max(1, state.objectCount(layerId))));
+  }
+
+  /** {@link StoreMsg.CheckImport}. */
+  ImportTargets importTargets(UUID layerId, Map<UUID, MapObjectContent> objects, Set<ExternalRef> externalRefs) {
+    Layer layer = state.layer(layerId);
+    List<MapObject> own = layer == null ? List.of() : state.layerPage(layerId, 0, Math.max(1, state.objectCount(layerId)));
+    Map<UUID, ImportTargets.Holder> elsewhere = new LinkedHashMap<>();
+    Set<UUID> unchanged = new HashSet<>();
+    Set<UUID> objectIds = objects.keySet();
+    for (Map.Entry<UUID, MapObjectContent> entry : objects.entrySet()) {
+      MapObject object = state.object(entry.getKey());
+      if (object == null) {
+        continue;
+      }
+      if (!object.content().layerId().equals(layerId)) {
+        elsewhere.put(entry.getKey(), new ImportTargets.Holder(object.content().layerId(), workspaceOfLayer(object.content().layerId())));
+      } else if (normalized(entry.getValue()).equals(object.content())) {
+        unchanged.add(entry.getKey());
+      }
+    }
+    Set<ExternalRef> held = new HashSet<>();
+    for (ExternalRef ref : externalRefs) {
+      UUID holder = state.objectWith(ref);
+      if (holder != null && !objectIds.contains(holder)) {
+        held.add(ref);
+      }
+    }
+    return new ImportTargets(layer, own, unchanged, elsewhere, held);
+  }
+
+  /**
+   * {@link StoreMsg.ImportBatch}: each request through {@link #apply} on ECore's import path, until
+   * the first rejection. A request that is not a create or update is applied as any other.
+   */
+  ImportOutcome importBatch(List<ChangeRequest> requests, Requester.User user) {
+    importing = true;
+    try {
+      int applied = 0;
+      for (ChangeRequest request : requests) {
+        if (apply(request, user) instanceof ChangeOutcome.Rejected rejected) {
+          return new ImportOutcome(applied, rejected.rejection());
+        }
+        applied++;
+      }
+      return new ImportOutcome(applied, null);
+    } finally {
+      importing = false;
     }
   }
 
@@ -457,7 +522,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       return badField;
     }
     // Extensions on create: all namespaces are accepted (ADR-0018), so imported objects keep them.
-    EntityContent content = withFields(withDataTypeSets(normalized(requested), null), request.fields());
+    EntityContent content = withFields(importing ? normalized(requested) : withDataTypeSets(normalized(requested), null), request.fields());
     Meta.Audit audit = new Meta.Audit(now, request.source());
     Entity entity = entity(request.entityType(), request.entityId(), 1, content, new Meta(audit, audit, ref));
     return applied(request, Operation.CREATE, 1, null, entity, content, now);
@@ -470,7 +535,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
           "no " + request.entityType().json() + " with id " + request.entityId(), List.of(), now);
     }
     EntityContent requested = lateKeepsLayerAndStyle(request, content(request), existing, requester);
-    EntityContent after = after(request, requested, existing.content());
+    EntityContent after = importing ? imported(requested, existing.content()) : after(request, requested, existing.content());
     ChangeOutcome problem = existing instanceof Layer layer ? layerLock(request, layer, (LayerContent) after, requester, now) : null;
     if (problem == null) {
       problem = checkContent(request, requested, existing.content(), requester, now);
@@ -485,7 +550,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       return problem;
     }
     // Then the data type's sets (rule 21), then the declared fields the request names (ADR-0038).
-    EntityContent content = withFields(withDataTypeSets(after, existing.content()), request.fields());
+    EntityContent content = withFields(importing ? after : withDataTypeSets(after, existing.content()), request.fields());
     long version = existing.version() + 1;
     Meta meta = new Meta(existing.meta().created(), new Meta.Audit(now, request.source()), existing.meta().externalRef());
     Entity entity = entity(request.entityType(), request.entityId(), version, content, meta);
@@ -574,8 +639,8 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       return reject(request, ChangeRejection.Code.VALIDATION_FAILED, problems.getFirst().problem(), problems, now);
     }
     MapObjectContent before = stored instanceof MapObjectContent o ? o : null;
-    // Rule 14: checked on a create and on an update that changes it; never for stored data.
-    if ((before == null || !before.dataType().equals(object.dataType())) && !dataTypes.isAvailable(object.dataType())) {
+    // Rule 14: checked on a create and on an update that changes it; never for stored data, nor on the import path (ADR-0074).
+    if (!importing && (before == null || !before.dataType().equals(object.dataType())) && !dataTypes.isAvailable(object.dataType())) {
       return invalid(request, "/data/dataType",
           "no loaded plugin declares the data type " + object.dataType() + " (model rule 14)", now);
     }
@@ -670,7 +735,7 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
    */
   private @Nullable ChangeOutcome checkRelationsAndSets(ChangeRequest request, EntityContent requested,
       @Nullable EntityContent stored, Instant now) {
-    if (!(requested instanceof MapObjectContent object)) {
+    if (importing || !(requested instanceof MapObjectContent object)) { // ADR-0074 point 6: not on the import path
       return null;
     }
     MapObjectContent before = stored instanceof MapObjectContent o ? o : null;
@@ -795,6 +860,19 @@ public final class ObjectStore implements MessageHandler<StoreMsg> {
       List<String> sets = new ArrayList<>(s.fieldSets());
       o.fieldSets().stream().filter(set -> !sets.contains(set)).forEach(sets::add);
       return o.withFieldSets(sets);
+    }
+    return normal;
+  }
+
+  /**
+   * The content an update on ECore's import path leaves (ADR-0074 point 6): the request's whole,
+   * every namespace and its field sets as given, since the file is the whole object. A layer keeps
+   * its workspace (R2), and an absent {@code locked} keeps the stored lock, as on any update.
+   */
+  private static EntityContent imported(EntityContent requested, EntityContent stored) {
+    EntityContent normal = normalized(requested);
+    if (normal instanceof LayerContent l && requested instanceof LayerContent r && stored instanceof LayerContent s) {
+      return l.inWorkspace(s.workspace()).withLocked(r.locked() == null ? s.locked() : l.locked());
     }
     return normal;
   }

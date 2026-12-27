@@ -1,8 +1,9 @@
 /**
- * The output link's terrain (brief section 10.5, ADR-0059 point 8): DTED cells of levels 0 to 2 from
- * the declared {@code terrain} folder, read through the SDK's {@code LocalFolder} only (ADR-0049),
- * by {@code fmv}'s own reader after spike S10's (plugins share no code). The worker reads the bytes;
- * the compute task parses them and owns the heights.
+ * The output link's ground (brief section 14, function 51; ADR-0070 point 9): grids of heights from
+ * the {@code terrain} plugin's server service {@code terrain.heights}, on {@code fmv}'s own two fixed
+ * grids. The worker plans and asks ({@link dev.emcc.plugins.fmv.out.terrain.GroundPlan}); the
+ * compute task parses each answer into its own {@link dev.emcc.plugins.fmv.out.terrain.Terrain}.
+ * Without the service the ground is flat at 0 m (O5).
  */
 @NullMarked
 package dev.emcc.plugins.fmv.out.terrain;

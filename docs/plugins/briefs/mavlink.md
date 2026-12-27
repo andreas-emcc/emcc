@@ -35,6 +35,8 @@
   - **ARH: a disarmed vehicle on the ground takes AUTO.MISSION and `MISSION_START`** and waits in Mission mode until it is armed, as PX4 does. QGroundControl's Start Mission sets the mode first and arms after, which function 15's "while armed" refused (functions 11, 12 and 15, criterion 40).
   - **As built:** `DO_SET_MISSION_CURRENT` (224) is `UNSUPPORTED` (`DENIED` while not handed over; function 11); `GET vehicles` gives the mission's count, current item and version, and `GET vehicles/{item id}/mission` each item's `seq`, `command`, `position` and `height` (section 6); the overlay's switch is the panel's checkbox "Show missions on the map" (function 26).
 
+- **Updated 2026-12-13 for M12's D8 (plan point 11; ADR-0075, ASE C, ASR A, ASS A; CR-0068 part 4, approved AUM A): section 9, function 30 and criterion 41.** A vehicle's `home` is marked `x-emc2.kind: "position"`, so the shell's settings form draws it as one coordinates field with "Height from the terrain". `sdkVersion` `^1.14.0`. **For the owner's approval.**
+- **Updated 2026-12-13 for M12's D11 (plan point 14; ADR-0058 point 2 amended, the owner's AUH A; extends ADR-0069 point 1): section 10, functions 31 to 33, criteria 42 to 45, assumptions M16 and M17.** Each vehicle whose camera is on and whose `videoUri` is a port on this machine is announced to `fmv`'s channel of the kind `fmv.vehicle-video`, so `fmv` makes the vehicle's video link itself. No SDK change. **For the owner's approval.**
 ## 1. Purpose
 
 Lets a **MAVLink ground control station**, such as QGroundControl, fly emcc's **simulated UAVs** and point their cameras.
@@ -255,7 +257,7 @@ Lets a **MAVLink ground control station**, such as QGroundControl, fly emcc's **
 | `…vehicles[].systemId` | – | 1 to 250, unique in the link |
 | `…vehicles[].name`, `symbol`, `label` | –, `10030100001103000000`, the server's default label | as function 6 |
 | `…vehicles[].kind` | `multirotor` | `multirotor` or `fixed-wing` |
-| `…vehicles[].home` | – | longitude −180 to 180, latitude −90 to 90 (the coordinates field, as `uav-simulation`'s point), height −1 000 to 10 000 m HAE, default 0 |
+| `…vehicles[].home` | – | longitude −180 to 180, latitude −90 to 90, height −1 000 to 10 000 m HAE, default 0; **from M12 marked `x-emc2.kind: "position"`**, one coordinates field (function 30) |
 | `…vehicles[].camera` (`on`, `widestFieldOfView`, `narrowestFieldOfView`, `videoUri`) | on, 60°, 3°, empty | fields of view 0.1° to 120°, the narrowest not above the widest (the plugin checks: that vehicle's camera off, its link DEGRADED and named, AQZ, function 19); `videoUri` 0 to 160 characters (the message's field): for QGroundControl the UDP port an `fmv` output link sends to, e.g. `5600` (function 19) |
 
 Every setting has a title and a description (the texts rule). A change applies without a restart; **a change of transport or address restarts that link's task**, which keeps its port when `listen` did not change.
@@ -376,3 +378,42 @@ K1 may change M2 and M4: the PCA reports what QGroundControl needs, and the PDA 
 ## The owner's answers
 
 - **Q1 (answered: A, APF A; function 10): altitudes for MAVLink (AMSL) from emcc's HAE.** MAVLink's `alt` fields are above mean sea level; emcc stores heights above the ellipsoid (model rule: conversion at format boundaries). The geoid's height is about 20 to 35 m in Sweden. **A:** a per-link geoid height in metres, default 0, added at the codec: AMSL = HAE − geoid height (recommended: correct for a local area, no geoid model shipped; with 0 it is option B). **B:** report HAE as AMSL. **C:** ship a geoid model (EGM96 or EGM2008, a CR for its data).
+
+## 9. M12: the home as a position field (D8)
+
+M12's plan point 11 (ADR-0075; ASE C, ASR A, ASS A). Built against **web SDK 1.14.0** (CR-0068 part 4: the `position` kind), `sdkVersion` `^1.14.0`. PCA-mavlink's M1, after D8 and once M11 is in `main`; checked against the CDA's field (C5). **Only the manifest changes:** no code reads the mark, and no stored value changes.
+
+30. **`home` marked `position`** (ADR-0075 points 1 and 6):
+    - **The manifest:** `links[].vehicles[].home` gets `"x-emc2": { "kind": "position" }`, its shape unchanged: an object of `longitude` and `latitude` (required) and `height` (default 0), with their ranges and `additionalProperties: false`. The web SDK's `settingsHintsProblem` accepts it (the template's manifest guard runs it), and the texts rule no longer asks for the three inner properties' texts (they keep theirs).
+    - **What the admin gets** (the shell's field, C5): the position typed in any format `emc2.coordinates` reads, or "Map centre", "Selected object" or "Pick on map"; the stored decimal degrees under it; and **"Height from the terrain"**, on by default where `emc2.heights` answers (`terrain`, its function 18), which fills `height` with the terrain's height at home, taken as HAE (ASS A), as `fmv`'s camera takes it. So a vehicle stands on the ground the camera draws. A typed height turns it off.
+    - **Unchanged:** the ground stays flat at home's height (function 13), `geoidHeight` and the AMSL conversion (function 10), the vehicle's start and the stored values. **M11's settings** stay valid: the mark is an annotation.
+
+41. **(M12) The mark:** the manifest validates (data model 1.14.0); `settingsHintsProblem` and `settingsTextProblem` pass on it; `positionShape` of `home`'s schema is `object`, and `positionOf` reads a stored M11 home `{ "longitude": 17.3069, "latitude": 62.3908, "height": 12 }` as longitude 17.3069, latitude 62.3908, height 12 (latitude ≠ longitude). **Live** (with C5, recorded in the handover; the ITA's T5 covers it): typing the MGRS reference of a point near 17.31 E, 62.39 N fills home there with the height from the Sundsvall DTED; the vehicle starts there on the ground.
+
+## 10. M12: a vehicle's video link announced to `fmv` (D11)
+
+M12's plan point 14 (ADR-0058 point 2, amended; the owner's AUH A; extends ADR-0069 point 1: `mavlink` also knows `fmv`, through this kind only). PCA-mavlink's M2, after D11; `fmv`'s side is its brief's section 16 (F5). **No SDK or settings change**: a declared kind sent as the camera-control items are (function 17), on SDK 1.9.0's channels.
+
+31. **Which vehicles are announced:** each vehicle of an enabled link whose **camera is on** and whose **`videoUri` names a port on this machine**:
+    - **a bare port**, e.g. `5600` (section 4's form, which QGroundControl reads as `mpegts://0.0.0.0:5600`);
+    - **a URI whose host is `0.0.0.0`, `127.0.0.1` or `localhost`** (any case), with a port, e.g. `udp://127.0.0.1:5600` or `mpegts://0.0.0.0:5600`: the host must be exactly one of the three, and the port the URI's;
+    - **the port** 1024 to 65535 (the kind's schema); a port below 1024 is not announced, and the vehicle's status detail says why (`video port <n> below 1024: not announced`);
+    - **anything else** (another host, no port, an empty `videoUri`) is not announced: a controller on another computer still needs an output link made by an admin (ADR-0058 point 2).
+32. **The announcement** (`fmv.vehicle-video`, the schema in `fmv`'s manifest and its brief, section 16 function 62):
+    - **where:** to every channel in `channels().watch`'s list that takes the kind (`takesDeclared("fmv.vehicle-video")`), as function 17 finds `uav-simulation`'s; **without one** `mavlink` announces nothing and flies as before;
+    - **the item:** a `DeclaredItem` of that kind, **its id the vehicle's settings id** (the vehicle item's stable id, not its object id: the link is made again from it after a restart), **its label the vehicle's label**, its payload `{ "source": "mavlink", "name": <the vehicle's name>, "port": <the port>, "on": true }`;
+    - **when:** at once when a vehicle becomes announceable (its link starts, its camera turns on, its `videoUri` changes to a port here, or the channel appears), when its name or port changes, and **every 5 s** while it stays so (ADR-0058 point 2: at least every 10 s; M16);
+    - **the withdrawal:** the same item with `"on": false`, sent once when the camera is turned off, the `videoUri` no longer names a port here, the vehicle or its link is removed or disabled, or `mavlink` stops (its `stop` sends it before the workers go, where the channel is still there). If it is lost, `fmv` stops the link 30 s after the last announcement;
+    - **`send`'s refusal** (`IllegalArgumentException`, e.g. a label the schema or ECore refuses) is counted (`video announcement refused`), never fatal.
+33. **The status:** a vehicle's detail in its link's connection task names its video announcement: `video: announced to fmv at 127.0.0.1:<port>`, `video: not announced (<why>)` (camera off, no `videoUri`, another host, a port below 1024, no `fmv` channel). The plugin's status does not change for it: a vehicle without its video link still flies (M17).
+
+42. **(M12) Which are announced:** with `FakeChannels`' other channel taking `fmv.vehicle-video` (`addOther`), a vehicle with `videoUri` `5600`, one with `udp://127.0.0.1:5601`, one with `mpegts://0.0.0.0:5602` and one with `LOCALHOST:5603` are each announced once at the link's start, with the item id the vehicle's settings id, its label, and the payload `{ "source": "mavlink", "name", "port", "on": true }` (`sentDeclared`); `udp://10.0.0.7:5600`, `5600x`, `80` and an empty `videoUri` are not, and each vehicle's detail says why.
+43. **(M12) Repeated and withdrawn:** with `advance`, the announcement comes again every 5 s; turning the camera off (a settings change) sends `"on": false` once and no more; removing the vehicle does the same; `stop` sends `"on": false` for each announced vehicle.
+44. **(M12) No `fmv`:** without a channel that takes the kind nothing is sent and the vehicles fly as before (criteria 1 to 41 unchanged); when the channel appears in `watch`'s list, the announceable vehicles are announced at once.
+45. **(M12) Live** (with `fmv` and QGroundControl; recorded in the handover; the ITA's T8 covers it): a vehicle with its camera on and `videoUri` `5600` makes `fmv` list a vehicle link to 127.0.0.1:5600 announced by `mavlink`; turning the camera off in Settings stops it within a second.
+
+### Assumptions M16 and M17 (the PDA's, for the owner's approval)
+
+- **M16:** an announcement every 5 s, half of `fmv`'s 30 s and well inside ADR-0058's "at least every 10 s", so one lost item never stops a link.
+- **M17:** a vehicle's video announcement shows in its link's task detail only, not in the plugin's status: a vehicle whose video link is not made still flies, and `fmv`'s status names a refused link.
+

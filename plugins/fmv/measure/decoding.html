@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- fmv's decoding measurement (M12 F4), served by decoding.mjs: N players of one emcc stream, as fmv's video window plays
+     it (mpegts.js, its settings), at most 5 on each of 127.0.0.1 to 127.0.0.4 (a browser's 6 HTTP/1.1 connections a host). -->
+<html><head><meta charset="utf-8"><title>F4 decoding</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ccc; font: 12px sans-serif; overflow: hidden; }
+  #grid { display: grid; width: 100vw; height: 100vh; gap: 2px; }
+  video { width: 100%; height: 100%; object-fit: contain; background: #000; min-width: 0; min-height: 0; }
+  #state { position: fixed; left: 4px; bottom: 4px; background: #000a; padding: 2px 6px; }
+</style></head>
+<body><div id="grid"></div><div id="state">starting</div>
+<script src="mpegts.js"></script>
+<script>
+const q = new URLSearchParams(location.search);
+const n = Number(q.get('n') ?? 4), stream = q.get('stream'), label = q.get('label') ?? '';
+const warm = Number(q.get('warm') ?? 10), seconds = Number(q.get('seconds') ?? 60);
+const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+const grid = document.getElementById('grid');
+grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+const spread = q.get('spread') !== '0';
+const urlOf = (i) => spread ? `http://127.0.0.${1 + Math.floor(i / 5)}:18200/api/plugins/fmv/stream/${stream}` : `/api/plugins/fmv/stream/${stream}`;
+const tiles = [];
+for (let i = 0; i < n; i++) {
+  const v = document.createElement('video');
+  v.muted = true; v.autoplay = true; v.playsInline = true;
+  grid.appendChild(v);
+  const t = { v, presented: 0, waiting: 0, recoveries: 0, errors: 0, player: null };
+  const count = () => { t.presented++; v.requestVideoFrameCallback(count); };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(count);
+  v.addEventListener('waiting', () => t.waiting++);
+  const open = () => {
+    if (t.player) { try { t.player.destroy(); } catch {} }
+    const p = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: urlOf(i) },
+      { enableStashBuffer: false, liveBufferLatencyChasing: true, liveSync: true, liveBufferLatencyMaxLatency: 1.5, liveBufferLatencyMinRemain: 0.3 });
+    t.player = p;
+    p.on(mpegts.Events.ERROR, () => { t.errors++; t.recoveries++; setTimeout(open, 500); });
+    p.attachMediaElement(v); p.load(); Promise.resolve(p.play()).catch(() => {});
+  };
+  open();
+  tiles.push(t);
+}
+function snap() {
+  return tiles.map((t) => {
+    const pq = t.v.getVideoPlaybackQuality();
+    const b = t.v.buffered.length ? t.v.buffered.end(t.v.buffered.length - 1) : 0;
+    return { total: pq.totalVideoFrames, dropped: pq.droppedVideoFrames, presented: t.presented, waiting: t.waiting, recoveries: t.recoveries,
+      time: t.v.currentTime, behind: b - t.v.currentTime, w: t.v.videoWidth, h: t.v.videoHeight };
+  });
+}
+const state = document.getElementById('state');
+let start = null;
+setTimeout(() => { start = { at: performance.now(), s: snap() }; fetch('/f4/mark', { method: 'POST', body: JSON.stringify({ label, mark: 'start' }) }); }, warm * 1000);
+setTimeout(async () => {
+  const end = { at: performance.now(), s: snap() };
+  const el = (end.at - start.at) / 1000;
+  const per = end.s.map((e, i) => {
+    const s = start.s[i];
+    return { shownPerSecond: (e.presented - s.presented) / el, decodedPerSecond: (e.total - s.total) / el, dropped: e.dropped - s.dropped,
+      decoded: e.total - s.total, waiting: e.waiting - s.waiting, recoveries: e.recoveries - s.recoveries, playedSeconds: e.time - s.time,
+      behind: e.behind, size: `${e.w}x${e.h}`, readyState: tiles[i].v.readyState, networkState: tiles[i].v.networkState, error: tiles[i].v.error ? tiles[i].v.error.code + ' ' + tiles[i].v.error.message : null, stats: tiles[i].player ? tiles[i].player.statisticsInfo : null };
+  });
+  const result = { label, n, seconds: el, mse: !!window.MediaSource, supported: mpegts.isSupported(), hidden: document.hidden, visibility: document.visibilityState, ua: navigator.userAgent, window: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio,
+    tile: `${Math.round(innerWidth / cols)}x${Math.round(innerHeight / rows)}`, per };
+  state.textContent = 'done';
+  await fetch('/f4/result', { method: 'POST', body: JSON.stringify(result) });
+}, (warm + seconds) * 1000);
+setInterval(() => { const s = snap(); state.textContent = `${label} n=${n} shown ${s.reduce((a, x) => a + x.presented, 0)} dropped ${s.reduce((a, x) => a + x.dropped, 0)}`; }, 1000);
+</script></body></html>

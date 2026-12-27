@@ -890,6 +890,9 @@ class LiveGatewayTest {
     JsonNode notOpened = browser.next("error");
     assertThat(notOpened.get("subscription").asString()).isEqualTo("map");
     assertThat(notOpened.get("message").asString()).contains("not opened").contains("ring");
+    // The review's TEST-3: a ring of one position four times is no area, not the whole world.
+    session.receive(subscribe("map", ",\"area\":{\"ring\":[[1,2],[1,2],[1,2],[1,2]],\"inside\":[2,3]}"));
+    assertThat(browser.next("error").get("message").asString()).contains("not opened").contains("three distinct corners");
     session.receive(subscribe("map", ",\"area\":" + area(18, 59, 1) + ",\"budget\":0"));
     assertThat(browser.next("error").get("message").asString()).contains("budget");
     session.receive(subscribe("map", ",\"area\":" + area(18, 59, 1) + ",\"resolution\":-1"));

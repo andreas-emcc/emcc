@@ -53,7 +53,7 @@ class InstalledPluginIT {
       Class<?> entry = Class.forName(Manifest.entryClass(), true, loader);
       assertThat(entry.getClassLoader()).as("loaded from the installed jar").isSameAs(loader);
       Plugin plugin = (Plugin) entry.getConstructor().newInstance();
-      var context = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).folder("heights", null).build();
+      var context = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(Manifest.settingDefaults()).folder("heights", null).build();
       plugin.init(context);
       plugin.start();
       FakeHttpExchange call = context.call("/status");

@@ -25,9 +25,12 @@ import { join, resolve } from 'node:path';
 import { seedScenario } from './demo/seed.mjs';
 import { isWindows, root, run } from './lib.mjs';
 import { NOTICES_FILE, writeNotices } from './notices.mjs';
+import { folderArgument, pauseWhenClicked } from './bat-click.mjs';
 import { deepestLength, depthCheckLines } from './deep-path.mjs';
-import { DEFAULT_SOURCE_DIR, ffmpegNotice, ffmpegOutDir, ffmpegSourceFiles } from './ffmpeg-build.mjs';
+import { DEFAULT_OPENH264_HEADERS, DEFAULT_SOURCE_DIR, ffmpegName, ffmpegNotice, ffmpegOutDir, ffmpegSourceFiles } from './ffmpeg-build.mjs';
+import { INSTALL_SCRIPT as OPENH264_SCRIPT, installScript as openh264Script } from './openh264.mjs';
 import { DEFAULT_PROCRUN_DIR, installScript, procrunFiles, procrunNotice, uninstallScript } from './procrun.mjs';
+import { installScript as systemdInstall, uninstallScript as systemdUninstall } from './systemd.mjs';
 import { buildSdkKit, RUNTIME_MODULES, sdkVersions } from './sdk-kit.mjs';
 import { versionProperties } from './version-file.mjs';
 import { listFiles, zipDirectory } from './zip.mjs';
@@ -50,6 +53,7 @@ if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(MILESTONE)) {
 }
 const scenarioFile = option('--scenario');
 const ffmpegSourceDir = option('--ffmpeg-source') ?? DEFAULT_SOURCE_DIR;
+const openh264Headers = option('--openh264-headers') ?? DEFAULT_OPENH264_HEADERS;
 const procrunDir = option('--procrun') ?? DEFAULT_PROCRUN_DIR;
 const scenario = scenarioFile ? JSON.parse(readFileSync(resolve(scenarioFile), 'utf8')) : undefined;
 
@@ -104,15 +108,19 @@ cpSync(NOTICES_FILE, join(stage, 'THIRD-PARTY-NOTICES.txt'));
 // The minimal ffmpeg for ECore's MPEG-2 conversion (CR-0045), when it has been built; its source is checked now,
 // so a release never ships the binary without it.
 const ffmpegOut = ffmpegOutDir(root);
-const ffmpeg = existsSync(join(ffmpegOut, 'ffmpeg.exe'));
+// On Linux it is built with OpenH264's wrapper and needs Cisco's binary, which is never shipped (CR-0066).
+const ffmpegExe = ffmpegName(process.platform);
+const linux = process.platform === 'linux';
+const ffmpeg = existsSync(join(ffmpegOut, ffmpegExe));
 let ffmpegSource = [];
 if (ffmpeg) {
-  try { ffmpegSource = ffmpegSourceFiles(root, ffmpegSourceDir, ffmpegOut); } catch (e) { fail(e.message); }
+  try { ffmpegSource = ffmpegSourceFiles(root, ffmpegSourceDir, ffmpegOut, process.platform, openh264Headers); } catch (e) { fail(e.message); }
+  if (linux && readdirSync(ffmpegOut).some((f) => f.startsWith('libopenh264'))) fail('tools/ffmpeg/out holds a libopenh264: Cisco\'s binary is never shipped (CR-0066)');
   cpSync(ffmpegOut, join(stage, 'tools', 'ffmpeg'), { recursive: true });
-  appendFileSync(join(stage, 'THIRD-PARTY-NOTICES.txt'), ffmpegNotice(ffmpegOut));
-  console.log('ffmpeg: tools/ffmpeg/ffmpeg.exe ships, with its notice and a source zip');
+  appendFileSync(join(stage, 'THIRD-PARTY-NOTICES.txt'), ffmpegNotice(ffmpegOut, process.platform));
+  console.log(`ffmpeg: tools/ffmpeg/${ffmpegExe} ships, with its notice and a source zip${linux ? '; Cisco\'s OpenH264 does not (install-openh264.sh)' : ''}`);
 } else {
-  console.warn('Note: no tools/ffmpeg/out/ffmpeg.exe (node tools/ffmpeg-build.mjs): MPEG-2 FMV is not converted in this release.');
+  console.warn(`Note: no tools/ffmpeg/out/${ffmpegExe} (node tools/ffmpeg-build.mjs): MPEG-2 FMV is not converted in this release.`);
 }
 
 // B2 (ADR-0063): the Windows service through procrun, pinned and checked, with its notice and the two scripts. Without
@@ -132,6 +140,13 @@ if (isWindows) {
   } else {
     console.warn(`Note: no procrun at ${procrunDir} (--procrun): this release cannot be installed as a Windows service.`);
   }
+} else {
+  // B3 (ADR-0063 point 7): the systemd unit, written by its install script for the folder it is in.
+  mkdirSync(join(stage, 'service'), { recursive: true });
+  writeFileSync(join(stage, 'service', 'service-install.sh'), systemdInstall(), { mode: 0o755 });
+  writeFileSync(join(stage, 'service', 'service-uninstall.sh'), systemdUninstall(), { mode: 0o755 });
+  service = true;
+  console.log('service: service/service-install.sh and service/service-uninstall.sh (systemd) ship');
 }
 
 console.log(`\n==> runtime: jlink from ${javaHome}`);
@@ -258,7 +273,8 @@ const ready = 'It prints "emcc ready at <address>" when it is ready: open that a
 // this computer only, as before; EMCC_JAVA_HOME names an admin's own Java 25+; the address is the server's ready line (C2's
 // https:// and redirect port included), not one the script works out.
 if (isWindows) {
-  writeFileSync(join(stage, 'start.bat'), [
+  // UX-1 (M12, AVB): double-clicked, a failed start waits for a key, so its reason can be read (tools/bat-click.mjs).
+  writeFileSync(join(stage, 'start.bat'), pauseWhenClicked([
     '@echo off',
     'rem Starts emcc: start.bat [-standalone] [port] [keycloak realm]',
     'rem   start.bat                         with the settings in settings\\emcc.properties (login, port, HTTPS)',
@@ -322,9 +338,10 @@ if (isWindows) {
     `findstr /r /c:"^emc2.login.mode=" /c:"^emc2.login.oidc.issuer-uri=" settings\\emcc.properties >nul 2>&1 || echo ${noLoginSet}`,
     ':run',
     `echo Starting emcc (stop with Ctrl+C). ${ready}`,
-    '"%JAVA%" -jar app\\emc2-app.jar %LOGIN% %PORTARG%',
+    // DRIFT-3 (M12, AVB): a JVM out of memory ends, rather than running on broken.
+    '"%JAVA%" -XX:+ExitOnOutOfMemoryError -jar app\\emc2-app.jar %LOGIN% %PORTARG%',
     '',
-  ].join('\r\n'));
+  ]).join('\r\n'));
   // RC3 (owner, 2026-11-19): a start without login that a double-click can run, the same as start.bat -standalone [port].
   writeFileSync(join(stage, 'start_standalone.bat'), [
     '@echo off',
@@ -334,6 +351,48 @@ if (isWindows) {
     'call "%~dp0start.bat" -standalone %*',
     '',
   ].join('\r\n'));
+  // M12 B2 (ADR-0076, the CDA's C7): the upgrade tool runs in the new folder (its working folder); the old folder's path
+  // is made absolute first, so a path relative to where the admin stands still works. Only one path; flags pass as given.
+  writeFileSync(join(stage, 'upgrade.bat'), pauseWhenClicked([
+    '@echo off',
+    'rem Copies the previous emcc\'s settings, credentials, data and documents into this folder: upgrade.bat [--check] [--backup-done] <old emcc folder>',
+    'rem   upgrade.bat --check C:\\emcc\\M11   checks only and writes nothing but its report; the old emcc may still run',
+    'rem   upgrade.bat C:\\emcc\\M11           the upgrade, with the old emcc stopped (as administrator if it runs as a service)',
+    'rem The old folder is only read, so it stays the way back. The report: logs\\upgrade-<date>-<time>.log in this folder.',
+    'rem Own Java: set EMCC_JAVA_HOME to a Java 25 or later; otherwise the runtime folder next to this script.',
+    'setlocal',
+    'set "HERE=%~dp0"',
+    'set "FLAGS="',
+    'set "OLD="',
+    ':args',
+    'if "%~1"=="" goto argsdone',
+    'set "A=%~1"',
+    'if "%A:~0,1%"=="-" goto flag',
+    'if defined OLD (echo Give one old emcc folder: upgrade.bat [--check] [--backup-done] ^<old emcc folder^>& exit /b 2)',
+    ...folderArgument('OLD'),
+    'goto next',
+    ':flag',
+    'set "FLAGS=%FLAGS% %~1"',
+    ':next',
+    'shift',
+    'goto args',
+    ':argsdone',
+    'cd /d "%HERE%"',
+    'if not exist "app\\emc2-app.jar" (echo There is no app folder next to this script, so the zip is not unpacked. Unpack the whole zip first with Extract All, then run upgrade.bat in the unpacked folder.& exit /b 1)',
+    'set "JAVA=%HERE%runtime\\bin\\java.exe"',
+    'if not defined EMCC_JAVA_HOME goto ownjavadone',
+    'set "JAVA=%EMCC_JAVA_HOME%\\bin\\java.exe"',
+    'if not exist "%JAVA%" (echo EMCC_JAVA_HOME is set, but there is no "%JAVA%". Set it to a Java 25 or later, or remove it to use the runtime folder.& exit /b 1)',
+    ':ownjavadone',
+    'if not exist "%JAVA%" (echo There is no runtime folder next to this script, so the zip is not unpacked. Unpack the whole zip first with Extract All, then run upgrade.bat in the unpacked folder.& exit /b 1)',
+    'if defined OLD goto run',
+    '"%JAVA%" -jar app\\emc2-app.jar upgrade %FLAGS%',
+    'exit /b %ERRORLEVEL%',
+    ':run',
+    '"%JAVA%" -jar app\\emc2-app.jar upgrade %FLAGS% "%OLD%"',
+    'exit /b %ERRORLEVEL%',
+    '',
+  ]).join('\r\n'));
 } else {
   writeFileSync(join(stage, 'start.sh'), [
     '#!/bin/sh',
@@ -378,10 +437,36 @@ if (isWindows) {
     `  echo "${noLoginSet}"`,
     'fi',
     `echo "Starting emcc (stop with Ctrl+C). ${ready.replace(/"/g, '\\"')}"`,
-    'exec "$JAVA" -jar app/emc2-app.jar "$@" $PORTARG',
+    'exec "$JAVA" -XX:+ExitOnOutOfMemoryError -jar app/emc2-app.jar "$@" $PORTARG',
     '',
   ].join('\n'), { mode: 0o755 });
+  writeFileSync(join(stage, 'upgrade.sh'), [
+    '#!/bin/sh',
+    '# Copies the previous emcc\'s settings, credentials, data and documents into this folder: ./upgrade.sh [--check] [--backup-done] <old emcc folder>',
+    '#   ./upgrade.sh --check /opt/emcc-M11   checks only and writes nothing but its report; the old emcc may still run',
+    '#   ./upgrade.sh /opt/emcc-M11           the upgrade, with the old emcc stopped',
+    '# The old folder is only read, so it stays the way back. The report: logs/upgrade-<date>-<time>.log in this folder.',
+    '# Own Java: set EMCC_JAVA_HOME to a Java 25 or later; otherwise the runtime folder next to this script.',
+    'for a do',
+    '  shift',
+    '  case "$a" in (-*|/*) ;; (*) a="$PWD/$a";; esac',
+    '  set -- "$@" "$a"',
+    'done',
+    'cd "$(dirname "$0")" || exit 1',
+    '[ -f app/emc2-app.jar ] || { echo "There is no app folder next to this script, so the zip is not unpacked. Unpack the whole zip first, then run ./upgrade.sh in the unpacked folder."; exit 1; }',
+    'JAVA=./runtime/bin/java',
+    'if [ -n "$EMCC_JAVA_HOME" ]; then',
+    '  JAVA="$EMCC_JAVA_HOME/bin/java"',
+    '  [ -x "$JAVA" ] || { echo "EMCC_JAVA_HOME is set, but there is no $JAVA. Set it to a Java 25 or later, or unset it to use the runtime folder."; exit 1; }',
+    'fi',
+    '[ -x "$JAVA" ] || { echo "There is no runtime folder next to this script, so the zip is not unpacked. Unpack the whole zip first, then run ./upgrade.sh in the unpacked folder."; exit 1; }',
+    'exec "$JAVA" -jar app/emc2-app.jar upgrade "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  // Cisco's OpenH264 is never shipped: the admin runs this to download and install it (CR-0066, owner AWW).
+  writeFileSync(join(stage, OPENH264_SCRIPT), openh264Script(), { mode: 0o755 });
 }
+const upgrade = isWindows ? 'upgrade.bat' : './upgrade.sh';
 
 // The user manual (T-145): built in its own npm project from its committed lock, offline, and shipped in manual/.
 const manualSrc = join(root, 'documents', 'manual', 'src');
@@ -418,6 +503,10 @@ writeFileSync(join(stage, 'README.txt'), [
   '  A second browser window or tab on the same computer shares the same live map.',
   `  With your settings (login, HTTPS, other computers): see readme.md next to ${start}, and settings/emcc.properties.`,
   '  The server\'s log is logs/emcc.log. Send it with a problem report.',
+  '',
+  'Upgrade from the previous release',
+  `  Unpack this zip into a new folder next to the old one; in the new folder run ${upgrade} --check <old folder>,`,
+  `  then, with the old emcc stopped, ${upgrade} <old folder>. The old folder is not changed (readme.md).`,
   '',
   'What it is',
   `  emcc with data model ${contracts} and plugin SDK ${contracts}: a shared live map, APP-6 symbols,`,
@@ -459,7 +548,9 @@ writeFileSync(join(stage, 'README.txt'), [
   'Good to know',
   '  - With -standalone there is no login (the no-login mode): everyone who can reach the server',
   '    works as the local user. It listens on 127.0.0.1 only, so other computers cannot reach it.',
-  ...(service ? ['  - As a Windows service, started at boot: service-install.bat, run as administrator (readme.md).'] : []),
+  ...(service ? [isWindows
+    ? '  - As a Windows service, started at boot: service-install.bat, run as administrator (readme.md).'
+    : '  - As a systemd service, started at boot: sudo service/service-install.sh (readme.md).'] : []),
   '  - Natural Earth is the offline background and always works. The OpenStreetMap background needs',
   '    this computer to reach tile.openstreetmap.org (the server fetches the tiles); without it,',
   '    choose Natural Earth as the background in "Map controls". Drawing works either way.',
@@ -478,9 +569,16 @@ writeFileSync(join(stage, 'README.txt'), [
   '(Natural Earth map data: public domain, "Made with Natural Earth"). The Java runtime is OpenJDK',
   '(Eclipse Temurin), GPL-2.0 with the Classpath Exception; its texts are in runtime/legal/ (CR-0008).',
   ...(ffmpeg ? [
-    'tools/ffmpeg/ffmpeg.exe is a minimal build of ffmpeg, LGPL-2.1-or-later, which emcc runs as a separate',
+    `tools/ffmpeg/${ffmpegExe} is a minimal build of ffmpeg, LGPL-2.1-or-later, which emcc runs as a separate`,
     'program to convert MPEG-2 video (CR-0045). tools/ffmpeg/BUILD.txt names the build; its source is in',
-    `${name}-ffmpeg-source.zip next to this release. You may replace ffmpeg.exe with your own build of it.`,
+    `${name}-ffmpeg-source.zip next to this release. You may replace ${ffmpegExe} with your own build of it.`,
+  ] : []),
+  ...(ffmpeg && linux ? [
+    'On Linux ffmpeg encodes H.264 only with Cisco\'s OpenH264 binary, which emcc does not ship (CR-0066):',
+    'run ./install-openh264.sh to download it from Cisco and install it, then restart emcc. Without it,',
+    'video output and MPEG-2 conversion are unavailable; everything else works. Or set',
+    'emc2.conversions.ffmpeg to your own ffmpeg (readme.md).',
+    'OpenH264 Video Codec provided by Cisco Systems, Inc.',
   ] : []),
   '',
 ].join(isWindows ? '\r\n' : '\n'));
@@ -545,7 +643,31 @@ writeFileSync(join(stage, 'readme.md'), [
   '- **If the database goes away** while emcc runs, the changes wait in memory. Past 100 000 waiting changes or 5 minutes, emcc refuses changes to the map until the database is back. The Monitor\'s "Picture store" shows it.',
   ...(manual ? ['- The Administrators Manual (`manual/admin/`) says how to choose it, set it up and move between the two.'] : []),
   '',
-  ...(service ? [
+  ...(service && !isWindows ? [
+    '## As a systemd service',
+    '',
+    'Run `sudo service/service-install.sh` to install emcc as the systemd service `emcc`. It starts at once and at every boot and is restarted after a failure (after 10 s). Stop and start it with `sudo systemctl stop emcc` and `sudo systemctl start emcc`; a stop (SIGTERM) shuts the server down in order, as Ctrl+C does, and kills it only after 60 s. `sudo service/service-uninstall.sh` removes it; the data, logs and settings stay.',
+    '',
+    '- **Where:** unpack emcc where other accounts may read it, e.g. `/opt/emcc` (not a home folder closed to others), in a path without spaces.',
+    '- **The settings decide**, as for `' + start + '` without arguments: `settings/emcc.properties` must set the login (`emc2.login.oidc.issuer-uri`, or `emc2.login.mode=none` for no login on this computer only), and with Keycloak the client secret must be in `settings/credentials/login.properties`. The service has no command line, and environment variables set where you install it do not reach it. The install script checks both and says what is missing.',
+    '- **Its Java** is `runtime/`, or the Java that `EMCC_JAVA_HOME` names when you run the install script.',
+    '- **Its account** is the system account `emcc` (made by the install script, no login, no password). It may read this folder and change only `data/`, `logs/` and `settings/credentials/` (the folder 0700, its files 0600), which the script gives to it. The unit adds systemd\'s hardening: the rest of the computer is read-only to it. A `server.port` below 1024 gets the one capability it needs, `CAP_NET_BIND_SERVICE`. With SELinux on, the script labels the folder as a program under `/opt`.',
+    '- **Its log** is `logs/emcc.log`, with the address it prints ("emcc ready at …"). The journal holds the same log, with systemd\'s start and stop lines and any failure before `logs/emcc.log` is open: `journalctl -u emcc`. journald keeps its own size limits.',
+    '- **To change it** (another folder, another Java): `sudo service/service-uninstall.sh`, then `sudo service/service-install.sh` again. A change to the settings needs only a restart: `sudo systemctl restart emcc`.',
+    '',
+  ] : []),
+  ...(ffmpeg && linux ? [
+    "## H.264 on Linux: Cisco's OpenH264",
+    '',
+    "emcc's ffmpeg encodes H.264 (a camera's video output, MPEG-2 conversion) only with Cisco's OpenH264 binary, which emcc does not ship (CR-0066). Run `./install-openh264.sh` in this folder: it shows Cisco's licence, asks you to accept it, downloads the binary from Cisco and puts it into `tools/ffmpeg/` as `tools/ffmpeg/BUILD.txt` names it. Restart emcc afterwards. OpenH264 Video Codec provided by Cisco Systems, Inc.",
+    '',
+    "- **Without internet:** download the file that `tools/ffmpeg/BUILD.txt` names from Cisco on another computer, copy it here and run `./install-openh264.sh --file <the file>`.",
+    "- **Without it**, video output and MPEG-2 conversion are unavailable, and the Monitor says so; everything else works.",
+    "- **Your own ffmpeg** instead: set `emc2.conversions.ffmpeg` in `settings/emcc.properties` to an ffmpeg with the libopenh264 or libx264 encoder, the mpeg2video decoder and mpegts. It is yours, and its licence is yours to keep.",
+    "- Cisco's licence for its binary and OpenH264's BSD-2-Clause text are in `THIRD-PARTY-NOTICES.txt`.",
+    '',
+  ] : []),
+  ...(service && isWindows ? [
     '## As a Windows service',
     '',
     'Run `service-install.bat` as administrator (right-click, Run as administrator) to install emcc as the Windows service `emcc`. It starts at once and at every boot, with no user logged in, and is restarted after a failure (after 10 s, 30 s, then every 60 s). Stop and start it in the Services console or with `sc stop emcc` and `sc start emcc`; a stop shuts the server down in order, as Ctrl+C does. `service-uninstall.bat`, as administrator, removes it; the data, logs and settings stay.',
@@ -557,6 +679,22 @@ writeFileSync(join(stage, 'readme.md'), [
     '- **To change it** (another folder, another Java): `service-uninstall.bat`, then `service-install.bat` again. A change to the settings needs only a restart of the service.',
     '',
   ] : []),
+  // M12 B2 (ADR-0076; the tool is the CDA's C7).
+  '## Upgrading from the previous release',
+  '',
+  `Unpack this release into a new folder next to the old one, and run the upgrade in the new folder. It copies the old folder's settings, credentials (with their permissions), data and documents into the new one. The old folder is only read, so it stays the way back: start emcc there again if the new release does not suit you.`,
+  '',
+  `1. \`${upgrade} --check <old emcc folder>\` checks the old settings, data and plugins against this release and writes nothing but its report. The old emcc may still run.`,
+  `2. Stop the old emcc, then \`${upgrade} <old emcc folder>\` does the upgrade. It refuses while the old emcc runs, and stops before it writes anything if a check finds a problem.`,
+  `3. Start emcc in the new folder.`,
+  '',
+  '- **From the previous release only**, or one of its point releases. From an older one, upgrade one release at a time.',
+  '- **The report** is printed and kept in the new folder\'s `logs/upgrade-<date>-<time>.log`.',
+  '- **With the picture in PostgreSQL**, back the database up with `pg_dump` first. When this release changes the database\'s tables, the tool asks whether it is backed up; `--backup-done` answers yes.',
+  '- **Settings:** `settings/emcc.properties` is kept as you wrote it. The new release\'s new keys are added at its end, commented out.',
+  ...(service && isWindows ? ['- **As a Windows service:** run it as administrator (right-click a Command Prompt, Run as administrator). It stops the old folder\'s service and installs the new folder\'s.'] : []),
+  ...(manual ? ['- The Administrators Manual (`manual/admin/`) has the whole procedure.'] : []),
+  '',
   '## Folders',
   '',
   '| Folder | Holds |',
@@ -566,7 +704,7 @@ writeFileSync(join(stage, 'readme.md'), [
   '| `plugins/` | The installed plugins. |',
   '| `settings/` | The settings (`emcc.properties`), the credentials (`credentials/`), terrain\'s height data (`terrain/`), fmv\'s imagery (`imagery/`) and an admin\'s 3D models (`models/`), all three read by default. |',
   '| `runtime/` | The Java runtime; no Java needs to be installed. |',
-  ...(service ? ['| `service/` | procrun (Apache Commons Daemon), which runs emcc as a Windows service. |'] : []),
+  ...(service ? [isWindows ? '| `service/` | procrun (Apache Commons Daemon), which runs emcc as a Windows service. |' : '| `service/` | The scripts that install and remove emcc as a systemd service. |'] : []),
   ...(manual ? ['| `manual/` | The user manual; open `manual/index.html`. |'] : []),
   '',
   '## When it does not start',
@@ -580,15 +718,22 @@ writeFileSync(join(stage, 'readme.md'), [
   '- **"invalid_token_response" after logging in at Keycloak** (an error page, and a 401 in the log): the client secret does not match the secret of the client in that realm. Copy the secret again from Keycloak (the client `emc2`, Credentials) and start again.',
   '- **"EMCC_JAVA_HOME is set, but there is no …"**: it must name a Java\'s home folder (the one with `bin` in it), 25 or later.',
   '- **"There is no app folder (or runtime folder) next to this script":** the script was started from inside the zip, which unpacks only the script. Unpack the whole zip first, then start the script in the unpacked folder.',
-  '- **"This folder is too deep for Windows":** the folder\'s path is so long that some of emcc\'s files would pass 260 characters, which Windows does not find. The script names the folder and the longest it may be. Unpack the zip into a short folder, e.g. `C:\\emcc`, and start it there.',
-  ...(service ? [
+  ...(isWindows ? ['- **"This folder is too deep for Windows":** the folder\'s path is so long that some of emcc\'s files would pass 260 characters, which Windows does not find. The script names the folder and the longest it may be. Unpack the zip into a short folder, e.g. `C:\\emcc`, and start it there.'] : []),
+  ...(service && !isWindows ? [
+    '- **The service does not start:** see `journalctl -u emcc`, then `logs/emcc.log`. A service that stops at once and again every 10 s usually lacks the login or its secret (see "As a systemd service").',
+    '- **"The account emcc cannot read …"** from `service/service-install.sh`: a folder above emcc is closed to others. Unpack emcc in `/opt/emcc`.',
+  ] : []),
+  ...(service && isWindows ? [
     '- **The service does not start:** see `logs/emcc.log`, then `logs/procrun.<date>.log`. A service that stops at once and again after 10 s and 30 s usually lacks the login or its secret (see "As a Windows service").',
     '- **"Run this as administrator"** from `service-install.bat`: right-click it, Run as administrator.',
   ] : []),
-  ...(ffmpeg ? [
+  ...(ffmpeg && linux ? [
+    "- **The converter is unavailable** (\"libopenh264.so\" in the Monitor or the log): Cisco's OpenH264 is not installed. Run `./install-openh264.sh`, then restart emcc.",
+  ] : []),
+  ...(ffmpeg && isWindows ? [
     '- **"No encoder installed (Windows blocked tools\\ffmpeg\\ffmpeg.exe …)"** for a camera\'s video output, and the same warning in the log: Windows 11\'s Smart App Control (or another application control policy) does not let the unsigned `ffmpeg.exe` run. Everything else in emcc works without it; only video output and MPEG-2 conversion need it. To use them on that computer, either turn Smart App Control off (Windows Security, App & browser control, Smart App Control settings; Windows cannot turn it on again without a reset), or set `emc2.conversions.ffmpeg` in `settings/emcc.properties` to an ffmpeg the computer allows, with the h264_mf encoder, the mpeg2video decoder and mpegts.',
   ] : []),
-  '- **"Found settings\\emcc.properties.txt":** Windows hides the `.txt` ending, so the file is not read. Rename it to `emcc.properties`.',
+  ...(isWindows ? ['- **"Found settings\\emcc.properties.txt":** Windows hides the `.txt` ending, so the file is not read. Rename it to `emcc.properties`.'] : []),
   '',
 ].join(nl));
 
@@ -602,7 +747,8 @@ if (isWindows) {
 mkdirSync(join(root, 'releases'), { recursive: true });
 const zipFile = join(root, 'releases', `${name}.zip`);
 console.log(`\n==> zip: ${zipFile}`);
-const result = zipDirectory(stage, zipFile, name);
+// B3: on Linux the zip keeps each file's permissions, so start.sh, the scripts and the runtime stay executable.
+const result = zipDirectory(stage, zipFile, name, new Date(), linux ? { unixMode: (_, st) => st.mode } : {});
 console.log(`\nOK: ${result.files} files, ${(result.bytes / 1024 / 1024).toFixed(1)} MB`);
 if (ffmpeg) {
   // The LGPL's source, offline and next to the release (CR-0045 point 1): the exact tarball, the build script, BUILD.txt.

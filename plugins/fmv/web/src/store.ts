@@ -1,8 +1,16 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { parseStreams, type StreamInfo } from './model.ts';
+import { parseStreams, parseVehicleLinks, type StreamInfo, type VehicleLink } from './model.ts';
 
 /** How often the list is read while something shows it (brief section 6). */
 export const POLL_MILLISECONDS = 2000;
+
+/**
+ * What a list says once the server answered 401: the login has ended (Keycloak's back-channel logout, a
+ * disabled user), and only a new login, which loads the page again, helps. The list is not read again,
+ * so the console gets one 401, not one every 2 s (the ITA's M12 T7; the owner, 2026-12-21, in PCA-fmv's
+ * session). A window page needs none of this: the shell takes its view away when the login ends.
+ */
+export const LOGIN_ENDED = 'Your login has ended. Log in again.';
 
 /** A value that changes, for `useSyncExternalStore`. */
 export interface Store<T> {
@@ -32,7 +40,8 @@ export interface Switch {
 /**
  * The list `GET /streams` gives, read every 2 s while anything uses it (a panel on screen, an open
  * window), by one timer for the panel and the windows alike, and only while a link is configured:
- * without one the list is empty and nothing is asked. A failed read keeps the last list and says why.
+ * without one the list is empty and nothing is asked. A failed read keeps the last list and says why;
+ * after a 401 it is not read again ({@link LOGIN_ENDED}).
  */
 export function createStreamsStore(
   serverBase: string,
@@ -43,6 +52,7 @@ export function createStreamsStore(
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let reading = false;
+  let ended = false;
 
   const set = (next: StreamsState): void => {
     state = next;
@@ -58,6 +68,11 @@ export function createStreamsStore(
       // Only the emc2 server is reachable from the browser (ADR-0030); serverBase is /api/plugins/<id>/.
       const response = await fetchFn(`${serverBase}streams`);
       if (!configured.get()) return; // the last link went while the answer was on its way: the list stays empty
+      if (response.status === 401) {
+        end();
+        set({ streams: state.streams, error: LOGIN_ENDED });
+        return;
+      }
       if (!response.ok) {
         set({ streams: state.streams, error: `The server answered ${String(response.status)}` });
         return;
@@ -71,9 +86,98 @@ export function createStreamsStore(
   };
 
   const empty: StreamsState = { streams: [], error: null };
-  // Polls exactly while someone listens and a link is configured.
+  // Polls exactly while someone listens and a link is configured, until the login ends.
   const update = (): void => {
-    const poll = listeners.size > 0 && configured.get();
+    const poll = !ended && listeners.size > 0 && configured.get();
+    if (poll && timer === undefined) {
+      void read();
+      timer = setInterval(() => void read(), POLL_MILLISECONDS);
+    } else if (!poll && timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+    if (!configured.get() && state !== empty) set(empty);
+  };
+  const end = (): void => {
+    ended = true;
+    update();
+  };
+  configured.onChange(update);
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      update();
+      return () => {
+        listeners.delete(listener);
+        update();
+      };
+    },
+    get: () => state,
+  };
+}
+
+export interface VehicleLinksState {
+  /** `null` until the first answer. */
+  readonly links: readonly VehicleLink[] | null;
+  /** Why the last read failed, or `null`. */
+  readonly error: string | null;
+}
+
+/**
+ * The list `GET /vehicle-links` gives (M12's F5, function 66), read every 2 s while the panel shows it and,
+ * by the streams' rule, only while a link is configured: an idle panel then asks nothing, so its reads do
+ * not keep a login alive (the ITA's session.spec; the owner's AXQ A, 2026-12-22). A vehicle link needs no
+ * configured link, but without one the panel does not show it (the owner, 2026-12-22, in PCA-fmv's
+ * session); the status and the Monitor do. A failed read keeps the last list and says why; after a 401 it
+ * is not read again ({@link LOGIN_ENDED}).
+ */
+export function createVehicleLinksStore(
+  serverBase: string,
+  configured: Switch,
+  fetchFn: typeof fetch = (...a) => globalThis.fetch(...a),
+): Store<VehicleLinksState> {
+  let state: VehicleLinksState = { links: null, error: null };
+  const listeners = new Set<() => void>();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let reading = false;
+  let ended = false;
+
+  const set = (next: VehicleLinksState): void => {
+    state = next;
+    listeners.forEach((l) => {
+      l();
+    });
+  };
+
+  const read = async (): Promise<void> => {
+    if (reading) return;
+    reading = true;
+    try {
+      const response = await fetchFn(`${serverBase}vehicle-links`); // only the emc2 server (ADR-0030)
+      if (!configured.get()) return; // the last link went while the answer was on its way: the list stays empty
+      if (response.status === 401) {
+        ended = true; // never read again (LOGIN_ENDED)
+        update();
+        set({ links: state.links, error: LOGIN_ENDED });
+        return;
+      }
+      if (!response.ok) {
+        set({ links: state.links, error: `The server answered ${String(response.status)}` });
+        return;
+      }
+      set({ links: parseVehicleLinks(await response.json()), error: null });
+    } catch (e) {
+      set({ links: state.links, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      reading = false;
+    }
+  };
+
+  const empty: VehicleLinksState = { links: [], error: null };
+  // Polls exactly while someone listens and a link is configured, until the login ends.
+  const update = (): void => {
+    const poll = !ended && listeners.size > 0 && configured.get();
     if (poll && timer === undefined) {
       void read();
       timer = setInterval(() => void read(), POLL_MILLISECONDS);

@@ -1,8 +1,11 @@
 package dev.emcc.ecore;
 
+import dev.emcc.ecore.history.ThinningSettings;
+import dev.emcc.ecore.layers.LayerFileLimits;
 import dev.emcc.ecore.live.LiveGateway;
 import dev.emcc.ecore.monitor.OtlpExport;
 import dev.emcc.ecore.persistence.PictureStoreChoice;
+import dev.emcc.ecore.persistence.ReleaseMarker;
 import dev.emcc.ecore.plugin.ComputeHub;
 import dev.emcc.ecore.plugin.ConversionLimits;
 import dev.emcc.ecore.plugin.ListenerConfig;
@@ -14,6 +17,7 @@ import dev.emcc.ecore.runtime.RuntimeConfig;
 import dev.emcc.sdk.model.SecurityLabel;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,13 +59,18 @@ import org.jspecify.annotations.Nullable;
  *     the data folder's drive instead of the real ones ({@code emc2.dev.cache-free-bytes}, honoured only with the
  *     profile {@code dev}); null: the real free space
  * @param models the admin's 3D models folder (CR-0063; {@code emc2.models.directory}), read once at the start
+ * @param release the release that starts (ADR-0076, M12 C6), for {@code data/release.json} and the data folder's lock;
+ *     null writes no marker (tests)
+ * @param thinning thinning out old history (ADR-0073; {@code emc2.history.thinning.*}); it counts only with PostgreSQL
+ * @param layerFiles the layer files' limits (ADR-0074 point 9; {@code emc2.layer-files.*})
  */
 public record ECoreConfig(
     RuntimeConfig runtime, @Nullable Path dataDirectory, SecurityLabel defaultLabel, Clock clock, int compactEvery,
     @Nullable Path pluginsDirectory, int liveSessions, int liveMaxBudget, OwnerLimits pluginLimits, ListenerConfig listeners,
     Map<String, List<String>> classificationOrders, int maxChannelsPerPlugin, boolean allocationSampling, StreamLimits streams,
     ConversionLimits conversions, int computeCap, OtlpExport.@Nullable Settings otlp, PictureStoreChoice picture,
-    @Nullable Long cacheFreeBytes, ModelFolder.Choice models) {
+    @Nullable Long cacheFreeBytes, ModelFolder.Choice models, ReleaseMarker.@Nullable Release release, ThinningSettings thinning,
+    LayerFileLimits layerFiles) {
 
   public ECoreConfig {
     if (computeCap < 1) {
@@ -69,6 +78,8 @@ public record ECoreConfig(
     }
     Objects.requireNonNull(picture, "picture");
     Objects.requireNonNull(models, "models");
+    Objects.requireNonNull(thinning, "thinning");
+    Objects.requireNonNull(layerFiles, "layerFiles");
     if (cacheFreeBytes != null && cacheFreeBytes < 0) {
       throw new IllegalArgumentException("cacheFreeBytes must not be negative: " + cacheFreeBytes);
     }
@@ -100,137 +111,158 @@ public record ECoreConfig(
    * Default runtime, in-memory store, label NATO UNCLASSIFIED, system clock, compaction every 10 000
    * events, no plugins, at most 200 live sessions with a budget of at most 100 000, plugin caps of 10 000 outstanding asks and 1 000
    * active timers, NATO's order of classifications, 100 output channels per plugin, no allocation
-   * sampling, CR-0044's stream limits.
+   * sampling, CR-0044's stream limits, thinning with its defaults in the system's time zone.
    */
   public static ECoreConfig defaults() {
     return new ECoreConfig(
         RuntimeConfig.defaults(), null, SecurityLabel.of("NATO", "UNCLASSIFIED"), Clock.systemUTC(), 10_000, null,
         LiveGateway.DEFAULT_MAX_SESSIONS, LiveGateway.DEFAULT_MAX_BUDGET, PluginHost.DEFAULT_LIMITS, ListenerConfig.DEFAULT,
         PluginHost.DEFAULT_CLASSIFICATION_ORDERS, PluginHost.DEFAULT_MAX_CHANNELS, false, StreamLimits.DEFAULT, ConversionLimits.DEFAULT,
-        ComputeHub.defaultCap(), null, PictureStoreChoice.FILES, null, ModelFolder.Choice.NONE);
+        ComputeHub.defaultCap(), null, PictureStoreChoice.FILES, null, ModelFolder.Choice.NONE, null, ThinningSettings.defaults(ZoneId.systemDefault()), LayerFileLimits.DEFAULT);
   }
 
   public ECoreConfig runtime(RuntimeConfig newRuntime) {
     return new ECoreConfig(
         newRuntime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig dataDirectory(@Nullable Path directory) {
     return new ECoreConfig(
         runtime, directory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig defaultLabel(SecurityLabel label) {
     return new ECoreConfig(
         runtime, dataDirectory, label, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig clock(Clock newClock) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, newClock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig pluginsDirectory(@Nullable Path directory) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, directory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig liveSessions(int limit) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, limit, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig liveMaxBudget(int budget) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, budget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig pluginLimits(OwnerLimits limits) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        limits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        limits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig compactEvery(int events) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, events, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig listeners(ListenerConfig config) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, config, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, config, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig classificationOrders(Map<String, List<String>> orders) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, orders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, orders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig maxChannelsPerPlugin(int max) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, max, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, max, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig allocationSampling(boolean on) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, on, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, on, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig streams(StreamLimits limits) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, limits, conversions, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, limits, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig conversions(ConversionLimits settings) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, settings, computeCap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, settings, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   /** SDK 1.9.0 (ADR-0064 point 4): the cap on all plugins' compute tasks ({@code emc2.compute.max-threads}). */
   public ECoreConfig computeCap(int cap) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, cap, otlp, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, cap, otlp, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   /** M10 C6: the OTLP export ({@code emc2.telemetry.otlp.*}); null: off. */
   public ECoreConfig otlp(OtlpExport.@Nullable Settings settings) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, settings, picture, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, settings, picture, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   public ECoreConfig picture(PictureStoreChoice choice) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, choice, cacheFreeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, choice, cacheFreeBytes, models, release, thinning, layerFiles);
   }
 
   /** Development only (M11 C8): the free bytes the plugin cache sees on the data folder's drive; null: the real ones. */
   public ECoreConfig cacheFreeBytes(@Nullable Long freeBytes) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, freeBytes, models);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, freeBytes, models, release, thinning, layerFiles);
   }
 
   /** CR-0063: the admin's 3D models folder. */
   public ECoreConfig models(ModelFolder.Choice folder) {
     return new ECoreConfig(
         runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
-        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, folder);
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, folder, release, thinning, layerFiles);
+  }
+
+  /** ADR-0076 (M12 C6): the release that starts, for {@code data/release.json}; null writes no marker. */
+  public ECoreConfig release(ReleaseMarker.@Nullable Release starting) {
+    return new ECoreConfig(
+        runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, starting, thinning, layerFiles);
+  }
+
+  /** ADR-0073 (M12 C2): thinning out old history; it counts only with PostgreSQL. */
+  public ECoreConfig thinning(ThinningSettings settings) {
+    return new ECoreConfig(
+        runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, settings, layerFiles);
+  }
+
+  /** ADR-0074 (M12 C4): the layer files' limits. */
+  public ECoreConfig layerFiles(LayerFileLimits limits) {
+    return new ECoreConfig(
+        runtime, dataDirectory, defaultLabel, clock, compactEvery, pluginsDirectory, liveSessions, liveMaxBudget,
+        pluginLimits, listeners, classificationOrders, maxChannelsPerPlugin, allocationSampling, streams, conversions, computeCap, otlp, picture, cacheFreeBytes, models, release, thinning, limits);
   }
 }

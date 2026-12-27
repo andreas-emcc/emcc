@@ -31,6 +31,8 @@ import type { VesselGroup,
   GraphicCatalogEntry, GraphicImage, GraphicRendering,
 } from '../services.ts';
 import type { Unsubscribe } from '../events.ts';
+import { windowKeyProblem, windowMessageProblem, windowParamsProblem, windowViewProblem, type WindowInfo, type WindowOpenOptions, type WindowOpenResult, type Windows, type WindowView } from '../windows.ts';
+import type { JsonObject } from '../model.ts';
 import type { Panel, SetupShare, TopBarItem, WorkspaceInfo } from '../workspace.ts';
 import { EVERY_WORKSPACE, jsonBytes, MAX_SETUP_SHARE_BYTES, VIEW_WORKSPACE, workspaceOf } from '../workspace.ts';
 import type { MapAction, MenuTarget, ObjectAction, ScreenPoint } from '../actions.ts';
@@ -38,7 +40,7 @@ import { applicableMapActions, applicableObjectActions } from '../actions.ts';
 import type { LayerPage } from '../objects.ts';
 import { layerQueryOptions, MAX_FETCH_IDS, ObjectQueryError } from '../objects.ts';
 import { USER_DOCUMENT_LIMITS, USER_DOCUMENT_NAME, UserDocumentError } from '../userDocuments.ts';
-import { MAX_SELECTION, NotALineError, NotOnMapError, overlayProblem } from '../services.ts';
+import { HEIGHTS_MAX_POSITIONS, MAX_SELECTION, NotALineError, NotOnMapError, overlayProblem, type HeightService } from '../services.ts';
 import type { ThemeState, TokenName } from '../theme.ts';
 
 export interface LogRecord {
@@ -180,6 +182,28 @@ export interface FakeContext extends PluginContext {
    * the map view's moment, is a fake map view's own `switchWorkspace()`: call it first.
    */
   switchWorkspace(id: string): void;
+  /** SDK 1.14.0 (CR-0068 part 1): the window API. Always there on the fake. */
+  readonly windows: Windows;
+  /** SDK 1.14.0: the window views the plugin added and has not removed, in order. */
+  readonly windowViews: readonly WindowView[];
+  /** SDK 1.14.0: every `windows.open` that did not throw, in order, with its result. */
+  readonly windowOpens: readonly { readonly viewId: string; readonly options: WindowOpenOptions; readonly result: WindowOpenResult }[];
+  /**
+   * SDK 1.14.0: the result `windows.open` gives for `key` from now on: `'opened'`, `'focused'` or
+   * `'blocked'`; `null` restores the default. **The default:** `'opened'`, then `'focused'` while a
+   * window with that key is open (until {@link closeWindow}), as the shell finds an open window.
+   */
+  setWindowOpenResult(key: string, result: WindowOpenResult | null): void;
+  /** SDK 1.14.0: the user closes the window with `key`; its next `open` gives `'opened'` again by default. */
+  closeWindow(key: string): void;
+  /** SDK 1.14.0 (CR-0068 part 3): the layer id of every `ui.openLayerExport`, in order. */
+  readonly layerExportsOpened: readonly Uuid[];
+  /** SDK 1.14.0 (CR-0068 part 3): every `ui.openLayerImport`, in order, with the workspace shown then (where the import would go). */
+  readonly layerImportsOpened: readonly { readonly workspace: string }[];
+  /** SDK 1.14.0: every message the plugin posted with `windows.post`, in order. */
+  readonly windowPosts: readonly JsonValue[];
+  /** SDK 1.14.0: delivers `message` to the plugin's `windows.onMessage` listeners, as from the window `fromKey` (`null`: the main page). */
+  deliverWindowMessage(message: JsonValue, fromKey: string | null): void;
 }
 
 export interface FakeContextOptions {
@@ -254,6 +278,26 @@ export interface FakeContextOptions {
    * transport failure does.
    */
   readonly saveSettings?: (values: Settings) => SettingsSaveResult;
+  /**
+   * SDK 1.14.0 (CR-0068 part 1): makes the fake a window page: `ctx.windows.current` is this window
+   * (default: `null`, the main page). Render the view's component with {@link windowViewProps}.
+   */
+  readonly windowPage?: WindowInfo;
+}
+
+/**
+ * SDK 1.14.0: the props the shell gives a window view in the fake's window page
+ * (`FakeContextOptions.windowPage`); `setTitle` records into `titles`.
+ *
+ * @example
+ * const ctx = createFakeContext({ windowPage: { viewId: 'wall', key: 'wall', params: {} } });
+ * const props = windowViewProps(ctx);
+ * render(<Wall {...props} />);
+ */
+export function windowViewProps(ctx: FakeContext, titles: string[] = []): import('../windows.ts').WindowViewProps {
+  const current = ctx.windows.current;
+  if (current === null) throw new Error('the fake is not a window page: give FakeContextOptions.windowPage');
+  return { params: current.params, windowKey: current.key, setTitle: (title) => { titles.push(title); } };
 }
 
 /** View, as the shell lists it first. */
@@ -444,8 +488,71 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     logs.push({ level, message, args });
   };
 
+  // SDK 1.14.0 (CR-0068 part 3): the layer dialogs
+  const layerExportsOpened: Uuid[] = [];
+  const layerImportsOpened: { workspace: string }[] = [];
+  // SDK 1.14.0 (CR-0068 part 1): the window API
+  const windowViews: WindowView[] = [];
+  const windowOpens: { viewId: string; options: WindowOpenOptions; result: WindowOpenResult }[] = [];
+  const windowResults = new Map<string, WindowOpenResult>();
+  const openWindows = new Set<string>();
+  const windowPosts: JsonValue[] = [];
+  const windowListeners: ((message: JsonValue, from: { readonly key: string | null }) => void)[] = [];
+  if (options.windowPage !== undefined) {
+    const keyProblem = windowKeyProblem(options.windowPage.key) ?? windowParamsProblem(options.windowPage.params);
+    if (keyProblem !== null) throw new Error(keyProblem);
+  }
+  const currentWindow: WindowInfo | null = options.windowPage === undefined ? null : Object.freeze({ ...options.windowPage, params: Object.freeze({ ...options.windowPage.params }) as JsonObject });
+  const windows: Windows = {
+    addView(view) {
+      const problem = windowViewProblem(view, new Set(windowViews.map((v) => v.id)));
+      if (problem !== null) throw new Error(problem);
+      windowViews.push(view);
+      return () => {
+        const i = windowViews.indexOf(view);
+        if (i >= 0) windowViews.splice(i, 1);
+      };
+    },
+    open(viewId, openOptions) {
+      if (!windowViews.some((v) => v.id === viewId)) throw new Error(`no window view "${viewId}" of ${pluginId}`);
+      const problem = windowKeyProblem(openOptions.key) ?? windowParamsProblem(openOptions.params ?? {});
+      if (problem !== null) throw new Error(problem);
+      const result = windowResults.get(openOptions.key) ?? (openWindows.has(openOptions.key) ? 'focused' : 'opened');
+      if (result === 'opened') openWindows.add(openOptions.key);
+      windowOpens.push({ viewId, options: openOptions, result });
+      return Promise.resolve(result);
+    },
+    current: currentWindow,
+    post(message) {
+      const problem = windowMessageProblem(message);
+      if (problem !== null) throw new Error(problem);
+      windowPosts.push(message);
+    },
+    onMessage(listener) {
+      windowListeners.push(listener);
+      return () => {
+        const i = windowListeners.indexOf(listener);
+        if (i >= 0) windowListeners.splice(i, 1);
+      };
+    },
+  };
+
   const ctx: FakeContext = {
     pluginId,
+    windows,
+    windowViews,
+    windowOpens,
+    setWindowOpenResult(key, result) {
+      if (result === null) windowResults.delete(key);
+      else windowResults.set(key, result);
+    },
+    closeWindow(key) {
+      openWindows.delete(key);
+    },
+    windowPosts,
+    deliverWindowMessage(message, fromKey) {
+      for (const l of [...windowListeners]) l(message, { key: fromKey });
+    },
     log: { debug: log('debug'), info: log('info'), warn: log('warn'), error: log('error') },
     status: {
       set(state: PluginState, detail: string) {
@@ -557,7 +664,15 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
           if (settingsFields.get(field.name) === field) settingsFields.delete(field.name);
         };
       },
+      openLayerExport(layerId) {
+        layerExportsOpened.push(layerId);
+      },
+      openLayerImport() {
+        layerImportsOpened.push({ workspace: currentWorkspace.id });
+      },
     },
+    layerExportsOpened,
+    layerImportsOpened,
     notify(notification) {
       notifications.push(notification);
     },
@@ -1636,6 +1751,38 @@ export function createFakeSymbolService(): SymbolService & {
     modifierNames: ['uniqueDesignation', 'higherFormation', 'additionalInformation', 'direction', 'speed'],
     vesselGroups: () => FAKE_VESSEL_GROUPS,
     sensorReportSymbol: () => FAKE_SENSOR_REPORT_SYMBOL,
+  };
+}
+
+/**
+ * SDK 1.14.0 (CR-0068 part 5): a fake `emc2.heights` that answers from `heights`, a function of the
+ * position (longitude, latitude), as the service does: one entry per position, `null` where there
+ * is no data, the third number ignored; it rejects for none or more than
+ * {@link HEIGHTS_MAX_POSITIONS} positions. `calls` records each call's positions; `fail(true)` makes
+ * the next calls reject, as a failing endpoint does.
+ *
+ * @example
+ * ctx.provideAs(HEIGHTS, createFakeHeightService(([lon, lat]) => 100 + 10 * lat - lon));
+ */
+export function createFakeHeightService(heights: (position: readonly [number, number]) => number | null): HeightService & {
+  readonly calls: readonly (readonly Position[])[];
+  fail(failing: boolean): void;
+} {
+  const calls: (readonly Position[])[] = [];
+  let failing = false;
+  return {
+    calls,
+    fail(value) {
+      failing = value;
+    },
+    heightAt(positions) {
+      if (positions.length === 0 || positions.length > HEIGHTS_MAX_POSITIONS) {
+        return Promise.reject(new Error(`heightAt takes 1 to ${HEIGHTS_MAX_POSITIONS} positions, not ${positions.length}`));
+      }
+      calls.push([...positions]);
+      if (failing) return Promise.reject(new Error('the heights endpoint failed (fake)'));
+      return Promise.resolve(positions.map(([lon, lat]) => heights([lon, lat])));
+    },
   };
 }
 

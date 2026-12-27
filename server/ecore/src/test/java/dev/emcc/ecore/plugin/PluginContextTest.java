@@ -90,7 +90,7 @@ class PluginContextTest {
     PluginManifest manifest = PluginManifest.of(ID, "Test", "0.1.0", "^1.0.0", "general", List.of(), List.of(),
         List.of(), false, null, "dev.emcc.Test", null, settings);
     OutboundHttp noHttp = new PluginHttp(ID, PluginHttp.newClient(runtime), runtime);
-    pluginSettings.register(manifest, null);
+    pluginSettings.register(manifest, null, SettingsHook.NOT_CALLED);
     return new PluginContextImpl(manifest, runtime, loader, statuses, endpoints, noHttp, LABEL, PluginHost.DEFAULT_LIMITS,
         pluginSettings, List.of(DataType.general()), null, documents, listeners, connections, channels, classifications, List.of(), List.of(dev.emcc.sdk.Workspace.view()),
         List.of(SET), List.of(KIND), new PluginLocalFolders(ID, List.of(), () -> pluginSettings.current(ID), runtime, runtime.ioExecutor()),

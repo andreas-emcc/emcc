@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { settingsServices } from '../../testing/fakes.ts';
+import { clickWhenOn } from '../../testing/wait.ts';
 import { PluginSettingsView } from './PluginSettingsView.tsx';
 import type { JsonObject } from './schema.ts';
 
@@ -65,7 +66,7 @@ describe('a group\'s presets in the generated form (SDK 1.10.0, CR-0056 part 1)'
     fireEvent.change(preset(), { target: { value: 'low-bandwidth' } });
     expect(preset().value).toBe('low-bandwidth');
     expect(shown('Width')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await clickWhenOn(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }));
     await waitFor(() => { expect(saves).toEqual([{ name: 'cam', haze: 0.2, width: 640, rate: 10 }]); });
   });
 
@@ -97,7 +98,7 @@ describe('a group\'s presets in the generated form (SDK 1.10.0, CR-0056 part 1)'
     const refusal = Response.json({ problems: [{ path: '/rate', problem: 'must be at most 5' }] }, { status: 400 });
     show(SCHEMA, { width: 640, rate: 10 }, refusal);
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'cam' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await clickWhenOn(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }));
     expect(await screen.findByText('must be at most 5')).toBeTruthy();
     expect([shown('Width'), shown('Rate')]).toEqual([false, true]);
 
@@ -115,7 +116,7 @@ describe('a group\'s presets in the generated form (SDK 1.10.0, CR-0056 part 1)'
     const select = item.getByRole<HTMLSelectElement>('combobox', { name: 'Preset' });
     expect(select.value).toBe('hd');
     fireEvent.change(select, { target: { value: 'low-bandwidth' } });
-    fireEvent.click(item.getByRole('button', { name: 'Save item' }));
+    await clickWhenOn(item.getByRole<HTMLButtonElement>('button', { name: 'Save item' }));
     await waitFor(() => { expect(saves).toEqual([{ cameras: [{ name: 'north', width: 640, rate: 10 }] }]); });
   });
 });

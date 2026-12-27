@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import org.apache.commons.logging.Log;
@@ -150,6 +151,27 @@ public class SettingsFiles implements EnvironmentPostProcessor, Ordered {
     if (!overridden.isEmpty()) {
       log.warn(LOCAL + ": these keys are also in the settings files, whose values count: " + String.join(", ", overridden));
     }
+  }
+
+  /**
+   * The installation's settings files as the server reads them, in the same order, a later file winning: {@value #LOCAL},
+   * {@code settings/emcc.properties}, then {@code settings/credentials/*.properties}. Without the environment and the command
+   * line. The upgrade tool reads an old folder's settings with it (ADR-0076 point 2).
+   */
+  Map<String, Object> values() {
+    List<Path> files = new ArrayList<>();
+    files.add(emcc.resolve(LOCAL));
+    files.add(emcc.resolve(SETTINGS));
+    credentialFiles().stream().filter(f -> f.getFileName().toString().endsWith(".properties")).forEach(files::add);
+    Map<String, Object> values = new LinkedHashMap<>();
+    for (Path file : files) {
+      if (Files.isRegularFile(file) && load(file, file.getFileName().toString()) instanceof EnumerablePropertySource<?> e) {
+        for (String key : e.getPropertyNames()) {
+          values.put(key, Objects.requireNonNull(e.getProperty(key)));
+        }
+      }
+    }
+    return values;
   }
 
   /** The files in {@code settings/credentials/}, by name; none without the folder. */

@@ -53,9 +53,12 @@ class InstalledPluginIT {
       assertThat(entry.getClassLoader()).as("loaded from the installed jar").isSameAs(loader);
       Plugin plugin = (Plugin) entry.getConstructor().newInstance();
       var context = FakePluginContext.builder(Manifest.id()).settings(Manifest.settingDefaults()).build();
+      Manifest.declareKinds(context); // the manifest's channel kinds, as the host declares them
       plugin.init(context);
       plugin.start();
+      context.runUntilIdle(); // the workers' first messages: the channels offered, the status published
       assertThat(context.effectiveStatus().state()).isEqualTo(dev.emcc.sdk.PluginState.OK);
+      assertThat(context.channels().offered()).as("vehicle-video, offered at the start (M12 F5)").hasSize(1);
       plugin.stop();
     }
   }

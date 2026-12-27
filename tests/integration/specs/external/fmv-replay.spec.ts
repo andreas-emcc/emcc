@@ -488,26 +488,29 @@ test('MPEG-2 through ECore\'s conversion (T-211; CR-0044 E2, CR-0045): day-mpeg2
   }, { serverArgs: [`--emc2.conversions.ffmpeg=${FFMPEG}`] });
 });
 
-test('MPEG-2 without a converter (T-211: Failed(UNAVAILABLE)): the row is Not playable with "No converter installed" and Watch off, the status line says so, and the Monitor lists the conversion as FAILED with its reason', async ({}, testInfo) => {
+test('MPEG-2 without a converter (T-211: Failed(UNAVAILABLE)): the row is Not playable with "Converter unavailable:" and ECore\'s reason and Watch off, the status line says so, and the Monitor lists the conversion as FAILED with that reason', async ({}, testInfo) => {
   test.skip(mpeg2Skip !== null, mpeg2Skip ?? '');
   const missing = testInfo.outputPath('no-such-ffmpeg.exe');
+  // ECore's reason, as the Monitor's Converter tile gives it (PCA-fmv f2e97a3b1, owner AXM A; "No converter installed" until then).
+  const reason = `no converter: ${missing} is not there`;
+  const said = `Converter unavailable: ${reason}`;
   await withM0(testInfo, browser!, async ({ server, open }) => {
     await setLinks(server, [{ name: MPEG2_LINK, mode: 'udp', port: MPEG2_PORT }]);
     let row: Row | undefined;
-    await expect.poll(async () => (row = (await streams(server)).find((r) => r.name === MPEG2_LINK))?.message, { timeout: 30_000, message: 'the row says why' }).toBe('No converter installed');
+    await expect.poll(async () => (row = (await streams(server)).find((r) => r.name === MPEG2_LINK))?.message, { timeout: 30_000, message: 'the row says why' }).toBe(said);
     expect(row).toMatchObject({ format: 'MPEG-2 → H.264', state: 'not-playable', playable: false });
     testInfo.annotations.push({ type: 'GET /streams', description: JSON.stringify(row) });
-    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line: the state per link, the address in the link task details since 66b376b6 (2026-11-24)' }).toContain(`${MPEG2_LINK}: No converter installed`);
+    await expect.poll(async () => (await fmvMonitor(server)).detail, { timeout: 15_000, message: 'the status line: the state per link, the address in the link task details since 66b376b6 (2026-11-24)' }).toContain(`${MPEG2_LINK}: ${said}`);
     const monitor = await fmvMonitor(server);
     testInfo.annotations.push({ type: 'Monitor', description: JSON.stringify({ state: monitor.state, detail: monitor.detail, conversions: monitor.conversions }) });
     const failed = monitor.conversions.find((c) => c.state === 'FAILED');
     expect(failed, 'the failed conversion in the Monitor').toBeDefined();
-    expect(failed!.detail, 'with its reason').toBe(`UNAVAILABLE: no converter: ${missing} is not there`);
+    expect(failed!.detail, 'with its reason').toBe(`UNAVAILABLE: ${reason}`);
 
     const page = await open();
     const listed = page.getByRole('region', { name: 'FMV', exact: true }).last().getByRole('listbox', { name: 'FMV streams' }).getByRole('option').filter({ hasText: MPEG2_LINK });
     await expect(listed).toContainText('Not playable');
-    await expect(listed).toContainText('No converter installed');
+    await expect(listed).toContainText(said);
     await expect(listed.getByRole('button', { name: 'Watch' }), 'Watch off').toBeDisabled();
   }, { serverArgs: [`--emc2.conversions.ffmpeg=${missing}`] });
 });

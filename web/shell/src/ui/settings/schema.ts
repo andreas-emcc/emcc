@@ -36,8 +36,8 @@
  * it at all, as a whole. The note says the condition in words ({@link When.words}).
  */
 import {
-  fieldHint, fieldWidth, formSections, settingsConditionHolds, MAX_CONDITION_DEPTH, MAX_CONDITION_ENTRIES, MIN_CONDITION_ENTRIES,
-  type FieldWidth, type FormSection, type SettingsCondition, type SettingsSchema,
+  fieldHint, fieldWidth, formSections, positionShape, settingsConditionHolds, MAX_CONDITION_DEPTH, MAX_CONDITION_ENTRIES, MIN_CONDITION_ENTRIES,
+  type FieldWidth, type FormSection, type PositionShape, type SettingsCondition, type SettingsSchema,
 } from '@emc2/plugin-sdk';
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
@@ -88,6 +88,17 @@ export type Field =
   })
   | (Common & { readonly kind: 'layer'; readonly allowNew: boolean })
   | (Common & { readonly kind: 'layers'; readonly allowNew: boolean; readonly minItems?: number; readonly maxItems?: number })
+  /**
+   * SDK 1.14.0 (CR-0068 part 4; ADR-0075; M12 C5): marked `"x-emc2": {"kind": "position"}` on an object of
+   * `{longitude, latitude, height?}` numbers or an array of 2 or 3 numbers (`positionShape`); `PositionField.tsx`.
+   */
+  | (Common & {
+    readonly kind: 'position'; readonly shape: PositionShape;
+    /** The schema itself, for the SDK's `positionOf` and `positionValue` (its shape and ranges). */
+    readonly schema: SettingsSchema;
+    /** Whether the shape holds a height: an object's `height`, an array of up to three numbers. */
+    readonly height: boolean;
+  })
   | (Common & { readonly kind: 'json' });
 
 /** A picked layer as the settings hold it (the SDK's `LayerChoice`): an existing layer's id and name, or a new layer's name only. */
@@ -103,6 +114,26 @@ export const MAX_LAYER_NAME = 256;
 export function isLayerPick(value: unknown): value is LayerPick {
   return isObject(value) && typeof value.name === 'string' && (value.id === undefined || typeof value.id === 'string')
     && Object.keys(value).every((k) => k === 'id' || k === 'name');
+}
+
+/**
+ * The items' schema as an item's form shows it (CR-0047 F3), a top-level list's side form and a nested
+ * list's entries alike: without the property the list's `item.id` names, which is for the plugin, not
+ * for people. The form keeps its value, so a saved item's id goes back unchanged; a new nested item has
+ * none, and ECore fills it in.
+ */
+export function itemFormSchema(list: SettingsSchema): SettingsSchema | undefined {
+  const items = list.items;
+  const id = list['x-emc2']?.item?.id;
+  if (items === undefined || id === undefined || items.properties?.[id] === undefined) return items;
+  const properties = Object.fromEntries(Object.entries(items.properties).filter(([key]) => key !== id));
+  const required = Array.isArray(items.required) ? (items.required as unknown[]).filter((k) => k !== id) : undefined;
+  const ext = items['x-emc2'];
+  const groups = ext?.groups?.map((g) => ({ ...g, properties: g.properties.filter((k) => k !== id) }));
+  return {
+    ...items, properties, ...(required === undefined ? {} : { required }),
+    ...(ext === undefined || groups === undefined ? {} : { 'x-emc2': { ...ext, groups } }),
+  };
 }
 
 /** A list's `x-emc2.item.noun`, when it is a word. */
@@ -289,6 +320,11 @@ export function fieldOf(schema: unknown, label: string, unusable?: Unusable, pat
     ...optional('drawn', str(ext.field)),
   };
   if (!isObject(schema) || unsupported(s)) return { ...common, kind: 'json' };
+  const shape = ext.kind === 'position' ? positionShape(s) : null;
+  if (shape !== null) {
+    const height = shape === 'object' ? isObject(s.properties) && Object.hasOwn(s.properties, 'height') : s.maxItems === 3;
+    return { ...common, kind: 'position', shape, schema: s, height };
+  }
   if (Array.isArray(s.enum)) {
     return s.enum.every((o) => o === null || ['string', 'number', 'boolean'].includes(typeof o))
       ? { ...common, kind: 'choice', options: s.enum as Json[] }
@@ -328,7 +364,8 @@ export function fieldOf(schema: unknown, label: string, unusable?: Unusable, pat
         };
       }
       return {
-        ...common, kind: 'list', item: fieldOf(s.items, common.label, unusable, `${path}/items`),
+        // A nested list's entries hide the item id too (the UDA's find in MAVLink's vehicles)
+        ...common, kind: 'list', item: fieldOf(itemFormSchema(s), common.label, unusable, `${path}/items`),
         ...optional('noun', itemNoun(s)),
         ...optional('minItems', num(s.minItems)), ...optional('maxItems', num(s.maxItems)),
       };
@@ -379,6 +416,7 @@ export function emptyOf(field: Field): Json {
     case 'list': return [];
     case 'layer': return null; // none picked yet: a required one says so
     case 'layers': return [];
+    case 'position': return null; // none yet: a required one says so
     case 'json': return null;
   }
 }

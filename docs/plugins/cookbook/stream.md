@@ -37,7 +37,7 @@ if (video.write(Bytes.of(datagram), isRandomAccess(datagram)) == SendResult.DROP
 
 `startPoint` marks where a new viewer may start; for MPEG-TS, a packet with the random access indicator. Give each new viewer what it needs first with `video.header(bytes)`, e.g. the latest PAT and PMT. A chunk is at most 64 KiB, and a plugin has at most 32 streams open.
 
-For MPEG-2 video the browser cannot play, let ECore convert it to H.264 straight into the stream: `context.conversions().start(ConversionSpec.mpeg2ToH264(video), self, LinkMsg.Conversion::new)`, and the task writes to the `ConversionRef` instead. Show its `Waiting` and `Failed` events in your status ([streams.md](../reference/streams.md#conversions)).
+For MPEG-2 video the browser cannot play, let ECore convert it to H.264 straight into the stream: `context.conversions().start(ConversionSpec.mpeg2ToH264(video), self, TransportMsg.Conversion::new)` (with a record `Conversion(ConversionEvent event)` of your own in the template's `TransportMsg`), and the task writes to the `ConversionRef` instead. Show its `Waiting` and `Failed` events in your status ([streams.md](../reference/streams.md#conversions)).
 
 ### 2. Play it in the web part
 

@@ -39,6 +39,11 @@ export function labelOf(name: ModifierName): string {
   return LABELS[name] ?? name;
 }
 
+/** What one value of a list amplifier is called, for its row ("Distance 1") and its Add and Remove buttons. */
+export function valueNameOf(name: ModifierName): string {
+  return name === 'distances' ? 'Distance' : 'Azimuth';
+}
+
 /** What the user has typed: a text for a text amplifier, one text per value for a list. */
 export type AmplifierDrafts = { readonly [name in ModifierName]?: string | readonly string[] };
 
@@ -52,6 +57,9 @@ export interface AmplifierResult {
   /** True when every amplifier is valid and every required one is filled in. */
   readonly ok: boolean;
 }
+
+/** The problem of an empty required amplifier. It is not a fault: the field is not marked for it, the panel's text says it. */
+export const REQUIRED_PROBLEM = 'Required';
 
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)$/;
 
@@ -91,9 +99,19 @@ export function checkAmplifiers(entry: GraphicCatalogEntry, drafts: AmplifierDra
     }
   }
   for (const name of entry.requiredModifiers) {
-    if (modifiers[name] === undefined && problems[name] === undefined) problems[name] = 'Required';
+    if (modifiers[name] === undefined && problems[name] === undefined) problems[name] = REQUIRED_PROBLEM;
   }
   return { modifiers, problems, ok: Object.keys(problems).length === 0 };
+}
+
+/**
+ * What the Graphics panel says, in plain text beside the Place button, while the amplifiers keep the graphic from being
+ * placed (M12, owner ATF A): each amplifier with a problem, by its letter and name, and the problem, e.g.
+ * "Fill in before placing: AM Distances (metres): required". The button's tooltip keeps its older wording.
+ */
+export function missingText(problems: AmplifierProblems): string {
+  const parts = (Object.entries(problems) as [ModifierName, string][]).map(([name, problem]) => `${labelOf(name)}: ${problem === REQUIRED_PROBLEM ? 'required' : problem}`);
+  return `Fill in before placing: ${parts.join('; ')}`;
 }
 
 /** The input that stands for the amplifiers an object has (the edit panel's fields). */

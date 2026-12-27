@@ -11,7 +11,7 @@ import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
 import { withM0 } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
 import { freeUdpPort } from '../../lib/udp-peer.mjs';
-import { fmvSettings, installedBrowser, json, startTap, type AccessUnit, type State, type Tap } from '../../lib/uav';
+import { fmvSettings, installedBrowser, json, startTap, type AccessUnit, type State, type Tap, terrainGround } from '../../lib/uav';
 
 // M10 RC3, the models' softness per camera (owner AKT A, ALA; ADR-0067 point 5; uav-simulation's function 25 and fmv's
 // functions 39 and 41): a uav-simulation camera in Track an object mode, 4° wide, on a slow simulator platform at
@@ -151,9 +151,9 @@ test('a camera\'s model softness reaches fmv\'s pose while the camera runs: Stro
     const [outPort, nowhere] = [await freeUdpPort(), await freeUdpPort()];
     const tap: Tap = await startTap(outPort, nowhere);
     try {
+      await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
       const values = await fmvSettings(server, (v) => ({
         ...v,
-        terrainFolder: DTED,
         links: [{ name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort }],
       }));
       const outLink = (values.links as State[]).find((l) => l.name === OUT_LINK)!;
@@ -193,7 +193,7 @@ test('a camera\'s model softness reaches fmv\'s pose while the camera runs: Stro
       // The stream ran on through the changes: nothing restarted.
       const timed = tap.units.filter((u) => u.pts !== null);
       const ptsSteps = timed.slice(1).map((u, i) => u.pts! - timed[i].pts!);
-      testInfo.annotations.push({ type: 'the stream', description: `${tap.datagrams} datagrams, ${tap.continuityGaps - gapsBefore} continuity gaps while changing, ${tap.badDatagrams.length} bad datagrams, ${tap.sets.filter((s) => !s.checksumOk).length} ST 0601 checksum faults, largest PTS step ${(Math.max(...ptsSteps) / 90).toFixed(0)} ms` });
+      testInfo.annotations.push({ type: 'the stream', description: `${tap.datagrams} datagrams, ${tap.continuityGaps - gapsBefore} continuity gaps while changing, ${tap.badDatagrams.length} bad datagrams, ${tap.sets.filter((s) => !s.checksumOk).length} ST 0601 checksum faults, largest PTS step ${(Math.max(...ptsSteps) / 90).toFixed(0)} ms after picture ${ptsSteps.indexOf(Math.max(...ptsSteps)) + 1} of ${timed.length}` });
       for (const w of windows) {
         testInfo.annotations.push({ type: w.models ? `softness ${w.softness}` : 'models off', description: `${w.pictures} pictures; sharpest luma step in the frame's middle: median ${w.median}, range ${Math.min(...w.steps)} to ${Math.max(...w.steps)}` });
       }

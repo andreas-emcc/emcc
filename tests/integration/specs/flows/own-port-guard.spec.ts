@@ -12,7 +12,7 @@ import { pluginState, type Task } from '../../lib/udp-ports';
 //   - is refused: its connection task stays RESTARTING (it retries with its back-off), and the Monitor (GET /api/monitor,
 //     what the Monitor workspace shows) gives the reason, one of the guard's two texts: the usual case, the web server
 //     holds the port and the OS refuses the bind, "java.net.BindException: Address already in use: bind (emcc's own
-//     port: N)"; or, if the listener got the port, "port N is emcc's own port";
+//     port: N)" (on Linux without ": bind"); or, if the listener got the port, "port N is emcc's own port";
 //   - the log has a warning naming the plugin, the task and the port; the server keeps answering on its port;
 //   - the server starts again on the same port with the link still stored: it comes up healthy (a link's connection
 //     task now waits until the web server holds its ports), and the link is refused again.
@@ -38,9 +38,9 @@ async function task(server: OwnServer): Promise<Task | undefined> {
   return (await pluginState(server, 'gmti')).tasks.find((t) => t.name === LINK);
 }
 
-/** The guard's two reasons for `port` (owner AMK A; the CDA's wording). */
+/** The guard's two reasons for `port` (owner AMK A; the CDA's wording). Java says "Address already in use: bind" on Windows, "Address already in use" on Linux (T7). */
 function guardReason(port: number): RegExp {
-  return new RegExp(`Address already in use: bind \\(emcc's own port: ${port}\\)|port ${port} is emcc's own port`);
+  return new RegExp(`Address already in use(: bind)? \\(emcc's own port: ${port}\\)|port ${port} is emcc's own port`);
 }
 
 /** Waits until the link's task is RESTARTING with one of the guard's reasons; checks the log's warning; returns it. */

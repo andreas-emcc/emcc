@@ -2,6 +2,7 @@ import type { SettingsFieldProps } from '@emc2/plugin-sdk';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { settingsServices } from '../../testing/fakes.ts';
+import { clickWhenOn } from '../../testing/wait.ts';
 import type { SettingsFieldEntry } from '../store.ts';
 import { PluginSettingsView } from './PluginSettingsView.tsx';
 import type { JsonObject } from './schema.ts';
@@ -138,9 +139,8 @@ describe('a settings field the plugin draws (SDK 1.10.0, CR-0056 part 2)', () =>
     expect(screen.queryByRole('textbox', { name: 'Layer' }), 'not the generated input').toBeNull();
 
     fireEvent.change(within(group).getByRole('combobox', { name: 'WMS layer' }), { target: { value: 'rivers' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    // The save went past the shared 5 s in a loaded whole run (2026-12-08), as Forms.test.tsx's did
-    await waitFor(() => { expect(saves).toEqual([{ url: 'http://wms.test/wms', layer: 'rivers' }]); }, { timeout: 15_000 });
+    await clickWhenOn(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }));
+    await waitFor(() => { expect(saves).toEqual([{ url: 'http://wms.test/wms', layer: 'rivers' }]); });
   });
 
   it('draws the generated input without the component: another name, another plugin\'s, or none', async () => {
@@ -170,7 +170,7 @@ describe('a settings field the plugin draws (SDK 1.10.0, CR-0056 part 2)', () =>
     expect(item.getByText('From http://a.test/wms')).toBeTruthy();
     expect(seen.at(-1)?.siblings).toEqual({ url: 'http://a.test/wms' });
     fireEvent.change(item.getByRole('combobox', { name: 'WMS layer' }), { target: { value: 'rivers' } });
-    fireEvent.click(item.getByRole('button', { name: 'Save item' }));
+    await clickWhenOn(item.getByRole<HTMLButtonElement>('button', { name: 'Save item' }));
     await waitFor(() => { expect(saves).toEqual([{ sources: [{ url: 'http://a.test/wms', layer: 'rivers' }] }]); });
   });
 });

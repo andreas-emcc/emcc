@@ -15,8 +15,11 @@ import java.util.Objects;
  *     the size an input's sequence header claims, so a larger claim ends the conversion instead of taking gigabytes (SRA, M8)
  * @param restartSeconds the least time between two launches of a converter for one plugin's target stream ({@code
  *     restart-seconds}, default 10, 1 to 600; M9 C5, SRA's M9-S3): a start inside it waits
+ * @param openh264 whether the converter may use Cisco's OpenH264 library ({@code openh264}, default true; CR-0066 point 4b,
+ *     owner, in the CDA's session, 2026-12-20): off, the encoder {@code libopenh264} is not chosen, and the release's Linux
+ *     ffmpeg, which needs the library to start, is not run at all
  */
-public record ConversionLimits(int max, long inputQueueBytes, Path ffmpeg, long maxPixels, int restartSeconds) {
+public record ConversionLimits(int max, long inputQueueBytes, Path ffmpeg, long maxPixels, int restartSeconds, boolean openh264) {
 
   public static final int DEFAULT_RESTART_SECONDS = 10;
 
@@ -27,11 +30,16 @@ public record ConversionLimits(int max, long inputQueueBytes, Path ffmpeg, long 
   public static final long MAX_PIXELS = 35_000_000L;
 
   public static final ConversionLimits DEFAULT =
-      new ConversionLimits(2, 2L * 1024 * 1024, defaultFfmpeg(), DEFAULT_MAX_PIXELS, DEFAULT_RESTART_SECONDS);
+      new ConversionLimits(2, 2L * 1024 * 1024, defaultFfmpeg(), DEFAULT_MAX_PIXELS, DEFAULT_RESTART_SECONDS, true);
 
   /** With the default restart time. */
   public ConversionLimits(int max, long inputQueueBytes, Path ffmpeg, long maxPixels) {
     this(max, inputQueueBytes, ffmpeg, maxPixels, DEFAULT_RESTART_SECONDS);
+  }
+
+  /** With OpenH264 allowed. */
+  public ConversionLimits(int max, long inputQueueBytes, Path ffmpeg, long maxPixels, int restartSeconds) {
+    this(max, inputQueueBytes, ffmpeg, maxPixels, restartSeconds, true);
   }
 
   public ConversionLimits {

@@ -14,6 +14,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.InstantSource;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -25,6 +26,11 @@ import org.jspecify.annotations.Nullable;
  * and each controller has a writer and a reader of its own.
  */
 final class TcpLinkTask implements ConnectionTask<LinkInbox> {
+  /** A controller silent this long is gone (FW-2): five of QGroundControl's heartbeats, as the link's "heard". */
+  static final int READ_TIMEOUT_MILLIS = 5_000;
+  /** The acceptor's look at its inbox at each accept: the least a poll waits. */
+  private static final java.time.Duration GONE_WAIT = java.time.Duration.ofMillis(1);
+
 
   private final LinkConfig link;
   private final UUID session;
@@ -115,16 +121,25 @@ final class TcpLinkTask implements ConnectionTask<LinkInbox> {
       String reason = "the server socket was closed";
       int clients = 0;
       @Nullable ConnectionRef<LinkInbox> current = null;
+      @Nullable UUID currentRun = null;
       try {
         while (!task.stopping()) {
           Socket client = server.accept();
+          // The reader says here first that its controller went, before its writer closes the socket: a station that
+          // reconnects at once, while the old tasks are still ending, is then served, not refused as a second one.
+          for (LinkInbox item; current != null && (item = task.poll(GONE_WAIT)) != null; ) {
+            if (item instanceof LinkInbox.Closed closed && closed.run().equals(currentRun)) {
+              current = null;
+            }
+          }
           if (current != null && current.post(new LinkInbox.Probe()) != SendResult.CLOSED) {
             client.close();
             parent.count("dropped: second controller refused", 1);
             continue;
           }
           try {
-            current = start(task, client, "controller-" + (++clients));
+            currentRun = UUID.randomUUID();
+            current = start(task, client, "controller-" + (++clients), currentRun);
           } catch (IllegalStateException | IOException atTheCapOrFailed) {
             client.close();
             parent.count("dropped: second controller refused", 1);
@@ -139,13 +154,18 @@ final class TcpLinkTask implements ConnectionTask<LinkInbox> {
       }
     }
 
-    private ConnectionRef<LinkInbox> start(TaskContext<LinkInbox> task, Socket client, String name) throws IOException {
-      UUID clientRun = UUID.randomUUID();
+    private ConnectionRef<LinkInbox> start(TaskContext<LinkInbox> task, Socket client, String name, UUID clientRun) throws IOException {
       client.setTcpNoDelay(true);
+      // A controller that goes without a FIN or RST (a radio drop, a lost Wi-Fi) leaves the connection half open, and a
+      // second one is refused while it lasts (function 4). QGroundControl sends a heartbeat every second, so 5 s of
+      // silence ends it and frees the place for its reconnection (the external review's FW-2); keep-alive is the OS's own
+      // check on top.
+      client.setKeepAlive(true);
+      client.setSoTimeout(READ_TIMEOUT_MILLIS);
       ConnectionRef<LinkInbox> writer = task.startChild(ConnectionSpec.of(name, LinkInbox.class).inbox(10_000, dev.emcc.sdk.worker.Overflow.dropNewest()),
           () -> new ClientWriter(client, parent));
       try {
-        task.startChild(ConnectionSpec.of(name + "-reader", LinkInbox.class), () -> new ClientReader(client, writer, parent, clientRun, session, worker, key));
+        task.startChild(ConnectionSpec.of(name + "-reader", LinkInbox.class), () -> new ClientReader(client, writer, parent, task.self(), clientRun, session, worker, key));
       } catch (IllegalStateException atTheCap) {
         writer.stop();
         throw atTheCap;
@@ -193,17 +213,19 @@ final class TcpLinkTask implements ConnectionTask<LinkInbox> {
     private final Socket socket;
     private final ConnectionRef<LinkInbox> writer;
     private final ConnectionRef<LinkInbox> link;
+    private final ConnectionRef<LinkInbox> acceptor;
     private final UUID run;
     private final UUID session;
     private final WorkerRef<LinkMsg> worker;
     private final @Nullable String key;
 
-    ClientReader(Socket socket, ConnectionRef<LinkInbox> writer, ConnectionRef<LinkInbox> link, UUID run, UUID session, WorkerRef<LinkMsg> worker,
-        @Nullable String key) {
+    ClientReader(Socket socket, ConnectionRef<LinkInbox> writer, ConnectionRef<LinkInbox> link, ConnectionRef<LinkInbox> acceptor, UUID run,
+        UUID session, WorkerRef<LinkMsg> worker, @Nullable String key) {
       this.key = key;
       this.socket = socket;
       this.writer = writer;
       this.link = link;
+      this.acceptor = acceptor;
       this.run = run;
       this.session = session;
       this.worker = worker;
@@ -220,10 +242,13 @@ final class TcpLinkTask implements ConnectionTask<LinkInbox> {
         for (int n; !task.stopping() && (n = in.read(chunk)) >= 0; ) {
           receiver.stream(chunk, n);
         }
+      } catch (SocketTimeoutException e) {
+        reason = "nothing heard from the controller for " + READ_TIMEOUT_MILLIS / 1000 + " s";
       } catch (IOException e) {
         reason = UdpLinkTask.reason(e);
       } finally {
         if (!task.stopping()) {
+          acceptor.post(new LinkInbox.Closed(run, reason)); // first: the writer's close is what the controller sees
           writer.post(new LinkInbox.Closed(run, reason));
           link.post(new LinkInbox.Closed(run, reason));
         }

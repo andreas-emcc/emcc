@@ -152,6 +152,12 @@ class MonitorTest {
   void theStoreCountsFollowEveryChangeWithoutAskingTheStore() {
     try (ECore core = new ECore(ECoreConfig.defaults().dataDirectory(data))) {
       core.start();
+      // The start's own change (the seeded layer) is counted first: counted late, it would pass for this test's change.
+      long deadline = System.nanoTime() + Probe.WAIT.toNanos();
+      while (storeProcessed(core.monitor().snapshot()) < 1) {
+        assertThat(System.nanoTime() - deadline).as("the store's worker did not count the start's change").isNegative();
+        LockSupport.parkNanos(1_000_000);
+      }
       long processed = storeProcessed(core.monitor().snapshot());
 
       LayerContent content = new LayerContent("Second", 1, true, ECoreConfig.defaults().defaultLabel(), Extensions.empty());
@@ -159,10 +165,17 @@ class MonitorTest {
       core.objectStore().send(new StoreMsg.Apply(ChangeRequest.create(UUID.randomUUID(), UUID.randomUUID(), content, ECore.CORE), Requester.NO_USER, reply));
       assertThat(reply.await(Duration.ofSeconds(10))).isInstanceOf(ChangeOutcome.Applied.class);
 
+      // The store sets its counts before it answers: they are there with the answer.
       MonitorSnapshot s = core.monitor().snapshot();
       assertThat(s.core().layers()).isEqualTo(2);
       assertThat(s.core().sequenceNo()).isEqualTo(2);
-      assertThat(storeProcessed(s)).isGreaterThan(processed);
+      // Its worker counts a message as processed when the handler has returned, and the handler answers inside: the
+      // answer can be here before that count (a loaded whole run, 2026-12). So the count is waited for, not read at once.
+      deadline = System.nanoTime() + Probe.WAIT.toNanos();
+      while (storeProcessed(core.monitor().snapshot()) <= processed) {
+        assertThat(System.nanoTime() - deadline).as("the store's worker did not count the change as processed").isNegative();
+        LockSupport.parkNanos(1_000_000);
+      }
     }
   }
 

@@ -15,7 +15,7 @@ A graphic is drawn by the map from its points. You click the points, and the map
    - The button **All graphics** at the end of the short list, with the number of graphics, adds every graphic that the symbol set has, in folders, for example "Control Measure › Maneuver Lines (22)". The folders are closed at first, so the list stays short: click a folder's heading to open it. While you search, the folders that hold a match are open.
 3. Fill in what the graphic needs. When you have chosen a graphic, the panel shows, under the tiles:
    - **How many points it has, and what each point is**, in the order you click them. For example, for a phase line: "2 or more points, in this order: 1 to n: a point of the line".
-   - **Its amplifiers**, the texts and numbers that belong to the graphic, each with its APP-6 letter, for example "T Unique designation 1". A graphic with required amplifiers, such as a range fan with its distances, cannot be placed until you have filled them in.
+   - **Its amplifiers**, the texts and numbers that belong to the graphic, each with its APP-6 letter, for example "T Unique designation 1". A required amplifier says **(required)** in its label. A graphic with required amplifiers, such as a range fan with its distances, cannot be placed until you have filled them in: see [When a graphic cannot be placed yet](#when-a-graphic-cannot-be-placed-yet).
    - **Name**, the text shown with the graphic.
 
 ![The whole set of graphics, in folders](images/graphics-all.png "The short list ends with the button All graphics. Under it are the folders of the whole set, closed at first.")
@@ -86,3 +86,23 @@ Graphics are drawn in the order of their layer: within one layer, shapes first, 
 - A graphic in a locked layer opens in Edit graphic read only.
 
 The standard and the identity that a new graphic starts with are set by an administrator: see [Draw tactical graphics](05-13-draw-tactical.md). A new graphic always has the data type General: a graphic that was made with another type before keeps it, and you cannot change it.
+
+## When a graphic cannot be placed yet
+
+The panel says **why** in words, so that you do not have to hover over the button. The same line stands in two places: under the **Place graphic** button at the top of the panel, and in the foot of the panel beside the button at the bottom. It says one of these:
+
+| The line says | Why |
+|---|---|
+| Choose a graphic first | No tile is chosen |
+| Fill in before placing: AM Distances (metres): required | A required amplifier is empty, or a value is not valid. Each such amplifier is named with its APP-6 letter and name, and with what is wrong: "required", or for example "At most 128 characters" |
+| The hint of a locked layer, of no active layer, or "You may not edit objects" | See [When you cannot place or edit](#when-you-cannot-place-or-edit). A panel that you may not use says only this |
+
+![A range fan chosen, with its distance empty](images/graphics-required.png "A graphic that needs a distance: the label says (required), and the foot says what to fill in.")
+
+**Place graphic stays pressable** while only required amplifiers are empty. Press it, and the panel marks every empty required amplifier in red, with the word "Required" under it, and places nothing. A field is also marked when you leave it empty. Until then its label says "(required)" and is not red, so a graphic that you have only just chosen does not look wrong. Choosing another graphic, and the next graphic after a placing, start unmarked again.
+
+![The empty distance marked after Place graphic was pressed](images/graphics-required-marked.png "After Place graphic was pressed: the empty field is marked, and nothing is placed.")
+
+When the last required amplifier is filled in, the line goes, the marks go and Place graphic starts the tool as before. A value that is not valid, for example a distance above 20 000 000 metres, is marked at once.
+
+*Tried on a development build of M12:* the Range fan, Circular, with no distance: the line at the top and in the foot, the unmarked label, the mark after Place graphic, and that nothing was placed. *Not tried:* the same in the **Edit graphic** panel, which the plugin's notes say marks an empty required amplifier in the same way and refuses to save it.

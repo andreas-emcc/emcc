@@ -39,7 +39,7 @@ class GeoTiffFieldTest {
 
   /** What ECore answers for a file of the folder: the fake folders decode with the SDK's reader (a window for a region, else the info). */
   private GeoTiffResult read(String file, @Nullable GeoTiffRegion region) {
-    var ctx = FakePluginContext.builder("terrain").folder("heights", folder).build();
+    var ctx = FakePluginContext.builder("terrain").serverServices(Manifest.serverServices()).folder("heights", folder).build();
     var got = new ArrayList<GeoTiffResult>();
     var worker = ctx.workers().spawn(WorkerSpec.of("reader", Got.class, () -> (m, c) -> got.add(m.result())));
     if (region == null) {

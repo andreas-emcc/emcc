@@ -33,6 +33,7 @@ import {
   Radio, Route, Satellite, Server, Shapes, Ship, Swords, Target, Truck, Users, Video, Waves, Waypoints, Wind,
 } from 'lucide-react';
 import type { IconComponent } from './workspace.ts';
+import { positionShape } from './position.ts';
 
 /** A condition on one sibling's value (`enabledWhen`, `visibleWhen`; data model 1.3.0 and 1.5.0): it holds when the sibling's value is in `in`. */
 export interface SettingsLeafCondition {
@@ -145,9 +146,11 @@ export interface SettingsAnnotation {
   /**
    * 1.2.0 a layer picker; 1.6.0 a colour picker; 1.9.0 (CR-0048 point 1.3, ADR-0062) a TLS
    * credential's name, on a string without `enum` or `pattern`: the form lists the names ECore has,
-   * and empty means the link's name.
+   * and empty means the link's name. 1.14.0 (CR-0068 part 4; ADR-0075) a position, on an object of
+   * `{longitude, latitude, height?}` numbers or an array of 2 or 3 numbers (`positionShape`): the
+   * form draws one coordinates field.
    */
-  readonly kind?: 'layer' | 'colour' | 'tls-credential';
+  readonly kind?: 'layer' | 'colour' | 'tls-credential' | 'position';
   /** The layer picker's "New layer" (1.2.0). */
   readonly allowNew?: boolean;
   /** 1.3.0. A false condition greys the field and makes it read only; the value is kept (`visibleWhen` hides). */
@@ -773,7 +776,10 @@ function annotationProblem(value: unknown, schema: Record<string, unknown>, sibl
   if (!isRecord(value)) return 'is not an object';
   const unknown = Object.keys(value).find((k) => !KEYS.has(k));
   if (unknown !== undefined) return `has the unknown key ${unknown}`;
-  if (value.kind !== undefined && value.kind !== 'layer' && value.kind !== 'colour' && value.kind !== 'tls-credential') return 'kind is not layer, colour or tls-credential';
+  if (value.kind !== undefined && value.kind !== 'layer' && value.kind !== 'colour' && value.kind !== 'tls-credential' && value.kind !== 'position') return 'kind is not layer, colour, tls-credential or position';
+  if (value.kind === 'position' && positionShape(schema as SettingsSchema) === null) {
+    return 'kind position is not on an object of {longitude, latitude, height?} numbers or an array of 2 or 3 numbers';
+  }
   if (value.kind === 'tls-credential') {
     const types = typeOf(schema as SettingsSchema).filter((t) => t !== 'null');
     if (types.length !== 1 || types[0] !== 'string') return 'kind tls-credential is on a field that is not a string';

@@ -108,7 +108,7 @@ The log also says it at every start, once for each credential: *TLS credential o
 
 *No converter at (the path of the file): every conversion fails as unavailable (emc2.conversions.ffmpeg)*
 
-The FMV plugin and the UAV simulation then say *No converter installed* or *No encoder installed* where a stream or a camera needs it. Everything else works. See [Java and ffmpeg](02-04-java-ffmpeg.md).
+The FMV plugin and the UAV simulation then say *Converter unavailable: …* or *No encoder installed* where a stream or a camera needs it. Everything else works. The Monitor's card **Converter** says *Unavailable* with the same reason. On Linux the reason may be Cisco's library instead of a missing file: *turned off*, *not installed: run install-openh264.sh* or *its SHA-256 differs*. See [Java and ffmpeg](02-04-java-ffmpeg.md).
 
 *How it was provoked:* `emc2.conversions.ffmpeg` set to a file that does not exist. The log's warning was seen; the states of FMV and of a camera were not provoked here, and their texts are those of the User Manual's chapters on FMV and the camera.
 

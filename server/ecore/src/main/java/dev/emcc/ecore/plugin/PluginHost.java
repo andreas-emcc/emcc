@@ -262,6 +262,8 @@ public final class PluginHost {
   private final ConversionHub conversions;
   /** SDK 1.9.0 (ADR-0064 point 4): the cap on all plugins' compute tasks. */
   private final ComputeHub computeHub;
+  /** SDK 1.14.0 (CR-0067 part 5, ADR-0071): the server services between plugins: one hub, shared by the plugins. */
+  private final ServiceHub serverServices;
   /** ECore's model library (SDK 1.11.0, CR-0059 part 1): every plugin's and compute task's {@code models()}. */
   private final ModelLibrary models;
   private final Configuration configuration;
@@ -356,6 +358,7 @@ public final class PluginHost {
     this.declaredFieldChecks = services.declaredFields();
     this.workspaceRules = services.workspaces();
     this.settings = new PluginSettings(runtime, services.configuration(), json);
+    settings.onChange((pluginId, values) -> statuses.settingsSaved(pluginId)); // CR-0069: a failed hook shows until a save
     this.objectStore = services.objectStore();
     this.feed = objectStore == null ? null : new StoreFeed(runtime, objectStore);
     this.documents = PluginDocuments.startWorker(runtime, services.documents());
@@ -368,6 +371,8 @@ public final class PluginHost {
     this.streams = new StreamHub(runtime, services.streams());
     this.conversions = new ConversionHub(runtime, services.conversions());
     this.computeHub = new ComputeHub(services.computeCap());
+    this.serverServices = new ServiceHub(runtime, java.time.Clock.systemUTC());
+    statuses.also(serverServices); // SQ2 A: it hears of its providers' workers' restarts
     this.models = services.models();
     this.configuration = services.configuration();
     this.budget = budget;
@@ -1041,7 +1046,7 @@ public final class PluginHost {
   public List<PluginInfo> plugins() {
     List<PluginInfo> infos = new ArrayList<>();
     for (Entry e : entries) {
-      infos.add(new PluginInfo(e.id, e.directory, e.manifest, e.active, statuses.of(e.id)));
+      infos.add(new PluginInfo(e.id, e.directory, e.manifest, e.active, statusOf(e)));
     }
     infos.sort((a, b) -> Boolean.compare(b.active(), a.active())); // stable: keeps the start order
     return List.copyOf(infos);
@@ -1066,6 +1071,7 @@ public final class PluginHost {
       }
     }
     StartOrder order = StartOrder.of(candidates);
+    fixServerServices(candidates);
     for (PluginManifest m : candidates) {
       String reason = order.rejected().get(m.id());
       if (reason != null) {
@@ -1261,38 +1267,41 @@ public final class PluginHost {
     return null;
   }
 
-  /** The SDK v1 checks of one manifest; returns the reason it is refused, or null. */
-  private @Nullable String checkV1(PluginManifest m) {
+  /** The SDK v1 checks of one manifest: the reason it is refused, or null; and its compiled settings schema, if it has one. */
+  record Checked(@Nullable String reason, @Nullable SettingsSchema schema) {}
+
+  /** The SDK v1 checks of one manifest; ECore's own state is not touched (ADR-0076's dry run calls it too). */
+  static Checked checkV1(PluginManifest m, ModelJson json) {
     String workspaceProblem = workspaceProblem(m);
     if (workspaceProblem != null) {
-      return workspaceProblem;
+      return new Checked(workspaceProblem, null);
     }
     Set<String> ids = new HashSet<>();
     for (PluginManifest.DeclaredDataType t : m.dataTypes()) {
       if (!t.id().startsWith(m.id() + ".")) {
-        return "the data type " + t.id() + " must start with the plugin's id: " + m.id() + ".";
+        return new Checked("the data type " + t.id() + " must start with the plugin's id: " + m.id() + ".", null);
       }
       if (!ids.add(t.id())) {
-        return "the data type " + t.id() + " is declared twice";
+        return new Checked("the data type " + t.id() + " is declared twice", null);
       }
     }
     Set<String> fieldNames = new HashSet<>();
     for (DeclaredField f : m.fields()) {
       if (!fieldNames.add(f.name())) {
-        return "the field " + f.name() + " is declared twice";
+        return new Checked("the field " + f.name() + " is declared twice", null);
       }
     }
     String setsAndKinds = setsAndKindsProblem(m);
     if (setsAndKinds != null) {
-      return setsAndKinds;
+      return new Checked(setsAndKinds, null);
     }
     String dataTypeSets = dataTypeSetsProblem(m);
     if (dataTypeSets != null) {
-      return dataTypeSets;
+      return new Checked(dataTypeSets, null);
     }
     String palettes = palettesProblem(m);
     if (palettes != null) {
-      return palettes;
+      return new Checked(palettes, null);
     }
     SettingsSchema schema = null;
     JsonNode tree = m.settingsSchema();
@@ -1300,28 +1309,30 @@ public final class PluginHost {
       try {
         schema = SettingsSchema.compile(m.id(), tree);
       } catch (IllegalArgumentException e) {
-        return e.getMessage();
+        return new Checked(e.getMessage(), null);
       }
       // CR-0047 F2: ECore fills in the items' ids before it validates, for the defaults as for any settings
       List<Problem> problems = schema.validate(SettingsItemIds.fill(tree, m.settings(), true).values(), json);
       if (!problems.isEmpty()) {
-        return "the settings defaults do not match the settings schema: " + problems.stream().limit(3)
-            .map(p -> (p.path().isEmpty() ? "" : p.path() + ": ") + p.problem()).collect(Collectors.joining("; "));
+        return new Checked("the settings defaults do not match the settings schema: " + problems.stream().limit(3)
+            .map(p -> (p.path().isEmpty() ? "" : p.path() + ": ") + p.problem()).collect(Collectors.joining("; ")), null);
       }
-      schemas.put(m.id(), schema);
     }
     String folders = folderProblem(m, schema);
     if (folders != null) {
-      return folders;
+      return new Checked(folders, null);
     }
     PluginManifest.Network network = m.network();
     if (network != null) {
       if (schema == null) {
-        return "network endpoints are taken from the settings, but the plugin has no settings";
+        return new Checked("network endpoints are taken from the settings, but the plugin has no settings", null);
       }
-      return schema.checkEndpoints(network.endpoints());
+      String endpoints = schema.checkEndpoints(network.endpoints());
+      if (endpoints != null) {
+        return new Checked(endpoints, null);
+      }
     }
-    return null;
+    return new Checked(null, schema);
   }
 
   private List<Path> folders() {
@@ -1340,24 +1351,45 @@ public final class PluginHost {
 
   /** The folder's valid manifest, or null after disabling the folder with the reason. */
   private @Nullable PluginManifest readManifest(Path folder) {
+    Read read = readFolder(folder, json);
+    if (read.reason() != null) {
+      disable(add(read.name(), read.manifest()), read.reason());
+      return null;
+    }
+    PluginManifest manifest = Objects.requireNonNull(read.manifest());
+    if (read.schema() != null) {
+      schemas.put(manifest.id(), read.schema());
+    }
+    return manifest;
+  }
+
+  /**
+   * One plugin folder as ECore reads it at start: its name, its manifest if it could be read, its compiled settings schema,
+   * and the reason ECore refuses it, null if none.
+   */
+  public record Read(String name, @Nullable PluginManifest manifest, @Nullable SettingsSchema schema, @Nullable String reason) {}
+
+  /**
+   * Reads and checks one plugin folder exactly as the start does, and touches nothing: no plugin code runs, nothing is
+   * registered. The start uses it, and so does the upgrade tool's dry run (ADR-0076 point 2), against the new release's SDK.
+   */
+  public static Read readFolder(Path folder, ModelJson json) {
     String name = folder.getFileName().toString();
     Path file = folder.resolve(PluginManifest.FILE);
     if (!Files.isRegularFile(file)) {
-      disable(add(name, null), "no " + PluginManifest.FILE);
-      return null;
+      return new Read(name, null, null, "no " + PluginManifest.FILE);
     }
     PluginManifest manifest;
     try {
       manifest = PluginManifest.read(file, json);
     } catch (InvalidDocumentException e) {
-      disable(add(name, null), "invalid " + PluginManifest.FILE + ": " + e.problems().stream()
+      return new Read(name, null, null, "invalid " + PluginManifest.FILE + ": " + e.problems().stream()
           .limit(5).map(p -> (p.path().isEmpty() ? "" : p.path() + ": ") + p.problem()).collect(Collectors.joining("; ")));
-      return null;
     } catch (UncheckedIOException e) {
-      disable(add(name, null), "cannot read " + PluginManifest.FILE + ": " + e.getCause().getMessage());
-      return null;
+      return new Read(name, null, null, "cannot read " + PluginManifest.FILE + ": " + e.getCause().getMessage());
     }
-    String reason = null;
+    String reason;
+    SettingsSchema schema = null;
     if (!manifest.id().equals(name)) {
       reason = "the folder name differs from the plugin id " + manifest.id();
     } else if (manifest.id().equals("core") || manifest.id().startsWith("core-")) {
@@ -1365,13 +1397,55 @@ public final class PluginHost {
     } else if (!SdkVersions.compatible(manifest.sdkVersion(), SdkVersions.SDK_VERSION)) {
       reason = "needs SDK " + manifest.sdkVersion() + ", but ECore implements " + SdkVersions.SDK_VERSION;
     } else {
-      reason = checkV1(manifest);
+      Checked checked = checkV1(manifest, json);
+      reason = checked.reason();
+      schema = checked.schema();
     }
-    if (reason != null) {
-      disable(add(name, manifest), reason);
-      return null;
+    return new Read(name, manifest, reason == null ? schema : null, reason);
+  }
+
+  /**
+   * SDK 1.14.0: the server services' declarations, of every readable manifest whose folder carries its
+   * id, those left out included: their services are installed but not running (CR-0067 part 5).
+   */
+  private void fixServerServices(List<PluginManifest> candidates) {
+    List<PluginManifest> known = new ArrayList<>(candidates);
+    for (Entry e : entries) {
+      PluginManifest m = e.manifest;
+      if (m != null && m.id().equals(e.id) && !candidates.contains(m)) {
+        known.add(m);
+      }
     }
-    return manifest;
+    serverServices.fix(known);
+  }
+
+  /** SDK 1.14.0: the server services between plugins (ADR-0071), for the plugins' contexts and the tests. */
+  ServiceHub serverServices() {
+    return serverServices;
+  }
+
+  /** SDK 1.14.0 (ADR-0071 point 9): every installed or used server service, for the Monitor. */
+  public List<ServiceHub.ServiceStatus> serverServiceStatuses() {
+    return serverServices.statuses();
+  }
+
+  /**
+   * A plugin's status as shown: the board's, and for a running plugin its unmet server service uses
+   * (CR-0067 part 5: {@code <service>: not installed}, {@code <service>: version <v> outside <range>}
+   * or {@code <service>: not running}), which do not change its state: a use is soft.
+   */
+  private PluginStatus statusOf(Entry e) {
+    PluginStatus status = statuses.of(e.id);
+    if (!e.active) {
+      return status;
+    }
+    List<String> unmet = serverServices.unmet(e.id);
+    if (unmet.isEmpty()) {
+      return status;
+    }
+    String detail = (status.detail().isEmpty() ? "" : status.detail() + "; ") + String.join("; ", unmet);
+    return new PluginStatus(status.state(),
+        detail.length() <= PluginStatus.MAX_DETAIL ? detail : detail.substring(0, PluginStatus.MAX_DETAIL - 1) + "…");
   }
 
   private Entry add(String id, @Nullable PluginManifest manifest) {
@@ -1389,14 +1463,31 @@ public final class PluginHost {
 
   /** Starts one plugin; returns null on success, otherwise the reason (everything is cleaned up). */
   private @Nullable String start(Entry entry, PluginManifest m) {
-    settings.register(m, schemas.get(m.id()));
     String entryClass = m.entryClass();
     if (entryClass == null) {
+      settings.register(m, schemas.get(m.id()), SettingsHook.NOT_CALLED); // no entry class, so no hook (CR-0069)
       entry.active = true;
       running.add(entry);
       LOG.info("Plugin {} {} has no server part (web only)", m.id(), m.version());
       return null;
     }
+    boolean[] registered = {false};
+    try {
+      return startServerPart(entry, m, entryClass, registered);
+    } finally {
+      if (!registered[0]) { // refused or failed before its entry class was made: as before, and the hook waits
+        settings.register(m, schemas.get(m.id()), SettingsHook.NOT_REACHED);
+      }
+    }
+  }
+
+  /**
+   * The start of a plugin's server part. CR-0069 part 4 (QH2 A): after its entry class is made and before {@code init},
+   * on the same lifecycle thread and with the same budget, its settings hook is called when due, and its settings are
+   * registered with the outcome ({@code registered[0]} says so). A hook that never returns holds that thread, so the
+   * {@code init} queued behind it then fails the start.
+   */
+  private @Nullable String startServerPart(Entry entry, PluginManifest m, String entryClass, boolean[] registered) {
     List<Path> jars = PluginClassLoader.jarsIn(entry.directory.resolve("server"));
     if (jars.isEmpty()) {
       return "no jar in " + entry.directory.resolve("server");
@@ -1428,7 +1519,7 @@ public final class PluginHost {
         limits, settings, dataTypes, store(m.id()), new PluginDocuments(m.id(), runtime.owner(m.id()), runtime, documents), listeners,
         new PluginConnections(m.id(), runtime, entry.tasks, listenerConfig), entry.channels, classifications, declaredFields,
         workspaces, fieldSets, relationKinds, folders, entry.streams, entry.conversions, computes,
-        new PluginCaches(m.id(), runtime.owner(m.id()), runtime, cache));
+        new PluginCaches(m.id(), runtime.owner(m.id()), runtime, cache), serverServices);
     entry.context = context;
     entry.lifecycle = runtime.owner(lifecycleOwner(m.id())).spawn(
         WorkerOptions.<Call>of("lifecycle", LifecycleHandler::new).mailbox(4, Overflow.DROP_NEWEST).budget(budget)
@@ -1446,13 +1537,29 @@ public final class PluginHost {
         return;
       }
       entry.serverCapabilities = Set.copyOf(Capability.implementedBy(type));
-      Plugin plugin = (Plugin) type.getConstructor().newInstance();
-      entry.plugin.set(plugin);
-      plugin.init(context);
+      entry.plugin.set((Plugin) type.getConstructor().newInstance());
     });
     if (failure == null && refused.get() != null) {
       release(entry);
       return refused.get();
+    }
+    if (failure == null) {
+      SettingsHook.Outcome hook = SettingsHook.NOT_CALLED;
+      SettingsHook.Due due = settings.due(m);
+      Plugin plugin = entry.plugin.get();
+      if (due != null && plugin instanceof dev.emcc.sdk.SettingsUpgrade) {
+        AtomicReference<SettingsHook.@Nullable Outcome> called = new AtomicReference<>();
+        String notRun = run(entry, "upgradeSettings", () -> called.set(SettingsHook.call(plugin, due.stored(), due.storedVersion())));
+        SettingsHook.Outcome outcome = called.get();
+        hook = outcome != null ? outcome : new SettingsHook.Failed(notRun != null && notRun.contains("did not return")
+            ? SettingsHook.pastBudget(budget) : String.valueOf(notRun));
+      }
+      String degraded = settings.register(m, schemas.get(m.id()), hook);
+      registered[0] = true;
+      if (degraded != null) {
+        statuses.settingsHookFailed(m.id(), degraded);
+      }
+      failure = run(entry, "init", () -> requirePlugin(entry).init(context));
     }
     AtomicReference<Temporal.@Nullable Delivery<?>> delivery = new AtomicReference<>();
     if (failure == null && entry.serverCapabilities.contains(Capability.TEMPORAL)) {
@@ -1576,6 +1683,7 @@ public final class PluginHost {
   /** Stops what belongs to a plugin: endpoints, workers, timers, subscriptions, class loader. */
   private void release(Entry entry) {
     userTimes.remove(entry.id); // first: no more times to its workers
+    serverServices.release(entry.id); // its services down (their calls STOPPED), its watches and asks ended
     PluginListeners listeners = entry.listeners;
     entry.listeners = null;
     if (listeners != null) {
@@ -1718,7 +1826,7 @@ public final class PluginHost {
   /** For tests: the statuses of all plugins by id. */
   Map<String, PluginStatus> statusById() {
     Map<String, PluginStatus> result = new ConcurrentHashMap<>();
-    entries.forEach(e -> result.put(e.id, statuses.of(e.id)));
+    entries.forEach(e -> result.put(e.id, statusOf(e)));
     return result;
   }
 }

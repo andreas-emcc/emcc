@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:emc2:schema:model-table",
   "title": "emcc 3D model table (an admin's models.json)",
-  "description": "An admin's table from symbols to 3D models, the file models.json in the models folder (CR-0063; ADR-0067). ECore reads it once at its start; its rules come before the shipped table (the SDK's ModelTable), and the SDK's ModelTable.Rule and modelId(rules, symbol) read them as the library does. Not a contract between plugins: the admin's file. The file is at most 256 KiB, a rule the schema cannot express (CR-0063, owner AQH A). Data model 1.13.0 (PDA), see model/README.md.",
+  "description": "An admin's table from symbols to 3D models, the file models.json in the models folder (CR-0063; ADR-0067). ECore reads it once at its start; its rules come before the shipped table (the SDK's ModelTable), and the SDK's ModelTable.Rule and modelId(rules, symbol) read them as the library does. Not a contract between plugins: the admin's file. The file is at most 256 KiB, a rule the schema cannot express (CR-0063, owner AQH A). Data model 1.14.0 (PDA), see model/README.md.",
   "type": "object",
   "properties": {
     "version": {

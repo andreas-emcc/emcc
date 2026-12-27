@@ -307,6 +307,64 @@ class PersistenceWorkerTest {
     assertThat(List.of(files.next(), files.next(), files.next())).containsExactly("append 1", "append 2", "flush");
   }
 
+  /** A store whose journal writes fail while {@link #failing} is set, as on a full disk (the review's KOD-1). */
+  private static final class FullDiskStore extends RecordingStore {
+    volatile boolean failing;
+
+    @Override
+    public void append(ChangeEvent event) {
+      if (failing) {
+        failing = false;
+        calls.add("append " + event.sequenceNo() + " failed");
+        throw new UncheckedIOException("cannot append to journal.jsonl", new java.io.IOException("No space left on device"));
+      }
+      super.append(event);
+    }
+
+    @Override
+    public void flush() {
+      if (failing) {
+        failing = false;
+        calls.add("flush failed");
+        throw new UncheckedIOException("cannot flush journal.jsonl", new java.io.IOException("No space left on device"));
+      }
+      super.flush();
+    }
+  }
+
+  @Test
+  void aJournalLineThatCannotBeWrittenIsReplacedByASnapshotNotLeftAsAGap() throws Exception {
+    FullDiskStore disk = new FullDiskStore();
+    WorkerHandle<PersistMsg> worker = worker(disk, get -> get.replyTo().reply(picture.snapshot()), 1_000);
+    publish(worker, layerCreated(1));
+    assertThat(disk.nextWrite()).isEqualTo("append 1");
+
+    disk.failing = true;
+    publish(worker, layerCreated(2));
+    assertThat(disk.nextWrite()).isEqualTo("append 2 failed");
+    assertThat(disk.nextWrite()).as("no line follows the gap: a snapshot holds event 2").isEqualTo("snapshot 2");
+    publish(worker, layerCreated(3));
+    assertThat(disk.nextWrite()).as("in sync again").isEqualTo("append 3");
+    assertThat(drain(worker)).isEqualTo(3);
+  }
+
+  @Test
+  void aDrainWhoseFlushFailsIsStillAnsweredWithWhatIsOnDisk() throws Exception {
+    FullDiskStore disk = new FullDiskStore();
+    WorkerHandle<PersistMsg> worker = worker(disk, get -> get.replyTo().reply(picture.snapshot()), 1_000);
+    publish(worker, layerCreated(1));
+    assertThat(drain(worker)).isEqualTo(1);
+    assertThat(disk.nextWrite()).isEqualTo("append 1");
+    publish(worker, layerCreated(2));
+    assertThat(disk.nextWrite()).isEqualTo("append 2");
+
+    disk.failing = true;
+    assertThat(drain(worker)).as("event 2 was appended but not flushed: not on disk").isEqualTo(1);
+    assertThat(disk.nextWrite()).isEqualTo("flush failed");
+    assertThat(disk.nextWrite()).as("the resync's snapshot").isEqualTo("snapshot 2");
+    assertThat(drain(worker)).isEqualTo(2);
+  }
+
   @Test
   void aFailedSnapshotDuringAResyncIsRequestedAgainAndDrainReportsOnlyWhatIsStored() throws Exception {
     CountDownLatch failedOnce = new CountDownLatch(1);

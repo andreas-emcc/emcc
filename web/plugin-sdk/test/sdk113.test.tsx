@@ -2,7 +2,7 @@
 // SDK 1.13.0 (CR-0062 part 2, owner APR A): Button's accessible name, `label`.
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Button, SDK_VERSION } from '../src/index.ts';
+import { Button, SDK_VERSION, satisfies } from '../src/index.ts';
 
 afterEach(cleanup);
 
@@ -24,7 +24,7 @@ describe('Button label (SDK 1.13.0)', () => {
     expect(plain.hasAttribute('aria-label')).toBe(false);
   });
 
-  it('is in SDK 1.13.0', () => {
-    expect(SDK_VERSION).toBe('1.13.0');
+  it('is in SDK 1.13.0 and every later 1.x', () => {
+    expect(satisfies('^1.13.0', SDK_VERSION)).toBe(true);
   });
 });

@@ -53,6 +53,7 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 - … offer an HTTP endpoint to my web part? [connections.md](connections.md), [permissions-and-labels.md](permissions-and-labels.md).
 - … send objects out to another system? Output channels: [channels.md](channels.md).
 - … send to another plugin's output, or take a kind of data it declares? [channels.md](channels.md).
+- … ask another plugin's server part for something, or answer such asks? Server services: [server-services.md](server-services.md).
 - … stream video or data to the browser, or convert video? [streams.md](streams.md).
 
 **Settings**
@@ -63,7 +64,7 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 - … have my own settings panel instead of the form? [settings.md](settings.md).
 
 **The browser**
-- … show a panel, a window or a workspace? [panels-and-workspaces.md](panels-and-workspaces.md).
+- … show a panel, a window or a workspace? [panels-and-workspaces.md](panels-and-workspaces.md). A separate browser window of my own view, e.g. a video wall? [windows.md](windows.md).
 - … use the shared components, icons and the look? [panels-and-workspaces.md](panels-and-workspaces.md).
 - … draw on the map, or show temporary graphics? [map.md](map.md).
 - … add to the right-click menu? [actions.md](actions.md).
@@ -78,6 +79,6 @@ The links to ADRs and source files resolve inside the emcc repository. With the 
 
 ## All pages
 
-[rules.md](rules.md) · [for-agents.md](../for-agents.md) · [manifest.md](manifest.md) · [testing.md](testing.md) · [build-and-install.md](build-and-install.md) · [workers.md](workers.md) · [objects.md](objects.md) · [permissions-and-labels.md](permissions-and-labels.md) · [connections.md](connections.md) · [channels.md](channels.md) · [streams.md](streams.md) · [monitor.md](monitor.md) · [map.md](map.md) · [actions.md](actions.md) · [settings.md](settings.md) · [panels-and-workspaces.md](panels-and-workspaces.md) · [services-and-dependencies.md](services-and-dependencies.md) · [models.md](models.md)
+[rules.md](rules.md) · [for-agents.md](../for-agents.md) · [manifest.md](manifest.md) · [testing.md](testing.md) · [build-and-install.md](build-and-install.md) · [workers.md](workers.md) · [objects.md](objects.md) · [permissions-and-labels.md](permissions-and-labels.md) · [connections.md](connections.md) · [channels.md](channels.md) · [streams.md](streams.md) · [monitor.md](monitor.md) · [map.md](map.md) · [actions.md](actions.md) · [settings.md](settings.md) · [panels-and-workspaces.md](panels-and-workspaces.md) · [services-and-dependencies.md](services-and-dependencies.md) · [server-services.md](server-services.md) · [windows.md](windows.md) · [models.md](models.md)
 
 The history of the SDK, version by version, is in [sdk-v1.md](../sdk-v1.md) and [sdk-v0.md](../sdk-v0.md); the design pattern in [design-pattern.md](../design-pattern.md); the pattern for links in [in-out/playbook.md](../in-out/playbook.md).

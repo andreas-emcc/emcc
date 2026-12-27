@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:emc2:schema:layer-file",
+  "title": "emcc layer file (emcc-layer, format 1)",
+  "description": "Data model 1.14.0 (CR-0068 part 2; ADR-0074 point 1): one layer and its objects as a file, '<layer name>.emcc-layer.json', written by ECore's export and read by its import. Not exchanged between plugins: only the shell and ECore read it, so neither SDK has a type for it. Every namespace of the objects is kept, and versions are not carried. A newer formatVersion fails this schema, so it is refused whole. Model rule 26 is what the schema cannot say. Data model 1.14.0 (PDA), see model/README.md.",
+  "type": "object",
+  "properties": {
+    "format": { "const": "emcc-layer" },
+    "formatVersion": { "description": "1. A later format raises it, and an import of this version refuses it whole.", "const": 1 },
+    "dataModel": { "description": "The data model the exporter wrote it with, e.g. 1.14.0.", "$ref": "#/$defs/semver" },
+    "exportedAt": { "$ref": "urn:emc2:schema:common#/$defs/timestamp" },
+    "plugins": {
+      "description": "Every plugin id that is a namespace in the file's extensions, each once (model rule 26), with the exporter's version of that plugin; version is absent if the exporting server did not have it. A namespace not listed, or a listed plugin not installed or of another version, is warned about, not refused.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "urn:emc2:schema:common#/$defs/pluginId" },
+          "version": { "$ref": "#/$defs/semver" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    "highestClassification": {
+      "description": "Per labelling policy, the highest classification over the layer and its objects. policy is a label's policyIdentifier.name; names that match ignoring case are one policy, whatever their uri, and each policy is here once (model rule 26). Not checked against the labels: the import's preview computes it again and shows the higher.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "policy": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "classification": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "required": ["policy", "classification"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "layer": {
+      "description": "The layer: its id and its content, with its extensions. No version.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "urn:emc2:schema:common#/$defs/uuid" },
+        "content": { "type": "object", "$ref": "urn:emc2:schema:layer#/$defs/content", "unevaluatedProperties": false }
+      },
+      "required": ["id", "content"],
+      "additionalProperties": false
+    },
+    "objects": {
+      "description": "The layer's objects, each with its id, its meta and its whole content, every namespace included. No version. Each content's layerId is layer.id (model rule 26).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "urn:emc2:schema:common#/$defs/uuid" },
+          "meta": { "$ref": "urn:emc2:schema:common#/$defs/meta" },
+          "content": { "type": "object", "$ref": "urn:emc2:schema:map-object#/$defs/content", "unevaluatedProperties": false },
+          "annotations": { "description": "Reserved. Format 1 writes [], and a reader accepts it absent too. Its items are not checked in format 1: an import counts them, warns and keeps none.", "type": "array" }
+        },
+        "required": ["id", "meta", "content"],
+        "additionalProperties": false
+      },
+      "maxItems": 100000
+    }
+  },
+  "required": ["format", "formatVersion", "dataModel", "exportedAt", "plugins", "highestClassification", "layer", "objects"],
+  "additionalProperties": false,
+  "$defs": {
+    "semver": {
+      "description": "MAJOR.MINOR.PATCH with an optional -prerelease, the manifest's pattern, kept here so that the schema is self-contained.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$",
+      "maxLength": 64
+    }
+  }
+}

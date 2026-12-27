@@ -10,6 +10,8 @@ import dev.emcc.sdk.document.DocumentResult;
 import dev.emcc.sdk.folder.FolderResult;
 import dev.emcc.sdk.http.HttpResult;
 import dev.emcc.sdk.json.JsonObject;
+import dev.emcc.sdk.service.ServiceResult;
+import dev.emcc.sdk.service.ServiceState;
 import dev.emcc.sdk.stream.ConversionEvent;
 
 /** The messages of the {@link OutputWorker}: one record per message. */
@@ -34,7 +36,7 @@ public sealed interface OutputMsg extends Message {
   record Encoder(String link, int generation, ConversionEvent event) implements OutputMsg {}
 
   /**
-   * A folder's answer for a link: {@code folder} is {@code terrain} or {@code imagery}; {@code readers}
+   * A folder's answer for a link's imagery reader: {@code folder} is {@code imagery}; {@code readers}
    * is the generation of the link's readers that asked, so that an answer to readers since replaced is
    * dropped (F1).
    */
@@ -74,6 +76,18 @@ public sealed interface OutputMsg extends Message {
 
   /** The compute task decoded a link's WMS tile: whether it is one colour (M10's F3, "no imagery for the area"). */
   record WmsLooked(String link, String key, boolean oneColour) implements OutputMsg {}
+
+  /** {@code terrain.heights}' state, from {@code watch} (M12, function 51). */
+  record GroundState(ServiceState state) implements OutputMsg {}
+
+  /** The result of a link's ask of {@code terrain.heights}, by the ask's id in the link's {@code GroundPlan}. */
+  record Heights(String link, long ask, ServiceResult result) implements OutputMsg {}
+
+  /** An item of {@code fmv.vehicle-video} on the channel {@code vehicle-video} (M12's F5, function 63). */
+  record VehicleItem(DeclaredItem item) implements OutputMsg {}
+
+  /** {@code GET /vehicle-links} (function 66): the vehicle links for the panel. */
+  record VehicleLinksAsked(dev.emcc.sdk.http.EndpointRequest request) implements OutputMsg {}
 
   /** Twice a second: a camera that stopped frees its link, a refused start is tried again, the readers go on. */
   record Tick() implements OutputMsg {}

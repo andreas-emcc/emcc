@@ -2,6 +2,7 @@
 // Quick run of this file alone: node tests/integration/run.mjs --skip-build -- specs/flows/m7-display.spec.ts
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { pageQuiet } from '../../lib/barrier';
 import { direct, inverse } from '../../lib/geodesy.mjs';
 import { createLayer, createSymbol, LiveClient, seededLayer } from '../../lib/live.mjs';
 import { frameSymbol, mapCentre, mapPane, pixelsAround, positionAt, userPause, visibleMap, withM0, type LonLat, type Point } from '../../lib/m0';
@@ -273,7 +274,11 @@ test('the Areas through gmti (gmti criteria 33, 34, 36 and 37; map-view-2d funct
       await expect.poll(dots, { timeout: 10_000, message: 'the detections stay' }).toBeGreaterThan(20);
       await expect.poll(async () => (await display(server)).classes?.['dwell-area'], { message: 'stored as the user\'s choice' }).toBe(false);
       expect((await display(server)).classes?.['sensor-coverage'] ?? true, 'Sensor coverage still on').toBe(true);
-      await page.waitForTimeout(4_000); // more than a revisit: new dwell areas come and stay hidden; the absence is the check
+      // More than a revisit (the old wait, kept as the minimum), new dwell areas came in after the switch, and the page
+      // has run its own tasks since (TEST-5).
+      const dwellsNow = shapes(all, 'dwell').length;
+      await expect.poll(() => shapes(all, 'dwell').length, { timeout: 30_000, message: 'new dwell areas came in' }).toBeGreaterThan(dwellsNow);
+      await pageQuiet(page, 4_000, { marker: false });
       expect(await magenta(), 'new dwell areas hidden too').toBeLessThanOrEqual(3);
       expect(shapes(all, 'dwell').length, 'not deleted: still coming in').toBeGreaterThan(1);
 

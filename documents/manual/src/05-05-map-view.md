@@ -22,7 +22,7 @@ The projections are a table with a form beside it, as the links of the plugins a
 | Setting | What it does | Default |
 |---|---|---|
 | Start projection | The code of the projection the map starts in. It must be one of the projections above | EPSG:3857 |
-| Start centre | The centre the map starts at: longitude first, then latitude | |
+| Start centre | The centre the map starts at. It is a field for a position: write it in any format, or take it from the map. See [Fields for a position](05-00-settings.md#fields-for-a-position) | Longitude 15°, latitude 62° |
 | Start zoom level | The zoom level the map starts at, from 0 to 28 | 5 |
 
 A user who has a saved setup gets that setup instead (see [Setups](03-08-setups.md)).

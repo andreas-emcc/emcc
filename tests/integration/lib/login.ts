@@ -92,6 +92,8 @@ export type LoginOptions = {
    * (lib/test-ca.mjs), the server and the realm's redirect are https://, and the browsers ignore the certificate.
    */
   https?: (emccFolder: string) => void;
+  /** Further server arguments, e.g. `--emc2.conversions.ffmpeg=<path>` (M12 T3). */
+  serverArgs?: string[];
 };
 
 /**
@@ -113,6 +115,7 @@ export async function withLoginServer(testInfo: TestInfo, browser: Browser, real
     for (const id of options.testPlugins ?? []) installTestPlugin(folders.pluginsDir, id);
     const login = realm.serverLogin(options.clientSecret === undefined ? {} : { clientSecret: options.clientSecret });
     for (const [permission, groups] of Object.entries(options.permissions ?? {})) login.args.push(`--emc2.login.oidc.permissions[${permission}]=${groups.join(',')}`);
+    login.args.push(...(options.serverArgs ?? []));
     const logFile = testInfo.outputPath('server-1.log');
     testInfo.annotations.push({ type: 'server log', description: logFile });
     options.https?.(emccFolderOf(folders.dataDir));

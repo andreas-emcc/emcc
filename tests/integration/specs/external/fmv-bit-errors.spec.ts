@@ -11,7 +11,7 @@ import { inverse } from '../../lib/geodesy.mjs';
 import { LiveClient } from '../../lib/live.mjs';
 import { withM0 } from '../../lib/m0';
 import { freeUdpPort } from '../../lib/udp-peer.mjs';
-import { flyCamera, fmvSettings, installedBrowser, json, latest, makeImagery, startTap, states, type AccessUnit, type State } from '../../lib/uav';
+import { flyCamera, fmvSettings, installedBrowser, json, latest, makeImagery, startTap, states, type AccessUnit, type State, terrainGround } from '../../lib/uav';
 
 // M10 T4, bit errors (F5; ADR-0066 point 2 as amended by the owner, AFV: drawn into the picture, the stream never
 // damaged; the fmv brief's function 29 and criterion 46): M9 T2's set-up (a uav-simulation camera on a simulator track
@@ -207,10 +207,10 @@ test('T4: with an output link\'s bit errors on, the stream stays healthy (transp
     const [outPort, inPort] = [await freeUdpPort(), await freeUdpPort()];
     const tap = await startTap(outPort, inPort);
     try {
+      await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
       const values = await fmvSettings(server, (v) => ({
         ...v,
         imageryFolder: imagery,
-        terrainFolder: DTED,
         links: [
           { name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort, keyframeSeconds: KEYFRAME_SECONDS, bitErrors: BIT_ERRORS },
           { name: IN_LINK, direction: 'in', mode: 'udp', port: inPort },

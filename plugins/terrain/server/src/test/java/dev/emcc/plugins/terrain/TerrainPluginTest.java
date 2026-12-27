@@ -74,7 +74,7 @@ class TerrainPluginTest {
   }
 
   private void start(Path path, Object... overrides) throws Exception {
-    ctx = FakePluginContext.builder(Manifest.id()).settings(settings(path, overrides)).folder("heights", path).build();
+    ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings(path, overrides)).folder("heights", path).build();
     plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(ctx);
     plugin.start();
@@ -196,7 +196,7 @@ class TerrainPluginTest {
   @Test
   void criterion1RangeNeedsNoHeightDataSoItWorksWhileTheFolderIsNotSet() throws Exception {
     start(null);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height folder not set");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height folder not set");
     answer(ctx.post("/range", JsonObject.builder().put("from", position(18.0686, 59.3293)).put("to", position(17.6389, 59.8586)).build()), 200);
   }
 
@@ -234,7 +234,7 @@ class TerrainPluginTest {
     assertThat(area.getNumber("south").doubleValue()).isEqualTo(-34);
     assertThat(area.getNumber("north").doubleValue()).isEqualTo(60);
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.OK);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 4 cells (level 2: 0, level 1: 1, level 0: 3)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 4 cells (level 2: 0, level 1: 1, level 0: 3)");
   }
 
   @Test
@@ -257,7 +257,7 @@ class TerrainPluginTest {
   @Test
   void criterion4AnEmptySettingMissingFolderOrChangedFolderIsSaidInTheStatusAndTheAnswers() throws Exception {
     start(null);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height folder not set");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height folder not set");
     assertThat(answer(ctx.call("/status", ALICE), 200).getString("state")).isEqualTo("notSet");
     assertThat(error(answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 503))).contains("not set");
 
@@ -267,7 +267,7 @@ class TerrainPluginTest {
     ctx.changeSettings(settings(missing));
     ctx.runUntilIdle();
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.DEGRADED);
-    assertThat(ctx.effectiveStatus().detail()).startsWith("Height folder not readable: ");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).startsWith("Height folder not readable: ");
     assertThat(answer(ctx.call("/status", ALICE), 200).getString("state")).isEqualTo("notReadable");
     assertThat(error(answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 503))).contains("not readable");
 
@@ -278,7 +278,7 @@ class TerrainPluginTest {
     ctx.folders().setPath("heights", data);
     ctx.changeSettings(settings(data));
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 2 cells (level 2: 0, level 1: 1, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 2 cells (level 2: 0, level 1: 1, level 0: 1)");
     answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 200);
 
     // another folder: the old cells are gone, not mixed in
@@ -287,7 +287,7 @@ class TerrainPluginTest {
     ctx.folders().setPath("heights", other);
     ctx.changeSettings(settings(other));
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
     assertThat(error(answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 404))).contains("no height data at the observer");
     assertThat(answer(ctx.call("/status", ALICE), 200).getNumber("cacheCells").longValueExact()).as("the cache went with the old folder").isZero();
 
@@ -295,7 +295,7 @@ class TerrainPluginTest {
     ctx.folders().setPath("heights", null);
     ctx.changeSettings(settings(null));
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height folder not set");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height folder not set");
     assertThat(ctx.handlerErrors()).isEmpty();
   }
 
@@ -321,7 +321,7 @@ class TerrainPluginTest {
     Files.createDirectories(folder.resolve("other-folder"));
     start(folder);
 
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); 3 files skipped, see the log");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); 3 files skipped, see the log");
     List<String> warnings = ctx.logEntries().stream().filter(e -> e.level() == LogEntry.Level.WARN).map(LogEntry::message).toList();
     assertThat(warnings).anyMatch(m -> m.contains("e019/n59.dt0") && m.contains("origin"));
     assertThat(warnings).anyMatch(m -> m.contains("e020/n59.dt0") && m.contains("2 times"));
@@ -336,12 +336,12 @@ class TerrainPluginTest {
     DtedFiles.write(folder, 1, 18, 59, bad);
     DtedFiles.write(folder, 0, 18, 59, FLAT);
     start(folder);
-    assertThat(ctx.effectiveStatus().detail()).startsWith("Height data: 2 cells");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).startsWith("Height data: 2 cells");
     // level 1 is the finest here, and its read fails the checksum: the viewshed says so
     JsonObject answer = answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 503);
     assertThat(error(answer)).contains("none of the height cells could be read");
     assertThat(ctx.logEntries().stream().map(LogEntry::message)).anyMatch(m -> m.contains("e018/n59.dt1") && m.contains("checksum"));
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); 1 files skipped, see the log");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); 1 files skipped, see the log");
     // the next viewshed uses level 0
     assertThat(answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 200).getNumber("level").longValueExact()).isZero();
   }
@@ -351,7 +351,7 @@ class TerrainPluginTest {
     byte[] bytes = DtedFiles.cell(0, 18, 59, FLAT);
     Files.write(Files.createDirectories(folder.resolve("E018")).resolve("N59.DT0"), bytes);
     start(folder);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
     assertThat(ctx.folders().calls().stream().filter(c -> c.operation().equals("read")).map(c -> c.path())).containsExactly("E018/N59.DT0");
   }
 
@@ -374,7 +374,7 @@ class TerrainPluginTest {
     for (int lon = 0; lon < 20; lon++) {
       DtedFiles.write(folder, 0, lon, 59, FLAT);
     }
-    ctx = FakePluginContext.builder(Manifest.id()).settings(settings(folder)).folder("heights", folder).build();
+    ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings(folder)).folder("heights", folder).build();
     plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(ctx);
     ctx.folders().hold();
@@ -383,7 +383,7 @@ class TerrainPluginTest {
     assertThat(ctx.folders().inFlight()).isEqualTo(1); // the listing of the folder
     ctx.folders().release();
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).startsWith("Height data: 20 cells");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).startsWith("Height data: 20 cells");
 
     // a second index with every call held: never more than 8 in progress, and the others wait
     Path again = Files.createDirectories(folder.resolve("again"));
@@ -408,7 +408,7 @@ class TerrainPluginTest {
     ctx.folders().release();
     ctx.runUntilIdle();
     assertThat(maxInFlight).isBetween(2, 8);
-    assertThat(ctx.effectiveStatus().detail()).startsWith("Height data: 20 cells");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).startsWith("Height data: 20 cells");
     assertThat(ctx.folders().calls().stream().filter(c -> c.operation().equals("read")).count()).isGreaterThanOrEqualTo(40);
     assertThat(ctx.handlerErrors()).isEmpty();
   }
@@ -416,7 +416,7 @@ class TerrainPluginTest {
   @Test
   void criterion4ACallAnsweredBusyWaitsAndIsNotRetriedInALoop() throws Exception {
     DtedFiles.write(folder, 0, 18, 59, FLAT);
-    ctx = FakePluginContext.builder(Manifest.id()).settings(settings(folder)).folder("heights", folder).build();
+    ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings(folder)).folder("heights", folder).build();
     plugin = (Plugin) Class.forName(Manifest.entryClass()).getConstructor().newInstance();
     plugin.init(ctx);
     // the test occupies all eight places of the plugin's folder calls
@@ -432,12 +432,12 @@ class TerrainPluginTest {
     ctx.advance(Duration.ofSeconds(2));
     int attempts = ctx.folders().calls().size() - callsBefore;
     assertThat(attempts).as("a few spaced attempts at most, not a loop").isBetween(1, 6);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: indexing");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: indexing");
     // when places free up, the index is made
     ctx.folders().release();
     ctx.advance(Duration.ofSeconds(10));
     ctx.runUntilIdle();
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1)");
     assertThat(ctx.handlerErrors()).isEmpty();
   }
 
@@ -449,7 +449,7 @@ class TerrainPluginTest {
     DtedFiles.write(folder, 1, 18, 59, FLAT);
     DtedFiles.write(folder, 2, 18, 59, FLAT);
     start(folder);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 3 cells (level 2: 1, level 1: 1, level 0: 1)");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 3 cells (level 2: 1, level 1: 1, level 0: 1)");
     JsonObject answer = answer(viewshed(ALICE, 18.4, 59.4, 2, 2, 3_000), 200);
     assertThat(answer.getNumber("level").longValueExact()).isEqualTo(2);
     assertThat(answer.getNumber("cells").longValueExact()).isEqualTo(1);

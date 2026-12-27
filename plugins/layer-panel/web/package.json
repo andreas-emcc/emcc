@@ -1,6 +1,6 @@
 {
   "name": "@emc2/plugin-layer-panel",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Web part of the layer-panel plugin: the panel \"Layers\" (PCA-layer-panel).",
@@ -10,12 +10,12 @@
     "test": "eslint . && tsc --noEmit -p . && vitest run"
   },
   "peerDependencies": {
-    "@emc2/plugin-sdk": "1.13.0",
+    "@emc2/plugin-sdk": "1.14.0",
     "lucide-react": "1.49.0",
     "react": "19.3.0"
   },
   "devDependencies": {
-    "@emc2/plugin-sdk": "1.13.0",
+    "@emc2/plugin-sdk": "1.14.0",
     "@eslint/js": "10.0.1",
     "@testing-library/react": "16.3.3",
     "@types/node": "24.19.1",

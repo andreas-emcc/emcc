@@ -1,8 +1,10 @@
 package dev.emcc.plugins.terrain;
 
+import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Cancellable;
 import dev.emcc.sdk.PluginContext;
 import dev.emcc.sdk.PluginState;
+import dev.emcc.sdk.PluginStatus;
 import dev.emcc.sdk.folder.FolderResult;
 import dev.emcc.sdk.folder.GeoTiffResult;
 import dev.emcc.sdk.folder.LocalFolder;
@@ -16,21 +18,28 @@ import dev.emcc.sdk.json.JsonNumber;
 import dev.emcc.sdk.json.JsonObject;
 import dev.emcc.sdk.json.JsonString;
 import dev.emcc.sdk.json.JsonValue;
+import dev.emcc.sdk.service.ServiceCall;
+import dev.emcc.sdk.service.ServiceData;
+import dev.emcc.sdk.timer.Timers;
 import dev.emcc.sdk.worker.Handler;
 import dev.emcc.sdk.worker.Reply;
 import dev.emcc.sdk.worker.WorkerContext;
 import dev.emcc.sdk.worker.WorkerRef;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -59,6 +68,16 @@ final class Heights implements Handler<HeightsMsg> {
   private static final Duration WINDOW_TIMEOUT = Duration.ofSeconds(60);
   /** The most folders besides the DTED longitude folders that are listed for GeoTIFF files. */
   private static final int MAX_OTHER_FOLDERS = 1_000;
+  /**
+   * The most compute asks outstanding at one compute worker: its mailbox holds 10 and drops the newest, which would reach the asker as a
+   * refusal, so a call that would not fit waits in {@link #serviceQueue} instead.
+   */
+  private static final int MAX_PER_COMPUTER = 8;
+  /** How long before ECore's own timeout a {@code GET /heights} gives up, and how long before it the WMS tiles are no longer waited for (function 18). */
+  private static final Duration LOOKUP_MARGIN = Duration.ofMillis(500);
+  private static final Duration LOOKUP_WMS_MARGIN = Duration.ofSeconds(2);
+  /** The endpoint's timeout (SDK 1.11.0 gives the request's deadline; a request without one is given this). */
+  static final Duration LOOKUP_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration RETRY_DELAY = Duration.ofMillis(100);
   private static final Duration RETRY_DELAY_MAX = Duration.ofSeconds(5);
 
@@ -82,32 +101,89 @@ final class Heights implements Handler<HeightsMsg> {
   private static final class Pending {
     final long id;
     final String user;
-    final ResponseHandle response;
-    final Planner.Request request;
+    final @Nullable ResponseHandle response;
+    final Planner.@Nullable Request request;
+    /** A call of the service {@code terrain.heights} (function 15), else {@code null}: it has no response, and the box is what it asks for. */
+    final @Nullable ServiceCall service;
+    final Planner.@Nullable BoxRequest box;
     final long startedNanos;
     /** A height map (function 10), else a viewshed. */
     final boolean heightMap;
     final Map<Long, DtedCell> loaded = new HashMap<>();
     final Map<CellCache.WindowKey, GeoTiffResult.Raster> windows = new HashMap<>();
-    /** What the request still waits for: a DTED cell's key ({@code Long}) or a GeoTIFF window ({@link CellCache.WindowKey}). */
+    /** The WMS tiles that came (function 14). */
+    final Map<CellCache.WmsKey, GeoTiffResult.Raster> tiles = new HashMap<>();
+    /** What the request still waits for: a DTED cell's key ({@code Long}), a GeoTIFF window ({@link CellCache.WindowKey}) or a WMS tile ({@link CellCache.WmsKey}). */
     final Set<Object> missing = new HashSet<>();
     Phase phase = Phase.WAITING_FOR_INDEX;
     Planner.@Nullable Plan plan;
+    /** The plan of a service call's box. */
+    Planner.@Nullable BoxPlan boxPlan;
+    /** A service call whose posts wait in {@link #serviceQueue} for a compute worker. */
+    @Nullable HeightsJob job;
+    /** The positions of a {@code GET /heights} (function 18), else {@code null}; they are answered with a response, one at a time per user. */
+    final @Nullable List<double[]> points;
+    /** When ECore answers the lookup {@code 504} itself: the lookup gives up a little before, and waits for WMS tiles until 2 s before it. */
+    final @Nullable Instant deadline;
+    /** The sources of each position of a lookup, in the order of the positions. */
+    @Nullable List<Planner.Selection> pointPlans;
+    /** A lookup whose positions wait in {@link #serviceQueue} for a compute worker. */
+    @Nullable PointsJob pointJob;
+    /** Some WMS tile a service call needs is on its way from the server: it never waits for one, and its answer is incomplete. */
+    boolean fetching;
     @Nullable Cancellable timer;
+    /** Fires 2 s before the timeout: the WMS tiles that have not come are given up for this request. */
+    @Nullable Cancellable wmsTimer;
     int unreadable;
+    /** WMS tiles that could not be had (the server fails, a tile is outside the layer, nothing was kept). */
+    int wmsMissed;
+    /** The request went on at the deadline without WMS tiles that had not come. */
+    boolean wmsLate;
 
     Pending(long id, String user, ResponseHandle response, Planner.Request request, long startedNanos, boolean heightMap) {
       this.id = id;
       this.user = user;
       this.response = response;
       this.request = request;
+      this.service = null;
+      this.box = null;
+      this.points = null;
+      this.deadline = null;
       this.startedNanos = startedNanos;
       this.heightMap = heightMap;
     }
 
+    /** A {@code GET /heights} (function 18). */
+    Pending(long id, String user, ResponseHandle response, List<double[]> points, Instant deadline, long startedNanos) {
+      this.id = id;
+      this.user = user;
+      this.response = response;
+      this.request = null;
+      this.service = null;
+      this.box = null;
+      this.points = points;
+      this.deadline = deadline;
+      this.startedNanos = startedNanos;
+      this.heightMap = false;
+    }
+
+    /** A call of {@code terrain.heights}. The asker's id stands where a user's would: no real user's running mark has this request's id. */
+    Pending(long id, ServiceCall call, Planner.BoxRequest box, long startedNanos) {
+      this.id = id;
+      this.user = call.asker();
+      this.response = null;
+      this.request = null;
+      this.service = call;
+      this.box = box;
+      this.points = null;
+      this.deadline = null;
+      this.startedNanos = startedNanos;
+      this.heightMap = false;
+    }
+
     /** What the request is, for the words of an answer. */
     String subject() {
-      return heightMap ? "height map" : "viewshed";
+      return service != null ? "heights call" : points != null ? "heights request" : heightMap ? "height map" : "viewshed";
     }
   }
 
@@ -129,6 +205,9 @@ final class Heights implements Handler<HeightsMsg> {
   /** ECore has no GeoTIFF calls yet (SDK 1.10.0 part 3): DTED only, and the status says so. */
   private boolean geoTiffUnavailable;
   private final int partBytes;
+  private final Supplier<Instant> now;
+  private @Nullable WmsSource wms;
+  private @Nullable WorkerContext<HeightsMsg> context;
   private int inFlight;
   private int inFlightCurrent;
   private boolean busyWait;
@@ -137,15 +216,20 @@ final class Heights implements Handler<HeightsMsg> {
   private final Map<Object, List<Long>> waiters = new HashMap<>();
   private final Map<Long, Pending> pendings = new LinkedHashMap<>();
   private final Map<String, Long> running = new HashMap<>();
+  /** The user's {@code GET /heights} that runs (function 18): one at a time per user, apart from a viewshed or a height map. */
+  private final Map<String, Long> lookups = new HashMap<>();
+  /** The service calls that have all they read and wait for a compute worker (function 15). */
+  private final Deque<Long> serviceQueue = new ArrayDeque<>();
   private long nextRequest = 1;
 
   Heights(PluginContext plugin, @Nullable LocalFolder folder, List<WorkerRef<ComputeMsg>> computers) {
-    this(plugin, folder, computers, Planner.PART_BYTES);
+    this(plugin, folder, computers, Planner.PART_BYTES, Instant::now);
   }
 
-  /** As above, splitting a GeoTIFF window into parts of at most {@code partBytes} (a test makes them small). */
-  Heights(PluginContext plugin, @Nullable LocalFolder folder, List<WorkerRef<ComputeMsg>> computers, int partBytes) {
+  /** As above, splitting a GeoTIFF window into parts of at most {@code partBytes} (a test makes them small), and with a clock (a test's is virtual). */
+  Heights(PluginContext plugin, @Nullable LocalFolder folder, List<WorkerRef<ComputeMsg>> computers, int partBytes, Supplier<Instant> now) {
     this.partBytes = partBytes;
+    this.now = now;
     this.plugin = plugin;
     this.folder = folder;
     this.computers = List.copyOf(computers);
@@ -156,13 +240,24 @@ final class Heights implements Handler<HeightsMsg> {
 
   @Override
   public void handle(HeightsMsg message, WorkerContext<HeightsMsg> context) {
+    this.context = context;
     switch (message) {
       case HeightsMsg.Begin begin -> {
         limits = Limits.read(plugin.settings());
         cache.setLimit(limits.cacheBytes());
+        wms(context).start();
         rebuild(context);
       }
-      case HeightsMsg.SettingsChanged changed -> settingsChanged(Limits.read(changed.settings()), context);
+      case HeightsMsg.SettingsChanged changed -> {
+        wmsSettingsChanged(WmsSettings.read(changed.settings()), context);
+        settingsChanged(Limits.read(changed.settings()), context);
+      }
+      case HeightsMsg.WmsHttp done -> wms(context).onHttp(done.op(), done.result());
+      case HeightsMsg.WmsCacheDone done -> wms(context).onCache(done.op(), done.result());
+      case HeightsMsg.WmsTimer timer -> wms(context).onTimer(timer.op());
+      case HeightsMsg.WmsCapabilitiesAsk ask -> wms(context).askCapabilities(ask.request().response());
+      case HeightsMsg.WmsSourceAsk ask -> ask.request().response().respond(HttpReply.json(200, wms(context).sourceJson()));
+      case HeightsMsg.WmsDeadline deadline -> wmsDeadline(deadline.requestId(), context);
       case HeightsMsg.FolderDone done -> folderDone(done, context);
       case HeightsMsg.GeoTiffDone done -> geoTiffDone(done, context);
       case HeightsMsg.RetryPump retry -> {
@@ -174,9 +269,155 @@ final class Heights implements Handler<HeightsMsg> {
       case HeightsMsg.Viewshed viewshed -> viewshed(viewshed.request(), context);
       case HeightsMsg.HeightMap heightMap -> heightMap(heightMap.request(), context);
       case HeightsMsg.Status status -> status.request().response().respond(HttpReply.json(200, statusJson()));
+      case HeightsMsg.Call call -> serviceCall(call.call(), context);
+      case HeightsMsg.HeightsReply reply -> heightsReply(reply, context);
+      case HeightsMsg.Lookup lookup -> lookup(lookup.request(), context);
+      case HeightsMsg.PointsReply reply -> pointsReply(reply, context);
       case HeightsMsg.ComputeReply reply -> computeReply(reply, context);
       case HeightsMsg.MapReply reply -> mapReply(reply, context);
       case HeightsMsg.RequestTimeout timeout -> requestTimeout(timeout.requestId());
+    }
+  }
+
+  // ---------------------------------------------------------------- the WMS (function 14)
+
+  /** The WMS source, made with the first message (it needs the worker's own address). */
+  private WmsSource wms(WorkerContext<HeightsMsg> c) {
+    WmsSource w = wms;
+    if (w == null) {
+      w = new WmsSource(plugin, c.self(), wmsSink, now);
+      wms = w;
+    }
+    return w;
+  }
+
+  private final WmsSource.Sink wmsSink = new WmsSource.Sink() {
+    @Override
+    public void tile(WmsGrid.Tile tile, GeoTiffResult.@Nullable Raster raster) {
+      CellCache.WmsKey key = new CellCache.WmsKey(tile);
+      loading.remove(key);
+      if (raster != null) {
+        cache.put(tile, raster);
+      }
+      WorkerContext<HeightsMsg> c = context;
+      if (c != null) {
+        deliver(key, raster, null, c);
+      }
+    }
+
+    @Override
+    public void changed() {
+      updateStatus();
+    }
+
+    /** A tile that nobody has kept is queued: a service call does not wait for a fetch, so it goes on without it and says it is incomplete (function 15). */
+    @Override
+    public void fetching(WmsGrid.Tile tile) {
+      WorkerContext<HeightsMsg> c = context;
+      List<Long> waiting = waiters.get(new CellCache.WmsKey(tile));
+      if (c == null || waiting == null) {
+        return;
+      }
+      CellCache.WmsKey key = new CellCache.WmsKey(tile);
+      for (long requestId : List.copyOf(waiting)) {
+        Pending p = pendings.get(requestId);
+        if (p == null || p.service == null || p.phase != Phase.LOADING) {
+          continue;
+        }
+        waiting.remove(Long.valueOf(requestId));
+        p.missing.remove(key);
+        p.fetching = true;
+        if (p.missing.isEmpty()) {
+          dispatch(p, c);
+        }
+      }
+      if (waiting.isEmpty()) {
+        waiters.remove(key);
+      }
+    }
+  };
+
+  /**
+   * The WMS settings changed. The tiles held in memory belong to the old host, layer and data settings (function 14: a tile of another
+   * layer is never used), so they are dropped, and the requests that have not begun computing are planned again under the new ones.
+   */
+  private void wmsSettingsChanged(WmsSettings next, WorkerContext<HeightsMsg> c) {
+    WmsSource w = wms(c);
+    WmsSettings before = w.settings();
+    boolean data = !next.sameDataAs(before);
+    boolean server = !next.sameServerAs(before) || next.enabled() != before.enabled();
+    List<Pending> replan = new ArrayList<>();
+    if (data || server) {
+      for (Pending p : List.copyOf(pendings.values())) {
+        Planner.Plan plan = p.plan;
+        Planner.BoxPlan boxPlan = p.boxPlan;
+        List<Planner.Selection> pointPlans = p.pointPlans;
+        boolean usesWms = plan != null ? !plan.tiles().isEmpty()
+            : boxPlan != null ? !boxPlan.tiles().isEmpty() || !p.tiles.isEmpty()
+            : pointPlans != null && pointPlans.stream().anyMatch(s -> !s.tiles().isEmpty());
+        if (p.phase == Phase.LOADING && usesWms) {
+          for (Object key : p.missing) {
+            List<Long> waiting = waiters.get(key);
+            if (waiting != null) {
+              waiting.remove(Long.valueOf(p.id));
+              if (waiting.isEmpty()) {
+                waiters.remove(key);
+              }
+            }
+          }
+          Cancellable timer = p.wmsTimer;
+          if (timer != null) {
+            timer.cancel();
+          }
+          p.missing.clear();
+          p.loaded.clear();
+          p.windows.clear();
+          p.tiles.clear();
+          p.unreadable = 0;
+          p.wmsMissed = 0;
+          p.wmsLate = false;
+          p.plan = null;
+          p.boxPlan = null;
+          p.pointPlans = null;
+          p.fetching = false;
+          replan.add(p);
+        }
+      }
+      if (data) {
+        cache.dropTiles();
+      }
+      loading.removeIf(k -> k instanceof CellCache.WmsKey);
+      waiters.keySet().removeIf(k -> k instanceof CellCache.WmsKey);
+    }
+    w.apply(next);
+    for (Pending p : replan) {
+      if (pendings.containsKey(p.id) && p.phase == Phase.LOADING) {
+        plan(p, c);
+      }
+    }
+  }
+
+  /** A request has waited long enough for WMS tiles (2 s before its timeout): it goes on with what it has, and says so. */
+  private void wmsDeadline(long requestId, WorkerContext<HeightsMsg> c) {
+    Pending p = pendings.get(requestId);
+    if (p == null || p.phase != Phase.LOADING) {
+      return;
+    }
+    for (Object key : List.copyOf(p.missing)) {
+      if (key instanceof CellCache.WmsKey) {
+        p.missing.remove(key);
+        List<Long> waiting = waiters.get(key);
+        if (waiting != null) {
+          waiting.remove(Long.valueOf(p.id));
+          if (waiting.isEmpty()) {
+            waiters.remove(key);
+          }
+        }
+        p.wmsLate = true;
+      }
+    }
+    if (p.wmsLate && p.missing.isEmpty()) {
+      dispatch(p, c);
     }
   }
 
@@ -209,9 +450,15 @@ final class Heights implements Handler<HeightsMsg> {
         p.phase = Phase.WAITING_FOR_INDEX;
         p.loaded.clear();
         p.windows.clear();
+        p.tiles.clear();
         p.missing.clear();
         p.unreadable = 0;
+        p.wmsMissed = 0;
+        p.wmsLate = false;
         p.plan = null;
+        p.boxPlan = null;
+        p.pointPlans = null;
+        p.fetching = false;
       }
     }
     stateReason = "";
@@ -237,7 +484,12 @@ final class Heights implements Handler<HeightsMsg> {
       }
     } else if (next != State.BUILDING) {
       for (Pending p : List.copyOf(pendings.values())) {
-        if (p.phase != Phase.COMPUTING) {
+        if (p.service != null || p.points != null) {
+          // a service call or a lookup goes on without local files: the index is empty, and the WMS's kept tiles may still serve it (functions 15 and 18)
+          if (p.phase == Phase.WAITING_FOR_INDEX) {
+            plan(p, context);
+          }
+        } else if (p.phase != Phase.COMPUTING) {
           fail(p, 503, unavailable());
         }
       }
@@ -255,21 +507,34 @@ final class Heights implements Handler<HeightsMsg> {
 
   private void updateStatus() {
     switch (state) {
-      case BUILDING -> plugin.status().set(PluginState.OK, "Height data: indexing");
-      case NOT_SET -> plugin.status().set(PluginState.OK, "Height folder not set");
-      case NOT_READABLE -> plugin.status().set(PluginState.DEGRADED, "Height folder not readable" + (stateReason.isBlank() ? "" : ": " + stateReason));
-      case NO_FOLDERS -> plugin.status().set(PluginState.DEGRADED, "Height folder not readable: ECore does not provide local folders yet");
+      case BUILDING -> publish(PluginState.OK, "Height data: indexing");
+      case NOT_SET -> publish(PluginState.OK, "Height folder not set");
+      case NOT_READABLE -> publish(PluginState.DEGRADED, "Height folder not readable" + (stateReason.isBlank() ? "" : ": " + stateReason));
+      case NO_FOLDERS -> publish(PluginState.DEGRADED, "Height folder not readable: ECore does not provide local folders yet");
       case READY -> {
         String skipped = index.skipped() == 0 ? "" : "; " + index.skipped() + " files skipped, see the log";
         String tiffs = index.tiffCount() == 0 ? "" : ", " + index.tiffCount() + " GeoTIFF " + (index.tiffCount() == 1 ? "file" : "files") + " (finest " + GeoFile.spacing(index.finestTiffSpacing()) + ")";
         String newer = geoTiffUnavailable ? "; GeoTIFF needs a newer emcc" : "";
         // A readable folder with no cells is OK (owner, SC A, 2026-11-12): the release ships an empty one.
         // Only a folder that is not set or not readable is an error.
-        plugin.status().set(
+        publish(
             PluginState.OK,
             "Height data: " + index.total() + " cells (level 2: " + index.count(2) + ", level 1: " + index.count(1) + ", level 0: " + index.count(0) + ")" + tiffs + skipped + newer);
       }
     }
+  }
+
+  /** The height data's line and the WMS's, in one status: DEGRADED when either is (function 17, G4). */
+  private void publish(PluginState state, String text) {
+    WmsSource w = wms;
+    if (w == null) {
+      plugin.status().set(state, text);
+      return;
+    }
+    PluginState combined = state == PluginState.OK && w.state() == PluginState.DEGRADED ? PluginState.DEGRADED : state;
+    String both = text + " · " + w.line();
+    // a status detail is at most 512 characters (PluginStatus.MAX_DETAIL): a server's long words must not make it fail
+    plugin.status().set(combined, both.length() <= PluginStatus.MAX_DETAIL ? both : both.substring(0, PluginStatus.MAX_DETAIL - 1) + "…");
   }
 
   // ---------------------------------------------------------------- the queue of folder calls
@@ -522,7 +787,13 @@ final class Heights implements Handler<HeightsMsg> {
     }
     for (Pending p : List.copyOf(pendings.values())) {
       Planner.Plan plan = p.plan;
-      if (p.phase != Phase.LOADING || plan == null || plan.windows().stream().noneMatch(w -> w.path().equals(path))) {
+      Planner.BoxPlan boxPlan = p.boxPlan;
+      List<Planner.Selection> pointPlans = p.pointPlans;
+      List<Planner.WindowRequest> planned = plan != null ? plan.windows()
+          : boxPlan != null ? boxPlan.windows()
+          : pointPlans != null ? pointPlans.stream().flatMap(s -> s.windows().stream()).toList()
+          : List.of();
+      if (p.phase != Phase.LOADING || planned.stream().noneMatch(w -> w.path().equals(path))) {
         continue;
       }
       for (Object key : p.missing) {
@@ -537,8 +808,13 @@ final class Heights implements Handler<HeightsMsg> {
       p.missing.clear();
       p.loaded.clear();
       p.windows.clear();
+      p.tiles.clear();
       p.unreadable = 0;
+      p.wmsMissed = 0;
       p.plan = null;
+      p.boxPlan = null;
+      p.pointPlans = null;
+      p.fetching = false;
       plan(p, context);
     }
   }
@@ -569,6 +845,10 @@ final class Heights implements Handler<HeightsMsg> {
         p.loaded.put((Long) key, cell);
       } else if (window != null && key instanceof CellCache.WindowKey k) {
         p.windows.put(k, window);
+      } else if (window != null && key instanceof CellCache.WmsKey k) {
+        p.tiles.put(k, window);
+      } else if (key instanceof CellCache.WmsKey) {
+        p.wmsMissed++;
       } else {
         p.unreadable++;
       }
@@ -628,6 +908,401 @@ final class Heights implements Handler<HeightsMsg> {
       case FolderResult.Listing listing -> plugin.log().warn("a read of {} was answered with a listing", listing.path());
     }
     deliver(key, null, cell, context);
+  }
+
+  // ---------------------------------------------------------------- the service terrain.heights (function 15)
+
+  /**
+   * A call of the service: checked, then planned as soon as the index is ready. It never waits for a WMS fetch (ADR-0070 point 7): it
+   * answers from what is held, says {@code incomplete} while tiles are on their way, and asks for them. A viewshed's one-at-a-time rule
+   * does not apply; ECore's own limit of outstanding asks does.
+   */
+  private void serviceCall(ServiceCall call, WorkerContext<HeightsMsg> context) {
+    Planner.BoxRequest box;
+    try {
+      box = Bodies.box(call.request().json());
+    } catch (BadRequest e) {
+      call.reply().fail(e.getMessage());
+      return;
+    }
+    long id = nextRequest++;
+    Pending p = new Pending(id, call, box, System.nanoTime());
+    pendings.put(id, p);
+    Duration left = Duration.between(now.get(), call.deadline());
+    p.timer = plugin.timers().once(left.compareTo(Timers.MIN_PERIOD) < 0 ? Timers.MIN_PERIOD : left, context.self(), new HeightsMsg.RequestTimeout(id)); // never under ECore's least
+    if (state != State.BUILDING) {
+      plan(p, context); // with a folder that is not set or not readable the index is empty, and the WMS's kept tiles may still serve
+    }
+  }
+
+  private void planService(Pending p, WorkerContext<HeightsMsg> context) {
+    Planner.BoxRequest box = p.box;
+    if (box == null) {
+      return;
+    }
+    WmsSource w = wms(context);
+    WmsSource.Info info = w.info();
+    switch (Planner.planBox(index, info, box, limits, partBytes)) {
+      case Planner.BoxRefused refused -> fail(p, 0, refused.message());
+      case Planner.BoxEmpty empty -> {
+        p.phase = Phase.LOADING;
+        answerHeights(p, BoxHeights.none(p.id, box));
+      }
+      case Planner.BoxPlanned planned -> {
+        Planner.BoxPlan plan = planned.plan();
+        p.boxPlan = plan;
+        p.phase = Phase.LOADING;
+        loadLocal(p, plan.cells(), plan.windows());
+        // the tiles of the level the posts need: held ones are taken, the others are asked for and waited for only while the plugin cache
+        // is read; a tile that has to be fetched is not waited for (the sink's fetching), and a tile already on its way is not either
+        List<WmsGrid.Tile> asked = new ArrayList<>();
+        for (WmsGrid.Tile tile : plan.tiles()) {
+          CellCache.WmsKey key = new CellCache.WmsKey(tile);
+          GeoTiffResult.Raster held = cache.tile(tile);
+          if (held != null) {
+            p.tiles.put(key, held);
+            continue;
+          }
+          if (w.beingFetched(tile)) {
+            p.fetching = true;
+            continue;
+          }
+          p.missing.add(key);
+          waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
+          if (loading.add(key)) {
+            asked.add(tile);
+          }
+        }
+        holdTiles(p, info, box);
+        pump(context);
+        for (WmsGrid.Tile tile : asked) {
+          w.want(tile);
+        }
+        if (p.phase == Phase.LOADING && p.missing.isEmpty()) {
+          dispatch(p, context);
+        }
+      }
+    }
+  }
+
+  /**
+   * The WMS tiles of any level that are held in memory over the box, finer or coarser than the one the posts need: a finer held tile
+   * is used where it is held, a coarser one fills in while the tiles of the right level are on their way (ADR-0070 point 7, amended).
+   * Tiles kept only in the plugin cache are not listed by ECore: they are read when they are the planned level's.
+   */
+  private void holdTiles(Pending p, WmsSource.@Nullable Info info, Planner.BoxRequest box) {
+    if (info == null) {
+      return;
+    }
+    for (int level : info.levels()) {
+      List<WmsGrid.Tile> tiles = WmsGrid.tilesFor(info.crs(), level, box.west(), box.south(), box.east(), box.north(), info.bounds(), Planner.MAX_TILES);
+      if (tiles == null) {
+        continue;
+      }
+      for (WmsGrid.Tile tile : tiles) {
+        GeoTiffResult.Raster held = cache.tile(tile);
+        if (held != null) {
+          p.tiles.putIfAbsent(new CellCache.WmsKey(tile), held);
+        }
+      }
+    }
+  }
+
+  private void dispatchService(Pending p, WorkerContext<HeightsMsg> context) {
+    Planner.BoxRequest box = p.box;
+    Planner.BoxPlan plan = p.boxPlan;
+    ServiceCall call = p.service;
+    if (box == null || plan == null || call == null) {
+      return;
+    }
+    if (p.loaded.isEmpty() && p.windows.isEmpty() && p.tiles.isEmpty()) {
+      answerHeights(p, BoxHeights.none(p.id, box));
+      return;
+    }
+    long remaining = Duration.between(now.get(), call.deadline()).toNanos();
+    if (remaining <= 0) {
+      finish(p); // the asker has had its TIMEOUT
+      return;
+    }
+    HeightsJob job = new HeightsJob(box, List.copyOf(p.loaded.values()), List.copyOf(p.windows.values()), List.copyOf(p.tiles.values()), plan.spacingMetres(), Math.min(remaining, Viewshed.MAX_COMPUTE_NANOS));
+    p.phase = Phase.COMPUTING; // loaded and waiting for a compute worker: a rebuild or a settings change leaves it be
+    p.job = job;
+    serviceQueue.add(p.id);
+    pumpService(context);
+  }
+
+  /** Sends the queued service calls to the compute workers while one has room. */
+  private void pumpService(WorkerContext<HeightsMsg> context) {
+    while (!serviceQueue.isEmpty()) {
+      int best = 0;
+      for (int c = 1; c < computing.length; c++) {
+        if (computing[c] < computing[best]) {
+          best = c;
+        }
+      }
+      if (computing[best] >= MAX_PER_COMPUTER) {
+        return;
+      }
+      long id = serviceQueue.poll();
+      Pending p = pendings.get(id);
+      PointsJob points = p == null ? null : p.pointJob;
+      if (p != null && points != null) {
+        p.pointJob = null;
+        Instant deadline = p.deadline;
+        long left = deadline == null ? 0 : Duration.between(now.get(), deadline).minus(LOOKUP_MARGIN).toNanos();
+        if (left <= 0) {
+          fail(p, 503, "the heights took longer than the time they are given");
+          continue;
+        }
+        PointsJob send = new PointsJob(points.points(), Math.min(left, points.budgetNanos()));
+        computing[best]++;
+        computingOn.put(id, best);
+        context.<ComputeMsg, PointsComputed>ask(computers.get(best), replyTo -> new ComputeMsg.RunPoints(id, send, replyTo), Duration.ofSeconds(15), reply -> new HeightsMsg.PointsReply(id, reply));
+        continue;
+      }
+      HeightsJob job = p == null ? null : p.job;
+      if (job == null) {
+        continue; // the call's deadline passed while it waited
+      }
+      p.job = null;
+      ServiceCall call = p.service;
+      if (call != null) {
+        // the time that is left now, not when the call was queued
+        long remaining = Duration.between(now.get(), call.deadline()).toNanos();
+        if (remaining <= 0) {
+          finish(p); // the asker has had its TIMEOUT
+          continue;
+        }
+        job = new HeightsJob(job.box(), job.cells(), job.windows(), job.tiles(), job.spacingMetres(), Math.min(remaining, Viewshed.MAX_COMPUTE_NANOS));
+      }
+      HeightsJob send = job;
+      computing[best]++;
+      computingOn.put(id, best);
+      context.<ComputeMsg, HeightsComputed>ask(computers.get(best), replyTo -> new ComputeMsg.RunHeights(id, send, replyTo), Duration.ofSeconds(60), reply -> new HeightsMsg.HeightsReply(id, reply));
+    }
+  }
+
+  private void heightsReply(HeightsMsg.HeightsReply reply, WorkerContext<HeightsMsg> context) {
+    Integer on = computingOn.remove(reply.requestId());
+    if (on != null) {
+      computing[on]--;
+      pumpService(context);
+    }
+    Pending p = pendings.get(reply.requestId());
+    if (p == null) {
+      return; // the deadline passed already
+    }
+    switch (reply.reply()) {
+      case Reply.Ok<HeightsComputed> ok -> {
+        if (ok.value().outcome() == HeightsComputed.Outcome.DONE) {
+          answerHeights(p, ok.value());
+        } else {
+          fail(p, 0, "the heights took longer to compute than the time left");
+        }
+      }
+      case Reply.Failed<HeightsComputed> failed -> fail(p, 0, "the heights could not be computed: " + failed.reason());
+      case Reply.TimedOut<HeightsComputed> timedOut -> fail(p, 0, "the heights were not computed in time");
+    }
+  }
+
+  /**
+   * The answer of a call: the grid's size as asked, the spacing of the finest source that gave a post its height ({@code null} when none
+   * did), whether WMS tiles the box needs are still on their way, and whether some post has no height. The bytes are the posts.
+   */
+  private void answerHeights(Pending p, HeightsComputed computed) {
+    Planner.BoxRequest box = p.box;
+    ServiceCall call = p.service;
+    if (box == null || call == null) {
+      return;
+    }
+    WmsSource w = wms;
+    boolean incomplete = p.fetching || (w != null && w.capabilitiesPending());
+    Map<String, JsonValue> members = new LinkedHashMap<>();
+    members.put("columns", JsonNumber.of(box.columns()));
+    members.put("rows", JsonNumber.of(box.rows()));
+    double spacing = computed.spacingMetres();
+    members.put("spacingMetres", Double.isNaN(spacing) ? JsonNull.INSTANCE : JsonNumber.of(Math.rint(spacing * 1000) / 1000));
+    members.put("incomplete", JsonBoolean.of(incomplete));
+    members.put("partlyWithoutData", JsonBoolean.of(computed.partlyWithoutData())); // some post has no height, whatever the cause
+    Bytes posts = computed.posts();
+    finish(p);
+    call.reply().reply(new ServiceData(JsonObject.of(members), posts));
+  }
+
+  // ---------------------------------------------------------------- the heights at some positions (function 18, GET /heights)
+
+  /**
+   * {@code GET /heights?at=…}: a login is all it needs (ASU A), and one lookup per user runs at a time. Each position takes its height as a
+   * viewshed's point does: the finest source with data there, bilinear. Where the WMS covers a position, the tiles of its default level are
+   * asked for and waited for until 2 s before the endpoint's timeout (as a height map waits); a position whose tile has not come takes the
+   * next source's height. The fetches go only to the host in {@code wms.url} (ADR-0030): no request names a host.
+   */
+  private void lookup(EndpointRequest request, WorkerContext<HeightsMsg> context) {
+    ResponseHandle response = request.response();
+    List<double[]> points;
+    try {
+      points = Bodies.positions(request);
+    } catch (BadRequest e) {
+      response.respond(Bodies.error(400, e.getMessage()));
+      return;
+    }
+    String user = request.user().id();
+    if (lookups.containsKey(user)) {
+      response.respond(Bodies.error(409, "a heights request is already running for you"));
+      return;
+    }
+    Instant deadline = request.deadline() != null ? request.deadline() : now.get().plus(LOOKUP_TIMEOUT);
+    long id = nextRequest++;
+    Pending p = new Pending(id, user, response, points, deadline, System.nanoTime());
+    pendings.put(id, p);
+    lookups.put(user, id);
+    Duration left = Duration.between(now.get(), deadline).minus(LOOKUP_MARGIN);
+    p.timer = plugin.timers().once(left.compareTo(Timers.MIN_PERIOD) < 0 ? Timers.MIN_PERIOD : left, context.self(), new HeightsMsg.RequestTimeout(id));
+    if (state != State.BUILDING) {
+      plan(p, context); // with a folder that is not set or not readable the index is empty, and the WMS's kept tiles may still serve
+    }
+  }
+
+  private void planLookup(Pending p, WorkerContext<HeightsMsg> context) {
+    List<double[]> points = p.points;
+    Instant deadline = p.deadline;
+    if (points == null || deadline == null) {
+      return;
+    }
+    WmsSource w = wms(context);
+    WmsSource.Info info = w.info();
+    List<Planner.Selection> plans = new ArrayList<>(points.size());
+    Set<CellId> cells = new LinkedHashSet<>();
+    Set<Planner.WindowRequest> windows = new LinkedHashSet<>();
+    Set<WmsGrid.Tile> tiles = new LinkedHashSet<>();
+    for (double[] point : points) {
+      Planner.Selection selected = Planner.planPoint(index, info, point[0], point[1], partBytes);
+      plans.add(selected);
+      cells.addAll(selected.cells());
+      windows.addAll(selected.windows());
+      tiles.addAll(selected.tiles());
+    }
+    // what a login can make terrain read for one lookup is bounded by what its cache may hold: 64 positions in 64 cells are refused
+    long bytes = 0;
+    for (CellId id : cells) {
+      bytes += index.header(id).expectedSize();
+    }
+    if (bytes > limits.cacheBytes()) {
+      fail(p, 413, "the positions need " + (bytes >> 20) + " MB of height cells at once, at most " + (limits.cacheBytes() >> 20) + " MB: ask for fewer places");
+      return;
+    }
+    p.pointPlans = List.copyOf(plans);
+    p.phase = Phase.LOADING;
+    loadLocal(p, List.copyOf(cells), List.copyOf(windows));
+    // the tiles are noted as missing before any is asked for: an answer may come at once, and a request must not go on before all are noted
+    List<WmsGrid.Tile> asked = new ArrayList<>();
+    for (WmsGrid.Tile tile : tiles) {
+      CellCache.WmsKey key = new CellCache.WmsKey(tile);
+      GeoTiffResult.Raster held = cache.tile(tile);
+      if (held != null) {
+        p.tiles.put(key, held);
+        continue;
+      }
+      p.missing.add(key);
+      waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
+      if (loading.add(key)) {
+        asked.add(tile);
+      }
+    }
+    if (p.missing.stream().anyMatch(k -> k instanceof CellCache.WmsKey)) {
+      Duration wait = Duration.between(now.get(), deadline).minus(LOOKUP_WMS_MARGIN);
+      Cancellable earlier = p.wmsTimer;
+      if (earlier != null) {
+        earlier.cancel();
+      }
+      p.wmsTimer = plugin.timers().once(wait.compareTo(Timers.MIN_PERIOD) < 0 ? Timers.MIN_PERIOD : wait, context.self(), new HeightsMsg.WmsDeadline(p.id));
+    }
+    pump(context);
+    for (WmsGrid.Tile tile : asked) {
+      w.want(tile);
+    }
+    if (p.phase == Phase.LOADING && p.missing.isEmpty()) {
+      dispatch(p, context);
+    }
+  }
+
+  /** All the sources a lookup waited for are here (or given up): each position gets its own, and the heights are computed on a compute worker. */
+  private void dispatchLookup(Pending p, WorkerContext<HeightsMsg> context) {
+    List<double[]> points = p.points;
+    List<Planner.Selection> plans = p.pointPlans;
+    if (points == null || plans == null) {
+      return;
+    }
+    List<PointsJob.Point> job = new ArrayList<>(points.size());
+    boolean any = false;
+    for (int n = 0; n < points.size(); n++) {
+      Planner.Selection selected = plans.get(n);
+      List<DtedCell> cells = new ArrayList<>();
+      for (CellId id : selected.cells()) {
+        DtedCell cell = p.loaded.get(id.key());
+        if (cell != null) {
+          cells.add(cell);
+        }
+      }
+      List<GeoTiffResult.Raster> windows = new ArrayList<>();
+      for (Planner.WindowRequest request : selected.windows()) {
+        GeoTiffResult.Raster window = p.windows.get(new CellCache.WindowKey(request.path(), request.region()));
+        if (window != null) {
+          windows.add(window);
+        }
+      }
+      List<GeoTiffResult.Raster> tiles = new ArrayList<>();
+      for (WmsGrid.Tile tile : selected.tiles()) {
+        GeoTiffResult.Raster raster = p.tiles.get(new CellCache.WmsKey(tile));
+        if (raster != null) {
+          tiles.add(raster);
+        }
+      }
+      PointsJob.Point point = new PointsJob.Point(points.get(n)[0], points.get(n)[1], cells, windows, tiles);
+      any |= point.hasSources();
+      job.add(point);
+    }
+    if (!any) {
+      answerLookup(p, Collections.nCopies(points.size(), Double.NaN)); // no source has any of the positions
+      return;
+    }
+    p.phase = Phase.COMPUTING;
+    p.pointJob = new PointsJob(job, Viewshed.MAX_COMPUTE_NANOS);
+    serviceQueue.add(p.id);
+    pumpService(context);
+  }
+
+  private void pointsReply(HeightsMsg.PointsReply reply, WorkerContext<HeightsMsg> context) {
+    Integer on = computingOn.remove(reply.requestId());
+    if (on != null) {
+      computing[on]--;
+      pumpService(context);
+    }
+    Pending p = pendings.get(reply.requestId());
+    if (p == null) {
+      return; // timed out already
+    }
+    switch (reply.reply()) {
+      case Reply.Ok<PointsComputed> ok -> {
+        if (ok.value().outcome() == PointsComputed.Outcome.DONE) {
+          answerLookup(p, ok.value().heights());
+        } else {
+          fail(p, 503, "the heights took longer than the time they are given");
+        }
+      }
+      case Reply.Failed<PointsComputed> failed -> fail(p, 503, "the heights could not be computed: " + failed.reason());
+      case Reply.TimedOut<PointsComputed> timedOut -> fail(p, 503, "the heights were not computed in time");
+    }
+  }
+
+  /** The answer of a lookup: {@code {"heights": [h | null, …]}}, one for each position in order, in metres to a millimetre. */
+  private void answerLookup(Pending p, List<Double> heights) {
+    List<JsonValue> out = new ArrayList<>(heights.size());
+    for (double h : heights) {
+      out.add(Double.isNaN(h) ? JsonNull.INSTANCE : JsonNumber.of(round(h)));
+    }
+    finish(p);
+    respond(p, HttpReply.json(200, JsonObject.of(Map.of("heights", new JsonArray(out)))));
   }
 
   // ---------------------------------------------------------------- viewsheds
@@ -694,44 +1369,83 @@ final class Heights implements Handler<HeightsMsg> {
     }
   }
 
+  /** The cells and windows a request needs: those held are taken, the others are queued to be read, and the request waits for them. */
+  private void loadLocal(Pending p, List<CellId> cells, List<Planner.WindowRequest> windows) {
+    for (CellId id : cells) {
+      long key = id.key();
+      DtedCell cached = cache.get(key);
+      if (cached != null) {
+        p.loaded.put(key, cached);
+        continue;
+      }
+      p.missing.add(key);
+      waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
+      if (loading.add(key)) {
+        queue.add(Work.cell(index.path(id), id, index.header(id).expectedSize(), CELL_TIMEOUT));
+      }
+    }
+    for (Planner.WindowRequest w : windows) {
+      CellCache.WindowKey key = new CellCache.WindowKey(w.path(), w.region());
+      GeoTiffResult.Raster cached = cache.window(w.path(), w.region());
+      if (cached != null) {
+        p.windows.put(key, cached);
+        continue;
+      }
+      if (geoTiffUnavailable) {
+        p.unreadable++;
+        continue;
+      }
+      p.missing.add(key);
+      waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
+      if (loading.add(key)) {
+        queue.add(Work.tiffWindow(w.path(), w.region(), WINDOW_TIMEOUT));
+      }
+    }
+  }
+
   private void plan(Pending p, WorkerContext<HeightsMsg> context) {
-    switch (Planner.plan(index, p.request, limits, p.heightMap ? Planner.Subject.HEIGHT_MAP : Planner.Subject.VIEWSHED, partBytes)) {
+    if (p.service != null) {
+      planService(p, context);
+      return;
+    }
+    if (p.points != null) {
+      planLookup(p, context);
+      return;
+    }
+    Planner.Request wanted = p.request;
+    if (wanted == null) {
+      return;
+    }
+    switch (Planner.plan(index, wms(context).info(), wanted, limits, p.heightMap ? Planner.Subject.HEIGHT_MAP : Planner.Subject.VIEWSHED, partBytes)) {
       case Planner.Refused refused -> fail(p, refused.status(), refused.message());
       case Planner.Planned planned -> {
         p.plan = planned.plan();
         p.phase = Phase.LOADING;
-        for (CellId id : planned.plan().cells()) {
-          long key = id.key();
-          DtedCell cached = cache.get(key);
+        loadLocal(p, planned.plan().cells(), planned.plan().windows());
+        // the tiles are noted as missing before any is asked for: an answer may come at once, and a request must not go on before all are noted
+        List<WmsGrid.Tile> asked = new ArrayList<>();
+        for (WmsGrid.Tile tile : planned.plan().tiles()) {
+          CellCache.WmsKey key = new CellCache.WmsKey(tile);
+          GeoTiffResult.Raster cached = cache.tile(tile);
           if (cached != null) {
-            p.loaded.put(key, cached);
+            p.tiles.put(key, cached);
             continue;
           }
           p.missing.add(key);
           waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
           if (loading.add(key)) {
-            queue.add(Work.cell(index.path(id), id, index.header(id).expectedSize(), CELL_TIMEOUT));
+            asked.add(tile);
           }
         }
-        for (Planner.WindowRequest w : planned.plan().windows()) {
-          CellCache.WindowKey key = new CellCache.WindowKey(w.path(), w.region());
-          GeoTiffResult.Raster cached = cache.window(w.path(), w.region());
-          if (cached != null) {
-            p.windows.put(key, cached);
-            continue;
-          }
-          if (geoTiffUnavailable) {
-            p.unreadable++;
-            continue;
-          }
-          p.missing.add(key);
-          waiters.computeIfAbsent(key, k -> new ArrayList<>()).add(p.id);
-          if (loading.add(key)) {
-            queue.add(Work.tiffWindow(w.path(), w.region(), WINDOW_TIMEOUT));
-          }
+        if (p.missing.stream().anyMatch(k -> k instanceof CellCache.WmsKey)) {
+          long wait = Duration.ofSeconds(limits.timeoutSeconds() - 2).toNanos() - (System.nanoTime() - p.startedNanos);
+          p.wmsTimer = plugin.timers().once(Duration.ofNanos(Math.max(500_000_000L, wait)), context.self(), new HeightsMsg.WmsDeadline(p.id));
         }
         pump(context);
-        if (p.missing.isEmpty()) {
+        for (WmsGrid.Tile tile : asked) {
+          wms(context).want(tile);
+        }
+        if (p.phase == Phase.LOADING && p.missing.isEmpty()) {
           dispatch(p, context);
         }
       }
@@ -740,13 +1454,24 @@ final class Heights implements Handler<HeightsMsg> {
 
   private void dispatch(Pending p, WorkerContext<HeightsMsg> context) {
     Planner.Plan plan = p.plan;
-    if (plan == null || (p.loaded.isEmpty() && p.windows.isEmpty())) {
+    if (p.phase != Phase.LOADING) {
+      return;
+    }
+    if (p.service != null) {
+      dispatchService(p, context);
+      return;
+    }
+    if (p.points != null) {
+      dispatchLookup(p, context);
+      return;
+    }
+    if (plan == null || (p.loaded.isEmpty() && p.windows.isEmpty() && p.tiles.isEmpty())) {
       fail(p, 503, "none of the height cells could be read");
       return;
     }
     long remaining = Duration.ofSeconds(limits.timeoutSeconds()).toNanos() - (System.nanoTime() - p.startedNanos);
     long budget = Math.max(1_000_000_000L, Math.min(remaining, Viewshed.MAX_COMPUTE_NANOS));
-    ViewshedJob job = new ViewshedJob(plan.params(), List.copyOf(p.loaded.values()), List.copyOf(p.windows.values()), plan.spacingMetres(), budget);
+    ViewshedJob job = new ViewshedJob(plan.params(), List.copyOf(p.loaded.values()), List.copyOf(p.windows.values()), List.copyOf(p.tiles.values()), plan.spacingMetres(), budget);
     int best = 0;
     for (int c = 1; c < computing.length; c++) {
       if (computing[c] < computing[best]) {
@@ -768,6 +1493,7 @@ final class Heights implements Handler<HeightsMsg> {
     Integer on = computingOn.remove(reply.requestId());
     if (on != null) {
       computing[on]--;
+      pumpService(context);
     }
     Pending p = pendings.get(reply.requestId());
     if (p == null) {
@@ -838,7 +1564,7 @@ final class Heights implements Handler<HeightsMsg> {
     members.put("millis", JsonNumber.of(millis));
     members.put("notes", new JsonArray(notes));
     finish(p);
-    p.response.respond(HttpReply.json(200, JsonObject.of(members)));
+    respond(p, HttpReply.json(200, JsonObject.of(members)));
   }
 
   /**
@@ -846,7 +1572,7 @@ final class Heights implements Handler<HeightsMsg> {
    * a GeoTIFF file), the source in words, the raster's ground spacing, how many files and cells were read
    * and whether some ground took its height from a coarser source (function 13).
    */
-  private static void sourceMembers(Map<String, JsonValue> members, Pending p, Planner.Plan plan, boolean partlyFromCoarser) {
+  private void sourceMembers(Map<String, JsonValue> members, Pending p, Planner.Plan plan, boolean partlyFromCoarser) {
     Integer level = plan.level();
     members.put("level", level == null ? JsonNull.INSTANCE : JsonNumber.of(level));
     members.put("source", JsonString.of(plan.source()));
@@ -857,6 +1583,10 @@ final class Heights implements Handler<HeightsMsg> {
     }
     members.put("cells", JsonNumber.of(p.loaded.size() + files.size()));
     members.put("partlyFromCoarser", JsonBoolean.of(partlyFromCoarser));
+    // the WMS (function 16): tiles read, and whether some ground lacked its tiles while the WMS was on
+    members.put("wmsTiles", JsonNumber.of(p.tiles.size()));
+    WmsSource w = wms;
+    members.put("partlyWithoutWmsHeights", JsonBoolean.of(w != null && w.enabled() && (p.wmsMissed > 0 || p.wmsLate)));
   }
 
   /** A height in metres to a millimetre: bilinear heights between samples are not whole, and the answer need not say 412.0000001. */
@@ -868,6 +1598,7 @@ final class Heights implements Handler<HeightsMsg> {
     Integer on = computingOn.remove(reply.requestId());
     if (on != null) {
       computing[on]--;
+      pumpService(context);
     }
     Pending p = pendings.get(reply.requestId());
     if (p == null) {
@@ -918,28 +1649,54 @@ final class Heights implements Handler<HeightsMsg> {
     members.put("millis", JsonNumber.of(millis));
     members.put("notes", new JsonArray(notes));
     finish(p);
-    p.response.respond(HttpReply.json(200, JsonObject.of(members)));
+    respond(p, HttpReply.json(200, JsonObject.of(members)));
   }
 
   private void requestTimeout(long requestId) {
     Pending p = pendings.get(requestId);
-    if (p != null) {
-      fail(p, 503, "the " + p.subject() + " took longer than " + limits.timeoutSeconds() + " seconds");
+    if (p == null) {
+      return;
     }
+    if (p.service != null) {
+      finish(p); // the deadline is the asker's: ECore has answered it TIMEOUT, and an answer now would be dropped
+      return;
+    }
+    if (p.points != null) {
+      fail(p, 503, "the heights took longer than the time they are given");
+      return;
+    }
+    fail(p, 503, "the " + p.subject() + " took longer than " + limits.timeoutSeconds() + " seconds");
   }
 
   private void fail(Pending p, int status, String message) {
     finish(p);
-    p.response.respond(Bodies.error(status, message));
+    ServiceCall call = p.service;
+    if (call != null) {
+      call.reply().fail(message);
+      return;
+    }
+    respond(p, Bodies.error(status, message));
+  }
+
+  private static void respond(Pending p, HttpReply reply) {
+    ResponseHandle response = p.response;
+    if (response != null) {
+      response.respond(reply);
+    }
   }
 
   /** Forgets a request: its timer, its place among the waiters and the user's running mark. */
   private void finish(Pending p) {
     pendings.remove(p.id);
     running.remove(p.user, p.id);
+    lookups.remove(p.user, p.id);
     Cancellable timer = p.timer;
     if (timer != null) {
       timer.cancel();
+    }
+    Cancellable wmsTimer = p.wmsTimer;
+    if (wmsTimer != null) {
+      wmsTimer.cancel();
     }
     for (Object key : p.missing) {
       List<Long> waiting = waiters.get(key);
@@ -986,6 +1743,10 @@ final class Heights implements Handler<HeightsMsg> {
       box.put("east", JsonNumber.of(area[2]));
       box.put("north", JsonNumber.of(area[3]));
       members.put("area", JsonObject.of(box));
+    }
+    WmsSource w = wms;
+    if (w != null) {
+      members.put("wms", w.statusJson());
     }
     members.put("cacheCells", JsonNumber.of(cache.size()));
     members.put("cacheBytes", JsonNumber.of(cache.bytes()));

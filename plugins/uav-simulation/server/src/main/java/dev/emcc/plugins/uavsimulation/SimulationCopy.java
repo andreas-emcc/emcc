@@ -92,8 +92,13 @@ final class SimulationCopy {
     symbols.keySet().retainAll(ids);
   }
 
-  /** Replaces everything with a snapshot or a query's answer, read at {@code now}. */
+  /**
+   * Replaces everything with a snapshot or a query's answer, read at {@code now}. A symbol held before
+   * and not moved since keeps its last move's time and its climb rate: another camera's
+   * change makes a new subscription, and must not make this one's picture hop.
+   */
   void replace(List<MapObject> objects, List<Layer> allLayers, long sequence, Instant now) {
+    Map<UUID, Entry> before = Map.copyOf(symbols);
     layers.clear();
     symbols.clear();
     for (Layer layer : allLayers) {
@@ -102,7 +107,7 @@ final class SimulationCopy {
       }
     }
     for (MapObject object : objects) {
-      keep(object, now);
+      keep(object, now, before.get(object.id()));
     }
     sequenceNo = sequence;
     if (firstPending) {
@@ -185,14 +190,10 @@ final class SimulationCopy {
     }
   }
 
-  private void keep(MapObject object, Instant now) {
-    keep(object, now, null);
-  }
-
   /**
    * Keeps a symbol in a Simulation layer. An update that leaves the position, direction and speed as
    * they were (a new name or label) keeps the time of the last move, so the extrapolation does not
-   * start again from an old position.
+   * start again from an old position. Another update takes its climb rate from the one held.
    */
   private void keep(MapObject object, Instant now, @Nullable Entry held) {
     if (!layers.contains(object.content().layerId())) {
@@ -202,9 +203,8 @@ final class SimulationCopy {
     if (p == null) {
       return;
     }
-    if (held != null && held.platform.fix().position().equals(p.fix().position())
-        && java.util.Objects.equals(held.platform.fix().direction(), p.fix().direction()) && java.util.Objects.equals(held.platform.fix().speed(), p.fix().speed())) {
-      p = new Platform(held.platform.fix(), p.name(), p.label());
+    if (held != null) {
+      p = new Platform(p.fix().after(held.platform.fix()), p.name(), p.label());
     }
     symbols.put(object.id(), new Entry(object.content().layerId(), object.version(), p));
   }

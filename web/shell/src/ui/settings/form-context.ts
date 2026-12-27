@@ -3,6 +3,7 @@ import { createContext, type ComponentType } from 'react';
 import type { KnownLayers } from '../../layers/known.ts';
 import type { LayerCreator } from '../../layers/creator.ts';
 import type { CredentialNames } from './credentials.ts';
+import type { PositionServices } from './position.ts';
 
 /** SDK 1.10.0 (CR-0056 part 2): the settings fields a plugin's web part draws, in that plugin's form. */
 export interface DrawnFields {
@@ -37,10 +38,12 @@ export interface FormContextValue {
   readonly credentials: CredentialNames | null;
   /** SDK 1.10.0: the fields the plugin draws; null where the form has none (every field generated). */
   readonly drawn: DrawnFields | null;
+  /** M12 C5 (ADR-0075): the services a position field reaches; null where the form has none (decimal degrees only, no map). */
+  readonly positions: PositionServices | null;
 }
 
 export const FormContext = createContext<FormContextValue>({
-  idPrefix: 'settings', problemsAt: () => [], problemsUnder: () => [], needsAttention: () => false, setInvalid: () => undefined, layers: null, creator: null, credentials: null, drawn: null,
+  idPrefix: 'settings', problemsAt: () => [], problemsUnder: () => [], needsAttention: () => false, setInvalid: () => undefined, layers: null, creator: null, credentials: null, drawn: null, positions: null,
 });
 
 /** The DOM id of the input at `pointer`. */

@@ -411,4 +411,20 @@ class ModelsTest {
     assertThat(((JsonObject) ((JsonArray) target.get().get("cameras")).get(0)).getObject("settings").get("modelSoftness"))
         .as("exported before it").isEqualTo(JsonNumber.of(1));
   }
+
+  @Test
+  @DisplayName("BEJ A: a climbing helicopter's model goes on at its climb, as the aim at it does, and never above what a pose may carry")
+  void aClimbingModel() {
+    Rig rig = rig(null);
+    Position p = Position.of(17.3, 62.4, 19_000);
+    UUID hawk = rig.track(p);
+    UUID helicopter = rig.symbol(at(along(p, 0, 2000), 19_990), HELICOPTER, 90.0, 20.0, "Helicopter", rig.ctx.defaultLabel());
+    start(rig, hawk, "\"mode\": \"trackObject\", \"target\": \"" + helicopter + "\", \"models\": true");
+    rig.ctx.advance(Duration.ofSeconds(1));
+    rig.move(helicopter, at(along(along(p, 0, 2000), 90, 20), 19_995), 90.0, 20.0);
+    rig.ctx.advance(Duration.ofMillis(520));
+    assertThat(position((JsonObject) lastObjects(rig).get(0)).get(2)).isCloseTo(19_997.6, within(0.3));
+    rig.ctx.advance(Duration.ofMillis(900));
+    assertThat(position((JsonObject) lastObjects(rig).get(0)).get(2)).isEqualTo(20_000);
+  }
 }

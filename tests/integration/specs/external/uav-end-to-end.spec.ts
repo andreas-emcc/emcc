@@ -11,7 +11,7 @@ import { inverse } from '../../lib/geodesy.mjs';
 import { LiveClient } from '../../lib/live.mjs';
 import { withM0 } from '../../lib/m0';
 import { freeUdpPort } from '../../lib/udp-peer.mjs';
-import { flyCamera, fmvSettings, installedBrowser, json, latest, makeImagery, startTap, states, value, type State } from '../../lib/uav';
+import { flyCamera, fmvSettings, installedBrowser, json, latest, makeImagery, startTap, states, value, type State, terrainGround } from '../../lib/uav';
 
 // M9 T2, the UAV end to end (the fmv brief's criterion 34 and uav-simulation's criterion 18; ADR-0059): a
 // uav-simulation camera rides a simulator track flying east over Sundsvall at 750 m, fixed at azimuth 90° and
@@ -92,10 +92,10 @@ test('the UAV end to end: a uav-simulation camera on a simulator track, fmv\'s o
     const tap = await startTap(outPort, inPort);
     try {
       // fmv: the output link to the outside receiver, the input link where it passes the stream on, and the folders.
+      await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
       const values = await fmvSettings(server, (v) => ({
         ...v,
         imageryFolder: imagery,
-        terrainFolder: DTED,
         links: [
           { name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: outPort },
           { name: IN_LINK, direction: 'in', mode: 'udp', port: inPort },

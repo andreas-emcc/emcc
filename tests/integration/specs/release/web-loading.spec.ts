@@ -46,6 +46,13 @@ function versionOf(folder: string): string {
   return /emcc\.version=(.*)/.exec(readFileSync(join(folder, 'version.properties'), 'utf8'))![1].trim();
 }
 
+/** The hash of the file a release serves at a web path, from its folder; null when it has none. */
+function shippedSha(release: string, path: string): string | null {
+  const name = decodeURIComponent(path.replace(/[?#].*$/, ''));
+  const file = name.startsWith('/plugins/') ? join(release, name) : join(release, 'web', name === '/' ? 'index.html' : name);
+  return existsSync(file) ? sha(readFileSync(file)) : null;
+}
+
 /** Every file below `folder`, dated `when`. */
 function dateBack(folder: string, when: Date): number {
   let n = 0;
@@ -108,10 +115,8 @@ test('after an upgrade on the same address, a normal reload loads the new releas
     // 1. The older release, opened; a platform and a camera made.
     const first = await startRelease(older, port, 'older', ['-standalone']);
     runs.push(first);
-    const firstAnswers = recordAnswers(page, url);
     await page.goto(`${url}/`);
     await shellUp(page);
-    await firstAnswers.done();
     const olderHeaders = { root: await headers(url, '/'), plugin: await headers(url, '/plugins/uav-simulation/web/index.js') };
     test.info().annotations.push({ type: `${olderVersion}'s headers (recorded only)`, description: JSON.stringify(olderHeaders) });
     const live = await LiveClient.open(url);
@@ -128,7 +133,6 @@ test('after an upgrade on the same address, a normal reload loads the new releas
       body: JSON.stringify({ platform: platform.entityId, mode: 'fixed', azimuth: 90, depression: 30, horizontalFov: 20 }),
     });
     expect(made.status, `the camera on ${olderVersion}: ${await made.clone().text()}`).toBe(200);
-    const byUrl = new Map(firstAnswers.seen.filter((s) => s.sha !== null).map((s) => [s.url, s.sha!]));
     await first.stop();
     runs.pop();
 
@@ -136,7 +140,7 @@ test('after an upgrade on the same address, a normal reload loads the new releas
     rmSync(join(newer, 'data'), { recursive: true, force: true });
     cpSync(join(older, 'data'), join(newer, 'data'), { recursive: true });
     const dated = dateBack(join(newer, 'web'), OLD_DATE) + dateBack(join(newer, 'plugins'), OLD_DATE);
-    test.info().annotations.push({ type: 'dated back', description: `${dated} files of web/ and plugins/ to ${OLD_DATE.toISOString()}; ${olderVersion}'s answers kept: ${byUrl.size}` });
+    test.info().annotations.push({ type: 'dated back', description: `${dated} files of web/ and plugins/ to ${OLD_DATE.toISOString()}` });
     expect(statSync(join(newer, 'web', 'index.html')).mtime.getTime(), 'index.html dated back').toBe(OLD_DATE.getTime());
     const second = await startRelease(newer, port, 'newer', ['-standalone']);
     runs.push(second);
@@ -156,7 +160,8 @@ test('after an upgrade on the same address, a normal reload loads the new releas
     for (const s of notModified) {
       const fresh = await fetch(`${url}${s.url}`);
       const now = sha(Buffer.from(await fresh.arrayBuffer()));
-      if (byUrl.get(s.url) !== now) changed.push(s.url);
+      // Against the older release's own file: the page's answers may end before its last plugin's file is recorded.
+      if (shippedSha(older, s.url) !== now) changed.push(s.url);
     }
     const statuses = new Map<number, number>();
     for (const s of answers.seen) statuses.set(s.status, (statuses.get(s.status) ?? 0) + 1);

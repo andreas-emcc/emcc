@@ -203,4 +203,24 @@ class UserDocumentStoreTest {
     assertThat(store.delete(ALICE, "core", "clock")).isEqualTo(new Result.Written());
     assertThat(store.get(ALICE, "core", "clock")).isEqualTo(new Result.Missing());
   }
+
+  @Test
+  void theUpgradesCheckReadsEveryDocumentAndNamesTheUnreadableOnesByTheirFolder() throws IOException {
+    UserDocumentStore store = new UserDocumentStore(dir, JSON);
+    store.put(ALICE, "core", "setup.current", json("{\"a\": 1}"));
+    store.put(BOB, "core", "clock", json("\"utc\""));
+    Path broken;
+    try (var users = Files.list(dir.resolve(UserDocumentStore.FOLDER))) {
+      broken = users.sorted().findFirst().orElseThrow().resolve("n-core").resolve("d-broken.json");
+    }
+    Files.writeString(broken, "{not json");
+
+    UserDocumentStore.Checked checked = new UserDocumentStore(dir, JSON).checkReadOnly();
+
+    assertThat(checked.users()).isEqualTo(2);
+    assertThat(checked.documents()).isEqualTo(3);
+    assertThat(checked.unreadable()).containsExactly(dir.resolve(UserDocumentStore.FOLDER).relativize(broken).toString()
+        .replace('\\', '/'));
+    assertThat(String.join(" ", checked.unreadable())).doesNotContain(ALICE).doesNotContain(BOB);
+  }
 }

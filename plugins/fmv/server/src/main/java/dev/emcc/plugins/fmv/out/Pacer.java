@@ -58,19 +58,32 @@ public final class Pacer {
     if (queue.isEmpty()) {
       return -1;
     }
-    return next == Long.MIN_VALUE ? 0 : Math.max(0, next - now);
+    return freeInNanos(now);
   }
 
   /** The next datagram if it may go at {@code now}, else {@code null}; its time on the wire starts now. */
   public @Nullable Bytes take(long now) {
-    if (queue.isEmpty() || (next != Long.MIN_VALUE && now < next)) {
+    if (queue.isEmpty() || freeInNanos(now) > 0) {
       return null;
     }
     Bytes d = queue.removeFirst();
     queuedBytes -= d.size();
-    long start = next == Long.MIN_VALUE ? now : Math.max(next, now - CREDIT_NANOS);
-    next = start + (long) Math.ceil(d.size() * nanosPerByte);
+    spend(d.size(), now);
     return d;
+  }
+
+  /** How long until the wire is free for a datagram, queued or not: 0 now. */
+  public long freeInNanos(long now) {
+    return next == Long.MIN_VALUE ? 0 : Math.max(0, next - now);
+  }
+
+  /**
+   * A datagram that did not wait in the queue goes at {@code now} (the sender's PCR packets, FW-6):
+   * its time on the wire counts as a queued one's would, so the rate holds.
+   */
+  public void spend(int bytes, long now) {
+    long start = next == Long.MIN_VALUE ? now : Math.max(next, now - CREDIT_NANOS);
+    next = start + (long) Math.ceil(bytes * nanosPerByte);
   }
 
   /** The datagrams dropped so far for want of room. */

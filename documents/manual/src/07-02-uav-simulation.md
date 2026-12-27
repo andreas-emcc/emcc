@@ -30,13 +30,13 @@ A camera does not film anything. emcc **draws** its picture, frame by frame, fro
 
 | What | What it is, and where it goes | Without it |
 |---|---|---|
-| **Height data** | DTED cells (files `.dt0`, `.dt1` and `.dt2`) in `settings/terrain` in the emcc folder, one subfolder for each cell. This is the folder that **Terrain folder** names in Settings, under FMV. The Terrain tools read the same folder by default | The ground is **flat at 0 m**. The setting's own hint says so: *empty ground is flat at 0 m* |
+| **Height data** | DTED cells (files `.dt0`, `.dt1` and `.dt2`) in `settings/terrain` in the emcc folder, one subfolder for each cell. This is the folder that the **Terrain** plugin reads: the camera gets its heights from that plugin, not from a setting of its own. Where the administrator has set up a WMS that serves heights, that works too | The ground is **flat at 0 m** |
 | **Imagery** | One **imagery set**: a subfolder of `settings/imagery` with aerial photographs as tiles and a file, `imagery.json`, that says where each tile lies. This is the folder that **Imagery folder** names | The ground is **plain grey** |
 | **A WMS** (optional) | A map server that fills in where the imagery set has no tile. Off by default. Step 11 | The ground without a tile stays grey |
 | **The encoder** | `tools/ffmpeg/ffmpeg.exe`, which is in the release. emcc runs it to make H.264 video from the pictures | The camera makes its poses but sends nothing, and says *No encoder installed*. See the table at the end |
 | **The permissions** | Lines in `settings/emcc.properties`. They are in the release already | With a login, nobody sees the Cameras panel, or the video |
 
-**The height data.** You bring DTED files of your own, from a source that you may use, and put them into `settings/terrain` in the emcc folder, one subfolder for each longitude and one file for each cell and level, for example `e011/n59.dt2`. They must cover the place where the camera looks. Nothing needs to be set: the folder is where emcc looks. See [Terrain](05-20-terrain.md) for the format.
+**The height data.** You bring DTED files of your own, from a source that you may use, and put them into `settings/terrain` in the emcc folder, one subfolder for each longitude and one file for each cell and level, for example `e011/n59.dt2`. They must cover the place where the camera looks. Nothing needs to be set: the folder is where the Terrain plugin looks, and the camera asks that plugin. See [Terrain](05-20-terrain.md) for the format, and for what to do when the server is already running.
 
 **The imagery.** emcc comes with no photographs. You bring a set of your own. Each tile is a JPEG or PNG file, and `imagery.json` lists them:
 
@@ -82,9 +82,9 @@ The three Cameras permissions go to the groups that have the same permissions in
 The output link is the part of FMV that draws the pictures and sends them.
 
 1. Open **Settings**, then **FMV** under Data Links.
-2. Look at the page. The group **Compute threads** says how many cameras may be drawn at once. **Imagery folder** and **Terrain folder** name the two folders of step 1, and **WMS imagery** is the optional map server.
+2. Look at the page. The group **Compute threads** says how many cameras may be drawn at once. **Imagery folder** names the folder of the photographs from step 1, **Videos on a wall** is a setting that has nothing to do with the cameras, and **WMS imagery** is the optional map server. There is no height setting: the heights come from the Terrain plugin.
 
-![The settings of FMV](images/guide-uav-fmv-settings.png "Settings, FMV: the compute threads, the two folders and the WMS, above the table of links.")
+![The settings of FMV](images/guide-uav-fmv-settings.png "Settings, FMV: the compute threads, the imagery folder, Videos on a wall and the WMS, above the table of links.")
 
 3. Click **Add link** above the table. In the form on the right write the name `Camera out` and set **Direction** to **out**. Click **Save link**. Leave **Address** and **Port** empty for now.
 
@@ -195,7 +195,7 @@ Take the folder away again. The set that covers the camera is used; if several s
 ## 9. Put in the height data
 
 1. Put your DTED files into `settings/terrain`, as in step 1.
-2. **Stop** the camera, wait about five seconds, and **Start** it again. The track is still paused.
+2. If the server was running when you put the files in, restart it, as [Terrain](05-20-terrain.md) says: the Terrain plugin reads the folder when it starts. Then **Stop** the camera, wait about five seconds, and **Start** it again, so that it asks for its ground anew. The track is still paused.
 
 ![The video with imagery over height data](images/guide-uav-video-relief.png "The same pose with the heights: the photographs lie on the real ground, which is not at 0 m here.")
 
@@ -280,7 +280,7 @@ A unit with any other symbol, for example a UAV, a ship, or a land unit that is 
 
 9. Place a hostile armour unit where the camera looks, and look at the video: it is drawn as your model, and the model faces the way the track moves.
 
-**What happened when this was tried.** On the release candidate a box-shaped model of 8 × 3 × 3 m, `scout.glb`, a rule for hostile and suspect armour, and a second file, `truck.glb`, were put in the folder: after the restart the Monitor said 5 models, the scout `8.0 × 3.0 × 3.0` from the admin's folder, and the truck (7 × 3.5 × 4 m) as the admin's, replacing the shipped one. In a second try, on the final release, the video of a camera that looked at a placed hostile tank drew the scout, a test model with a red front half and a blue back half, in the tank's place, and the shipped truck beside it; with two equal rules for hostile tanks, the first in the file won. The tank does not move, so which way a model faces along a moving track was not seen.
+**What happened when this was tried.** On the release candidate a box-shaped model of 8 × 3 × 3 m, `scout.glb`, a rule for hostile and suspect armour, and a second file, `truck.glb`, were put in the folder: after the restart the Monitor said 5 models, the scout `8.0 × 3.0 × 3.0` from the admin's folder, and the truck (7 × 3.5 × 4 m) as the admin's, replacing the shipped one. In a second try, on the final M11 release, the video of a camera that looked at a placed hostile tank drew the scout, a test model with a red front half and a blue back half, in the tank's place, and the shipped truck beside it; with two equal rules for hostile tanks, the first in the file won. The tank does not move, so which way a model faces along a moving track was not seen.
 
 ## 13. Stop
 
@@ -320,7 +320,7 @@ The states that you may meet in this guide look like this.
 | *No encoder installed*, and in the Monitor *no converter: tools\ffmpeg\ffmpeg.exe is not there* | The encoder is not where emcc looks. Put `ffmpeg.exe` back into `tools/ffmpeg`, then **save the output link again**: change a value in the form, for example the bit rate. The camera does not start sending again by itself |
 | The ground is grey, and the Monitor counts *no imagery* | No imagery set covers where the camera looks, or the camera has not been stopped and started since you put the set in. Check the corners in `imagery.json` and that the set is in the folder that **Imagery folder** names |
 | The Monitor says *imagery set ... refused* | The set has no `source` or no `licence`, a tile of the wrong size or a file that is not a picture. The message says which. Correct the file, stop the camera, wait, and start it |
-| The ground is flat | No DTED cell covers the camera. Put the cell into `settings/terrain`, and stop and start the camera |
+| The ground is flat | No height data covers the camera, or the Terrain plugin is not running (the FMV line in the Monitor then says *Ground: no height service*). Put the DTED cell into `settings/terrain`, restart the server if it was running, and stop and start the camera |
 | The camera's state is **Platform gone** | The track was deleted, or left Simulation. The camera stopped by itself. Make a new camera on a new track with **New camera**: a camera cannot be moved to another track |
 | The camera's state is **Target gone**, and the mode is **Track an object** | The target was deleted. The camera keeps its last angles. Select another symbol, choose **Use selection**, and **Save**. **Save** does not work in another mode until the target is replaced, and the form does not say why |
 | The camera's output says **(missing)** | The output link was switched off or removed. Switch it on in Settings, under FMV, or choose another output |

@@ -42,7 +42,7 @@ function TracksPanel() {
 
 - **`ctx.ui.addMapPaneOverlay({ id, position, order?, component, workspaces? })`:** a small control over the map at `top-left`, `top-right`, `bottom-left` or `bottom-right`. The shell stacks a corner's overlays in one column by `order` (default 100), top corners downwards and bottom corners upwards; `map-view-2d` uses 10 and 20 at `top-right`. Default workspaces `['core.view']`. From SDK 1.10.0 the shell hides every overlay while Settings or Monitor is shown and keeps it mounted, so a video plays on; the plugin does nothing for it.
 - **`ctx.ui.addTopBarItem({ id, order?, component, workspaces? })`:** a small control on the right of the top bar; lower `order` stands further left (default 100). The shell caps its width. **Without `workspaces` it appears in every workspace**, unlike a panel (`topBarItemAppearsIn`).
-- **`FloatingWindow`** (a component, [`window.tsx`](../../../web/plugin-sdk/src/components/window.tsx)): a window that stays open while the user works elsewhere, e.g. a live video beside the map. Props: `open`, `title`, `onClose`, `defaultSize` (default 480 × 320), `minSize` (default 240 × 160). It moves by its title bar and resizes from its lower right corner, with the pointer or the arrow keys (`WINDOW_STEP` 10 px, with Shift `WINDOW_STEP_SHIFT` 50 px), stays inside the browser window (`clampWindow`), and closes on its button or Escape. Several may be open; each opens `WINDOW_OFFSET` (24 px) from the one before, and the last opened or pressed is in front. Its position is not stored.
+- **`FloatingWindow`** (a component, [`window.tsx`](../../../web/plugin-sdk/src/components/window.tsx)): a window that stays open while the user works elsewhere, e.g. a live video beside the map. Props: `open`, `title`, `onClose`, `defaultSize` (default 480 × 320), `minSize` (default 240 × 160). It moves by its title bar and resizes from its lower right corner, with the pointer or the arrow keys (`WINDOW_STEP` 10 px, with Shift `WINDOW_STEP_SHIFT` 50 px), stays inside the browser window (`clampWindow`), and closes on its button or Escape. Several may be open; each opens `WINDOW_OFFSET` (24 px) from the one before, and the last opened or pressed is in front. Its position is not stored. **A separate browser window** of one of the plugin's views, with its own live connection, is the window API's (web SDK 1.14.0, [windows.md](windows.md)).
 - **`ctx.ui.setMapView(view)`** is only for the one active plugin of kind `map-view`, which holds the Map Pane.
 
 ### Workspaces
@@ -68,6 +68,15 @@ The `workspaces` filter is on panels, map pane overlays, top-bar items, object a
 
 A plugin's code keeps running while its panels are unmounted.
 
+### Layer files (1.14.0)
+
+A layer and its objects can be saved as a file and loaded again ([ADR-0074](../../adr/0074-layer-files.md); CR-0068 parts 2 and 3). The dialogs, the file, the checks and the import's job are the shell's and ECore's: a plugin only opens them.
+- **`ctx.ui.openLayerExport(layerId)`** opens the export dialog for that layer. The shell checks the right to see it, shows the count and the highest classification, and saves `<layer name>.emcc-layer.json`.
+- **`ctx.ui.openLayerImport()`** opens the import dialog for the workspace shown, where the import goes. The shell checks the whole file and shows a preview (the counts, the highest classification, the warnings, and for "ids kept" what would be new, changed and removed). The user chooses a copy (new ids) or the ids kept (the layer's objects that the file lacks are deleted), and ECore runs the job.
+- Both return at once; both are optional in 1.14.0 (`ctx.ui.openLayerExport?.(id)`): the freeze kept them so (the owner, AXN, 2026-12-21), and the shell always gives them. Making them required waits for the next SDK version; the JSDoc's "required from it" is out of date until then. `layer-panel` calls them from "Export layer…" and "Import layer…" (its brief, functions 25 and 26).
+- **The file** is `model/schemas/layer-file.schema.json` with model rule 26. Neither SDK has a type for it.
+- **Tests:** the fake records `layerExportsOpened` (the layer ids) and `layerImportsOpened` (with the workspace shown).
+
 ### The user's setup
 
 Each user's setup (panes, map, panels' state) is saved and restored per workspace, and can be named. A plugin saves and restores only its own share: `ctx.setup.register({ save, restore })` returns an `Unsubscribe` (a second registration replaces the first), and `ctx.setup.changed()` tells the shell that the share changed (it saves at most about once per second). `save()` returns JSON of at most `MAX_SETUP_SHARE_BYTES` (64 KiB; `jsonBytes` measures it); a larger share is not saved. `restore(share)` ignores a share it cannot read, keeps the current state and warns in the status; it never throws.
@@ -92,7 +101,7 @@ All are controlled (the plugin keeps the state), built from the tokens, and expo
 | `Menu` | A plugin's own small menu that takes the focus when it appears, e.g. in a `Popover`. Object actions use the shell's menu instead. |
 | `Popover` | A small floating panel anchored to a control, in the browser's top layer; asks to close on Escape and a press outside. |
 | `ConfirmDialog` | A modal question before something that cannot be undone; Cancel has the focus. |
-| `Notice` | A short message in a panel: `info`, `warning` or `error`. |
+| `Notice` | A short message in a panel: `info`, `warning` or `error`. A live region; from 1.14.0 `live={false}` makes it a plain one, for text that a live region elsewhere (e.g. a `PanelFoot`'s status) already says. |
 | `List`, `ListRow` | A list of rows, one Tab stop, arrow keys move the focus, Space selects, Enter activates, `onMenu` on a right click. |
 | `Tree` | Folders and items with the tree keys, and drag and drop with `onDrop` and `canDrop`. |
 | `Chip` | A state as an icon and a word (`ok`, `warning`, `error`, `info`, `neutral`), never a colour alone. |

@@ -129,6 +129,34 @@ class MissionLinkTest {
     }
   }
 
+  @Test
+  void takenBackOnTheGroundTheVehicleLeavesItsMissionSoALaterArmStartsNothing() {
+    // STPA-9 (the external review): function 22's "taken back, it stops its mission" also on the ground. Before the fix
+    // a vehicle waiting disarmed in Mission mode kept it, so the next arm after a later hand-over took off.
+    DatagramSocket controller = Rig.controllerSocket();
+    try (Rig rig = new Rig(Rig.udpLink(Rig.freeUdpPort(), controller.getLocalPort(), FlyingTest.QUAD), controller, true).started()) {
+      assertThat(upload(rig, MissionTestItems.five())).isEqualTo(Mav.MISSION_ACCEPTED);
+      FlyingTest.post(rig, "hand-over", FlyingTest.PILOT);
+      assertThat(FlyingTest.command(rig, Mav.CMD_MISSION_START, 0, 0)).as("disarmed on the ground: it waits").isEqualTo(Mav.RESULT_ACCEPTED);
+      rig.seconds(1.1);
+      assertThat(of(rig.receive(), Messages.HEARTBEAT.id()).getLast().message().integer("custom_mode")).isEqualTo(Mav.px4CustomMode(4, 4));
+
+      assertThat(FlyingTest.post(rig, "take-back", FlyingTest.PILOT).reply().status()).isEqualTo(200);
+      rig.seconds(1.1);
+      List<Rig.Received> got = rig.receive();
+      assertThat(of(got, Messages.HEARTBEAT.id()).getLast().message().integer("custom_mode")).as("Ready").isEqualTo(Mav.px4CustomMode(4, 1));
+      assertThat(of(got, Messages.MISSION_CURRENT.id()).getLast().message().integer("mission_state"))
+          .as("the mission stays, not running").isEqualTo(Mav.MISSION_STATE_NOT_STARTED);
+
+      FlyingTest.post(rig, "hand-over", FlyingTest.PILOT);
+      assertThat(FlyingTest.command(rig, Mav.CMD_COMPONENT_ARM_DISARM, 1)).isEqualTo(Mav.RESULT_ACCEPTED);
+      rig.seconds(3);
+      assertThat(of(rig.receive(), Messages.EXTENDED_SYS_STATE.id()).getLast().message().integer("landed_state"))
+          .as("armed later, it stays on the ground").isEqualTo(Mav.LANDED_ON_GROUND);
+      assertThat(mission(get(rig, "/vehicles", VIEWER, 200)).get("count")).isEqualTo(JsonNumber.of(5));
+    }
+  }
+
   /** Criterion 30's mission, as {@code MissionTest} has it: take-off, three waypoints (latitude ≠ longitude), return. */
   static final class MissionTestItems {
     private MissionTestItems() {}

@@ -1,6 +1,7 @@
 // Quick run: @plugin-layer-panel @plugin-map-view-2d @plugin-coordinates @plugin-gmti @plugin-simulator @settings
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { pageQuiet } from '../../lib/barrier';
 import { applied, watchRequests, type Request, type State } from '../../lib/fields';
 import { layersPanel, newLayer, newLayerButton, openNewLayer } from '../../lib/layer-panel';
 import { seededLayer, type LiveClient } from '../../lib/live.mjs';
@@ -64,7 +65,7 @@ test('T-171: "New layer" asks for the name and the classification; Escape and Ca
     await expect(dialog.dialog).toContainText('Enter a name');
     await dialog.create.click();
     await expect(dialog.dialog, 'still open').toBeVisible();
-    await page.waitForTimeout(500);
+    await pageQuiet(page, 500); // nothing may be sent: the wait, then the page's own barrier (TEST-5)
     expect(layerCreates(sent), 'Escape, Cancel and an empty name sent nothing').toEqual([]);
 
     // A typed name, trimmed, and RESTRICTED: one create with the default label at RESTRICTED.
@@ -93,7 +94,7 @@ test('T-171: "New layer" asks for the name and the classification; Escape and Ca
     const first = await nextEvent(live, (e) => e.entityType === 'layer' && e.operation === 'create' && e.state.name === name);
     expect(name).toBe('Layer 1');
     expect(first.state.label.classification).toBe('SECRET');
-  });
+  }, { probe: true }); // the probe: the page's barrier (lib/barrier.ts)
 });
 
 test('T-171 (A4): the layer picker\'s "+" in Settings › gmti offers the same classifications, and its layer gets the one chosen', async ({ browser }, testInfo) => {

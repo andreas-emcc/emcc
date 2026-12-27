@@ -25,7 +25,9 @@ describe('layer-panel web part', () => {
 
   // T-204 (SDK 1.8.0 parts C and D): name once, icon always; no settings, so no hints to give.
   it('gives the Settings list and the panel the icon Layers, and shows no heading repeating the title (T-204)', async () => {
-    expect([manifest.sdkVersion, manifest.icon, pluginIcon(manifest.icon)]).toEqual(['^1.8.0', 'Layers', Layers]);
+    // ^1.8.0 or later (M12: ^1.14.0).
+    expect(Number(/^\^1\.(\d+)\.\d+$/.exec(manifest.sdkVersion)?.[1])).toBeGreaterThanOrEqual(8);
+    expect([manifest.icon, pluginIcon(manifest.icon)]).toEqual(['Layers', Layers]);
     expect('settings' in manifest).toBe(false);
     const server = new FakeServer([layer('A', 1)]);
     const one = await openBrowser(server, { workspaces: [{ id: 'simulator.simulation', name: 'Simulation', order: 10 }], workspace: 'simulator.simulation' });

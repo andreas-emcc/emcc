@@ -45,15 +45,23 @@ function RangeSection(props: { readonly state: TerrainState; readonly controller
 }
 
 /** The notice about the height data; each tool says what it cannot do without it (`what`: "viewsheds" or "height maps"). */
-/** Whether the index is ready and holds nothing to read heights from: no DTED cell and no GeoTIFF file. */
+/** Whether the index is ready and holds nothing to read heights from: no DTED cell, no GeoTIFF file, and no WMS that fetches or has kept tiles. */
 function noHeightData(state: TerrainState): boolean {
-  return state.heights?.state === 'ready' && state.heights.cells === 0 && state.heights.geoTiffFiles === 0;
+  const h = state.heights;
+  return h?.state === 'ready' && h.cells === 0 && h.geoTiffFiles === 0 && !h.wmsEnabled && h.wmsTiles === 0;
 }
 
 /** What the answer says it read: the source the raster was planned at and how many files or cells. */
-function dataRow(result: { readonly source: string; readonly cells: number }): string {
+function dataRow(result: { readonly source: string; readonly cells: number; readonly wmsTiles: number }): string {
+  const tiles = `${String(result.wmsTiles)} ${result.wmsTiles === 1 ? 'tile' : 'tiles'}`;
+  if (result.source.startsWith('WMS')) {
+    // the cells and files beside the WMS tiles are the local sources under it, the next source where a tile is missing
+    const local = result.cells === 0 ? '' : `, ${String(result.cells)} local ${result.cells === 1 ? 'source' : 'sources'} read`;
+    return `${result.source}, ${tiles} read${local}`;
+  }
   const unit = result.source.startsWith('DTED') ? (result.cells === 1 ? 'cell' : 'cells') : result.cells === 1 ? 'file' : 'files';
-  return `${result.source}, ${String(result.cells)} ${unit} read`;
+  const wms = result.wmsTiles === 0 ? '' : `, ${tiles} of the WMS read`;
+  return `${result.source}, ${String(result.cells)} ${unit} read${wms}`;
 }
 
 function heightNotice(state: TerrainState, what: 'viewsheds' | 'height maps'): string | null {
@@ -109,6 +117,7 @@ function ViewshedSection(props: { readonly state: TerrainState; readonly control
             <Row label="Time" value={result.millis < 1000 ? `${String(result.millis)} ms` : `${(result.millis / 1000).toFixed(1)} s`} />
           </dl>
           {result.partlyWithoutData && <Notice severity="warning">Partly without data: some ground within range has no height data and is not shown as visible.</Notice>}
+          {result.partlyWithoutWmsHeights && <Notice severity="warning">Partly without WMS heights: some WMS tiles did not come in time, so that ground took its height from the next source.</Notice>}
           {result.partlyFromCoarser && <Notice severity="info">Partly from coarser data: some ground within range takes its height from a source coarser than {result.source}.</Notice>}
           {result.notes.map((note) => (
             <Notice key={note}>{note}</Notice>
@@ -178,6 +187,7 @@ function HeightMapSection(props: { readonly state: TerrainState; readonly contro
           </dl>
           <Legend bands={result.bands} />
           {result.partlyWithoutData && <Notice severity="warning">Partly without data: some ground inside the circle has no height data and is not shown.</Notice>}
+          {result.partlyWithoutWmsHeights && <Notice severity="warning">Partly without WMS heights: some WMS tiles did not come in time, so that ground took its height from the next source.</Notice>}
           {result.partlyFromCoarser && <Notice severity="info">Partly from coarser data: some ground inside the circle takes its height from a source coarser than {result.source}.</Notice>}
           {result.notes.map((note) => (
             <Notice key={note}>{note}</Notice>

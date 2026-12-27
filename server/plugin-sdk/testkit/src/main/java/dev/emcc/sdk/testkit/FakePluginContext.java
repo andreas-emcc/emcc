@@ -105,6 +105,10 @@ import org.jspecify.annotations.Nullable;
  *       without a permission.
  *   <li>SDK 1.13.0 (CR-0062 part 1): the plugin cache ({@link FakeCache}, {@link #cache()}), in
  *       memory, with ECore's limit, order of use and refusals.
+ *   <li>SDK 1.14.0 (CR-0067 part 4): server services ({@link FakeServices}, {@link #services()}), from
+ *       the manifest's {@code serverServices} ({@link Builder#serverServices}): fake providers the
+ *       test registers, answers and stops, the test's asks of the plugin's own services, and every
+ *       failure ECore gives, in virtual time; the contract check is {@link ServiceContract}.
  * </ul>
  *
  * <p>Unlike ECore, a handler that throws fails the test by default (see
@@ -162,6 +166,7 @@ public final class FakePluginContext implements PluginContext {
   private final FakeStore store;
   private final FakeDocuments documents;
   private final FakeCache cache;
+  private final FakeServices services;
   private final FakeListeners listeners;
   private final FakeConnections connections;
   private final FakeStreams streams;
@@ -229,6 +234,7 @@ public final class FakePluginContext implements PluginContext {
     this.conversions = new FakeConversions(this);
     this.computes = new FakeComputes(this, b.computeThreads, b.computeAllowed < 0 ? b.computeThreads : b.computeAllowed, b.computeTotalCap);
     this.channels = new FakeChannels(this, b.maxChannels);
+    this.services = new FakeServices(this, b.pluginId, b.serverServices);
     this.classifications = b.classifications;
     this.declaredFields = List.copyOf(b.declaredFields);
     var all = new ArrayList<dev.emcc.sdk.Workspace>();
@@ -395,6 +401,12 @@ public final class FakePluginContext implements PluginContext {
   @Override
   public FakeCache cache() {
     return cache;
+  }
+
+  /** SDK 1.14.0 (CR-0067 part 4): server services, with ECore's checks and failures in virtual time ({@link FakeServices}). */
+  @Override
+  public FakeServices services() {
+    return services;
   }
 
   /** SDK 1.4.0 (CR-0030 part 6): the folders of {@link Builder#folder}, over real test directories ({@link FakeFolders}). */
@@ -702,7 +714,7 @@ public final class FakePluginContext implements PluginContext {
    * Changes the plugin's settings, as a user with {@code settings.admin} would in the settings
    * view: {@link #settings()} returns the new values, and every {@code subscribeSettings} target
    * gets them at the next {@code runUntilIdle()}. The fake does not validate them against the
-   * manifest's schema; ECore does.
+   * manifest's schema, nor fill in its defaults; ECore does both (SDK 1.14.0, CR-0065).
    */
   public void changeSettings(JsonObject values) {
     settings = Objects.requireNonNull(values, "values");
@@ -913,10 +925,12 @@ public final class FakePluginContext implements PluginContext {
     void restart() {
       handler = spec.handlerFactory().get();
       generation++;
+      services.workerRestarted(ref);
     }
 
     void close() {
       closed = true;
+      services.workerStopped(ref); // before the mailbox's calls are dropped: they are STOPPED, not BUSY
       var pending = List.copyOf(mailbox);
       mailbox.clear();
       pending.forEach(d -> d.onDropped().run());
@@ -1418,6 +1432,16 @@ public final class FakePluginContext implements PluginContext {
     return workerOf(target).enqueue(plain(message));
   }
 
+  /** SDK 1.14.0: sends a served call to the provider's worker through its mailbox policy, with ECore's two callbacks. */
+  <M extends Message> SendResult deliverCall(WorkerRef<M> target, M message, Runnable onDequeued, Runnable onDropped) {
+    return workerOf(target).enqueue(new Delivery<>(() -> message, keyOf(message), false, onDequeued, onDropped));
+  }
+
+  /** Whether {@code ref}'s worker has stopped for good. */
+  boolean workerStopped(WorkerRef<?> ref) {
+    return workerOf(ref).closed;
+  }
+
   /** Runs {@code action} in virtual time, after {@code delay}. */
   void after(Duration delay, Runnable action) {
     at(now.plus(delay), action);
@@ -1538,12 +1562,19 @@ public final class FakePluginContext implements PluginContext {
     private List<String> networkEndpoints = List.of();
     private final java.util.Map<String, java.nio.file.@Nullable Path> folders = new java.util.LinkedHashMap<>();
     private String pluginVersion = DEFAULT_PLUGIN_VERSION;
+    private JsonObject serverServices = JsonObject.empty();
 
     private Builder(String pluginId) {
       this.pluginId = Objects.requireNonNull(pluginId, "pluginId");
     }
 
-    /** The settings the plugin starts with (ECore: the configured values, with the manifest's defaults). Change them later with {@link FakePluginContext#changeSettings}. */
+    /**
+     * The settings the plugin starts with (ECore: the configured values, with the manifest's
+     * defaults). Change them later with {@link FakePluginContext#changeSettings}. The fake gives
+     * exactly what the test passes: it neither validates nor fills in defaults. A test that wants
+     * ECore's view from SDK 1.14.0 (CR-0065; {@code PluginContext.settings()}) passes the values with
+     * the schema's defaults already filled in.
+     */
     public Builder settings(JsonObject value) {
       this.settings = value;
       return this;
@@ -1796,6 +1827,19 @@ public final class FakePluginContext implements PluginContext {
         throw new IllegalArgumentException("a plugin version is not blank");
       }
       this.pluginVersion = value;
+      return this;
+    }
+
+    /**
+     * SDK 1.14.0 (CR-0067 part 4): the plugin's manifest's {@code serverServices}, read from its
+     * own {@code plugin.json} as ECore reads it: what {@link FakeServices} lets the plugin serve and
+     * ask. None by default.
+     *
+     * @throws IllegalArgumentException at {@link #build()} if it breaks the schema's shape or model
+     *     rule 25 within the plugin (a name or a use twice, a use of its own id, a remote {@code $ref})
+     */
+    public Builder serverServices(JsonObject value) {
+      this.serverServices = Objects.requireNonNull(value, "serverServices");
       return this;
     }
 

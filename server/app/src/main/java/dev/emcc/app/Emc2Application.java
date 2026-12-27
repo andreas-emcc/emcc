@@ -1,5 +1,9 @@
 package dev.emcc.app;
 
+import java.nio.file.Path;
+import java.util.Arrays;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -12,8 +16,20 @@ public class Emc2Application {
   static final String READ_TIMEOUT = "sun.net.client.defaultReadTimeout";
 
   public static void main(String[] args) {
+    if (args.length > 0 && Upgrade.COMMAND.equals(args[0])) { // ADR-0076: the upgrade tool, without the server
+      quietLogs();
+      System.exit(Upgrade.main(Arrays.copyOfRange(args, 1, args.length), Path.of(""), UpgradeSystem.real(), System.out));
+      return;
+    }
     defaultTimeouts();
     SpringApplication.run(Emc2Application.class, args);
+  }
+
+  /** The upgrade tool speaks in its report; ECore's readers log their warnings and errors only. */
+  private static void quietLogs() {
+    if (LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) instanceof ch.qos.logback.classic.Logger root) {
+      root.setLevel(ch.qos.logback.classic.Level.WARN);
+    }
   }
 
   /**

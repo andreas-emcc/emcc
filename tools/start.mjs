@@ -1,7 +1,6 @@
 // Starts the system locally with the no-login development profile (needs a prior build, which also assembles the
 // installed plugins into build/plugins/). Usage: node tools/start.mjs
-// The launcher module and the profile name are defined by the CDA (server/app/); adjust here
-// once they exist.
+// The profile is the CDA's application-dev.properties in server/app/.
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, run } from './lib.mjs';
@@ -13,7 +12,6 @@ const jar = existsSync(target)
 
 if (!jar) {
   console.error('No launcher jar found in server/app/target/. Run "node tools/build.mjs" first.');
-  console.error('(server/app/ is created by the CDA in task T-010.)');
   process.exit(1);
 }
 const pluginsDir = join(root, 'build', 'plugins');

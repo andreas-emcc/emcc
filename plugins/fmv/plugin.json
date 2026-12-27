@@ -2,7 +2,7 @@
   "id": "fmv",
   "name": "FMV",
   "version": "0.1.0",
-  "sdkVersion": "^1.13.0",
+  "sdkVersion": "^1.14.0",
   "kind": "general",
   "category": "data-links",
   "icon": "Video",
@@ -1097,16 +1097,6 @@
           "hint": "Orthophoto sets, one subfolder each with an imagery.json"
         }
       },
-      "terrainFolder": {
-        "title": "Terrain folder",
-        "description": "The DTED height data (levels 0 to 2, e<lon>/n<lat>.dt<n>) the output links' cameras see the imagery draped over; by default the terrain plugin's folder. Where no height data covers a point the ground is flat at 0 m. Read only.",
-        "type": "string",
-        "default": "%emcc%/settings/terrain",
-        "maxLength": 1024,
-        "x-emc2": {
-          "hint": "DTED levels 0 to 2; empty ground is flat at 0 m"
-        }
-      },
       "wms": {
         "title": "WMS imagery",
         "description": "Imagery for the output links' cameras from a WMS 1.3.0 server in EPSG:3006, EPSG:4326 or EPSG:3857, where the imagery folder has none: tiles within 2 km of where a camera looks, those ahead of it first, fetched as many at a time as set below and at most 20 a second, and kept up to the cache size so that a flown area works offline. The source and the licence may be empty; the Monitor then says they are not given. The video carries the imagery onward, so its terms decide where the video may go.",
@@ -1320,6 +1310,14 @@
             }
           }
         }
+      },
+      "wallMaxVideos": {
+        "title": "Videos on a wall",
+        "description": "The most videos a wall plays at once: each playing video holds one of the six connections a browser keeps to emcc, shared by all its windows and tabs and the pop-out video windows too, so a wall of 4 leaves two: one for the map and one for a pop-out.",
+        "type": "integer",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 4
       }
     }
   },
@@ -1328,13 +1326,17 @@
       "id": "imagery",
       "setting": "/imageryFolder",
       "reason": "Orthophoto tiles (JPEG or PNG) or GeoTIFF orthophotos, with an imagery.json each, that the output links' simulated cameras see"
-    },
-    {
-      "id": "terrain",
-      "setting": "/terrainFolder",
-      "reason": "DTED height data (levels 0 to 2) that the output links' simulated cameras see the imagery draped over"
     }
   ],
+  "serverServices": {
+    "uses": [
+      {
+        "service": "terrain.heights",
+        "version": "^1.0.0",
+        "reason": "The ground the output links' cameras drape the imagery over, and place the ground tracks' models on"
+      }
+    ]
+  },
   "compute": {
     "threads": 8,
     "reason": "Renders and muxes one simulated camera per thread for the output links."
@@ -1640,6 +1642,41 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "name": "vehicle-video",
+      "title": "Vehicle video",
+      "description": "A vehicle whose camera's video a controller shows on this machine: fmv runs an output link to 127.0.0.1 at the port while it is announced at least every 10 s. on false withdraws it. The item's id is the vehicle's settings id, its label the vehicle's label.",
+      "payload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "name",
+          "port",
+          "on"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535
+          },
+          "on": {
+            "type": "boolean"
           }
         }
       }

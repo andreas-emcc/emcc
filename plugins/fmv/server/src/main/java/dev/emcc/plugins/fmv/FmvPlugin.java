@@ -48,6 +48,8 @@ public final class FmvPlugin implements Plugin {
     outputs = OutputWorker.spawn(context, now, links);
     // The panel's list: every logged-in user may read it; watching needs the permission, which the stream endpoint checks (F7).
     context.endpoints().register(Endpoint.get("/streams"), links, LinkWorker::streams);
+    // The panel's vehicle links (M12's F5, function 66): a login only, as /streams; no host or user in it
+    context.endpoints().register(Endpoint.get("/vehicle-links"), outputs, OutputWorker::vehicleLinks);
     // The WMS source's drawn fields (M10 F9): admins only, and the server asked is the saved one, never one from the request (ADR-0030)
     context.endpoints().register(Endpoint.post("/wms/capabilities").requires(Permissions.SETTINGS_ADMIN)
         .timeout(OutputWorker.CAPABILITIES_TIMEOUT.plusSeconds(5)), outputs, OutputWorker::capabilities);

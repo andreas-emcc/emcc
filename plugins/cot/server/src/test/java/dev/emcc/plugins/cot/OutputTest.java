@@ -646,6 +646,68 @@ class OutputTest {
     assertThat(rig.sent("tak-out")).as("no refresh after the expiry").hasSize(3);
   }
 
+  // ---------------------------------------------------------------- M12, STPA-2: the expiry is ECore's (rule 15)
+
+  /** A data type of another plugin whose objects expire a minute after they were observed (like ADS-B's, which has six). */
+  private static final dev.emcc.sdk.DataType AIRCRAFT = new dev.emcc.sdk.DataType("adsb.aircraft", "Aircraft", null, "adsb",
+      new dev.emcc.sdk.DataType.Defaults(60L, true, 60L));
+
+  private static Rig rigWithAircraft() {
+    return new Rig(false, b -> b.dataTypes(Manifest.dataType(), AIRCRAFT));
+  }
+
+  private static MapObjectContent observed(MapObjectContent c, String dataType, @org.jspecify.annotations.Nullable Instant observed) {
+    return new MapObjectContent(c.type(), dataType, c.dataSource(), observed == null ? null : new TimeAttributes(observed, null, null), c.layerId(), c.geometry(),
+        c.symbol(), c.style(), c.properties(), c.label(), c.extensions());
+  }
+
+  @Test
+  void stpa2_anObjectWithoutExpiryExpiresWhenItsDataTypeSaysAfterItWasObservedAndIsThenNotRefreshed() {
+    var rig = rigWithAircraft();
+    Layer layer = layer(rig, "Air");
+    create(rig, observed(symbol(rig, layer.id(), "SFAPMF----*****", "AIR1", 11.0, 57.0), "adsb.aircraft", rig.clock.instant()));
+    rig.addOutLink("tak-out", "out", List.of(layer), "\"refreshSeconds\":10");
+    rig.awaitSent("tak-out", 1);
+    for (int count = 2; count <= 6; count++) {
+      rig.advance(Duration.ofSeconds(10)); // 10, 20, 30, 40, 50 s: still valid
+      rig.awaitSent("tak-out", count);
+    }
+    rig.advance(Duration.ofSeconds(10)); // 60 s: expired by its data type
+    rig.advance(Duration.ofSeconds(120));
+    assertThat(rig.sent("tak-out")).as("no refresh once the data type's expiry has passed, though time.expires is absent").hasSize(6);
+  }
+
+  @Test
+  void stpa2_anObjectAlreadyExpiredByItsDataTypeIsNotSentAndIsCountedAsExpired() {
+    var rig = rigWithAircraft();
+    Layer layer = layer(rig, "Air");
+    create(rig, observed(symbol(rig, layer.id(), "SFAPMF----*****", "OLD", 11.5, 57.5), "adsb.aircraft", rig.clock.instant().minusSeconds(90)));
+    create(rig, observed(symbol(rig, layer.id(), "SFAPMF----*****", "NEW", 12.0, 58.0), "adsb.aircraft", rig.clock.instant().minusSeconds(30)));
+    rig.addOutLink("tak-out", "out", List.of(layer), "");
+    assertThat(only(rig.awaitSent("tak-out", 1)).callsign()).isEqualTo("NEW");
+    assertThat(rig.part("tak-out")).contains("expired 1");
+  }
+
+  @Test
+  void stpa2_anObjectWithoutObservedOrOfATypeWithoutExpiryNeverExpiresAndIsRefreshedForEver() {
+    var rig = rigWithAircraft();
+    Layer layer = layer(rig, "Air");
+    create(rig, observed(symbol(rig, layer.id(), "SFAPMF----*****", "NOOBS", 11.0, 57.0), "adsb.aircraft", null)); // rule 15: no observed, no data type expiry
+    create(rig, observed(symbol(rig, layer.id(), "SFGPUCI--------", "PLAIN", 12.0, 58.0), "core.general", rig.clock.instant())); // the type has no expiresAfterSeconds
+    rig.addOutLink("tak-out", "out", List.of(layer), "\"refreshSeconds\":10");
+    rig.awaitSent("tak-out", 2);
+    // Ten minutes in the ten-second steps of the refresh, waiting at each step for the two refreshes to reach the peer. One advance of 600 s runs
+    // in milliseconds, and the link's inbox keeps only the latest event per object (README, "Rate"): a task that has not written yet loses the
+    // refreshes before it, so a count taken at the end was 4 to 122 from run to run, with nothing wrong in the engine.
+    int expected = 2;
+    for (int step = 1; step <= 60; step++) {
+      rig.advance(Duration.ofSeconds(10));
+      expected += 2;
+      rig.awaitSent("tak-out", expected);
+    }
+    assertThat(rig.sent("tak-out")).as("both are still refreshed after ten minutes").hasSizeGreaterThanOrEqualTo(2 + 2 * 60);
+  }
+
   // ---------------------------------------------------------------- criterion 21: the declared fields
 
   @Test

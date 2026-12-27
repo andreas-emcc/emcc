@@ -81,7 +81,7 @@ public final class ModelJson {
    * not carry it; the persistence manager and the live picture protocol record it (model README,
    * "Versioning").
    */
-  public static final String DATA_MODEL = "1.13.0";
+  public static final String DATA_MODEL = "1.14.0";
 
   private static final DateTimeFormatter TIMESTAMP =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
@@ -188,6 +188,16 @@ public final class ModelJson {
     return schemas.validate(document, json);
   }
 
+  /** SEC-062: validates a tree against the schema of {@code document}, with at most {@code max} problems. */
+  public List<Problem> validate(Document document, JsonNode json, int max) {
+    return schemas.validate(document, json, max);
+  }
+
+  /** SEC-062: validates object {@code index} of a layer file alone ({@link ModelSchemas#validateLayerFileObject}). */
+  public List<Problem> validateLayerFileObject(int index, JsonNode object, int max) {
+    return schemas.validateLayerFileObject(index, object, max);
+  }
+
   /** Validates a tree against the schema of {@code document} and maps it. */
   public Object fromTree(Document document, JsonNode json) {
     List<Problem> problems = schemas.validate(document, json);
@@ -201,10 +211,51 @@ public final class ModelJson {
         case CHANGE_REQUEST -> changeRequest(json);
         case CHANGE_EVENT -> changeEvent(json);
         case CHANGE_REJECTION -> changeRejection(json);
-        case PLUGIN_MANIFEST, MODEL_TABLE -> throw new IllegalArgumentException(document.schemaId() + " is not a model type");
+        case PLUGIN_MANIFEST, MODEL_TABLE, LAYER_FILE -> throw new IllegalArgumentException(document.schemaId() + " is not a model type");
       };
     } catch (IllegalArgumentException | NullPointerException | DateTimeParseException | ArithmeticException e) {
       throw new InvalidDocumentException("invalid " + document.schemaId(), List.of(new Problem("", String.valueOf(e.getMessage()))));
+    }
+  }
+
+  /**
+   * ADR-0074 (M12 C4): an object's content from a tree the caller has validated, e.g. a layer
+   * file's {@code objects[i].content}. Throws {@link InvalidDocumentException} if it cannot be mapped.
+   */
+  public MapObjectContent objectContentOf(JsonNode content) {
+    return mapped(() -> objectContent(content));
+  }
+
+  /** ADR-0074: a layer's content from a validated tree, as {@link #objectContentOf}. */
+  public LayerContent layerContentOf(JsonNode content) {
+    return mapped(() -> layerContent(content));
+  }
+
+  /** ADR-0074: an entity's {@code meta} from a validated tree, as {@link #objectContentOf}. */
+  public Meta metaOf(JsonNode meta) {
+    return mapped(() -> meta(meta));
+  }
+
+  /** ADR-0074: the tree of an object's or a layer's content, without id, version or meta. */
+  public ObjectNode contentNode(EntityContent content) {
+    ObjectNode n = nodes.objectNode();
+    switch (content) {
+      case MapObjectContent o -> putObjectContent(n, o);
+      case LayerContent l -> putLayerContent(n, l);
+    }
+    return n;
+  }
+
+  /** ADR-0074: the tree of an entity's {@code meta}. */
+  public ObjectNode metaNodeOf(Meta meta) {
+    return metaNode(meta);
+  }
+
+  private static <T> T mapped(java.util.function.Supplier<T> mapping) {
+    try {
+      return mapping.get();
+    } catch (IllegalArgumentException | NullPointerException | DateTimeParseException | ArithmeticException e) {
+      throw new InvalidDocumentException("invalid content", List.of(new Problem("", String.valueOf(e.getMessage()))));
     }
   }
 

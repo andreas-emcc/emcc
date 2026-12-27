@@ -152,7 +152,8 @@ public final class PluginRules {
           "dev.emcc.sdk.document.Documents",
           "dev.emcc.sdk.folder.LocalFolders",
           "dev.emcc.sdk.folder.LocalFolder",
-          "dev.emcc.sdk.model3d.ModelLibrary");
+          "dev.emcc.sdk.model3d.ModelLibrary",
+          "dev.emcc.sdk.service.Services");
 
   private static final List<Class<?>> PROCESS = List.of(ProcessBuilder.class, Process.class, ProcessHandle.class);
 
@@ -161,7 +162,8 @@ public final class PluginRules {
    * plugin's workers' to do: the plugin's context, the store, documents, channels, streams, topics,
    * timers, workers, connections, endpoints, outbound HTTP and the conversion service. SDK 1.9.0 part U
    * (CR-0050 point 1.7): a task writes its pictures through an {@code EncoderRef}, a handle its worker
-   * started and posted to it, which is allowed.
+   * started and posted to it, which is allowed. SDK 1.14.0 (CR-0067 part 2): nor the server services;
+   * a task posts its result to its worker, which answers.
    */
   private static final List<Class<?>> NOT_IN_COMPUTE =
       List.of(
@@ -177,7 +179,8 @@ public final class PluginRules {
           dev.emcc.sdk.worker.WorkerContext.class,
           dev.emcc.sdk.connection.Connections.class,
           dev.emcc.sdk.http.Endpoints.class,
-          dev.emcc.sdk.http.OutboundHttp.class);
+          dev.emcc.sdk.http.OutboundHttp.class,
+          dev.emcc.sdk.service.Services.class);
 
   private PluginRules() {}
 

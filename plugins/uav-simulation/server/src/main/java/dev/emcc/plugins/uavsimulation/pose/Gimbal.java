@@ -21,9 +21,11 @@ public final class Gimbal {
    * @param sinceStart the time since the camera started (the sweep's phase)
    * @param target Track an object: the target's last update, or {@code null} when it is gone
    * @param last the previous frame's aim, kept when the target is gone (U7), or {@code null}
-   * @return the aim, and whether the target is gone (Track an object only)
+   * @param easing Track an object: the previous frame's easing, or {@code null} for none
+   * @return the aim, whether the target is gone and the easing to go on with (Track an object only)
    */
-  public static Pointed point(Pointing pointing, Position camera, double heading, Instant time, Duration sinceStart, @Nullable Fix target, @Nullable Aim last) {
+  public static Pointed point(Pointing pointing, Position camera, double heading, Instant time, Duration sinceStart, @Nullable Fix target, @Nullable Aim last,
+      @Nullable Easing easing) {
     Objects.requireNonNull(camera.altitude(), "the camera's position needs its height");
     return switch (pointing) {
       case Pointing.FixedAngles f -> new Pointed(new Aim(f.azimuth(), f.depression()), false);
@@ -33,9 +35,9 @@ public final class Gimbal {
         if (target == null) {
           yield new Pointed(last == null ? Aim.DEFAULT : last, true);
         }
-        Position at = target.at(time).position();
-        double height = at.altitude() != null ? at.altitude() : o.height();
-        yield new Pointed(towards(camera, heading, at.longitude(), at.latitude(), height), false);
+        Easing now = Easing.next(easing, target, o.height(), time);
+        Position point = now.point(o.height(), time);
+        yield new Pointed(towards(camera, heading, point.longitude(), point.latitude(), Objects.requireNonNull(point.altitude())), false, now);
       }
       case Pointing.Controlled c -> new Pointed(controlled(c, camera, heading), false);
     };
@@ -79,6 +81,11 @@ public final class Gimbal {
    *
    * @param aim the aim
    * @param targetGone true when Track an object has no target and kept the last aim
+   * @param easing Track an object with its target: the easing for the next frame, else {@code null}
    */
-  public record Pointed(Aim aim, boolean targetGone) {}
+  public record Pointed(Aim aim, boolean targetGone, @Nullable Easing easing) {
+    Pointed(Aim aim, boolean targetGone) {
+      this(aim, targetGone, null);
+    }
+  }
 }

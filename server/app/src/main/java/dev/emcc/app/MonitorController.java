@@ -44,7 +44,7 @@ class MonitorController {
     }
     MonitorSnapshot s = ecore.core().monitor().snapshot();
     return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-        .body(new Answer(s.atMillis(), s.core(), s.plugins(), s.coreWorkers(), certificate.now(Instant.ofEpochMilli(s.atMillis()))));
+        .body(new Answer(s.atMillis(), s.core(), s.plugins(), s.coreWorkers(), s.services(), certificate.now(Instant.ofEpochMilli(s.atMillis()))));
   }
 
   /**
@@ -52,5 +52,5 @@ class MonitorController {
    * components are the snapshot's, then {@code https}; {@code MonitorControllerTest} keeps them so.
    */
   record Answer(long atMillis, MonitorSnapshot.Core core, List<MonitorSnapshot.Plugin> plugins, List<MonitorSnapshot.Worker> coreWorkers,
-      HttpsConfiguration.@Nullable Https https) {}
+      List<dev.emcc.ecore.plugin.ServiceHub.ServiceStatus> services, HttpsConfiguration.@Nullable Https https) {}
 }

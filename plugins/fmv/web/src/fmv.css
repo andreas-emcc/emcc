@@ -13,6 +13,20 @@
   color: var(--emc2-color-muted);
 }
 
+/* M12's F5: the vehicle links' group below the streams */
+.fmv-vehicles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+}
+
+.fmv-group-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  color: var(--emc2-color-muted);
+}
+
 .fmv-row {
   display: flex;
   align-items: center;
@@ -50,23 +64,6 @@
   color: var(--emc2-color-text);
 }
 
-/* M10's F7: while the video plays in the pop-out, the player's element stays here, playing but unseen
-   (the pop-out shows a copy of it); hidden, not removed or shrunk, so the browser keeps decoding it. */
-.fmv-window-video-away {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-/* The pop-out window's content: the whole window, on the shell's ground. */
-.fmv-popout {
-  position: fixed;
-  inset: 0;
-  box-sizing: border-box;
-  padding: var(--emc2-space-padding);
-  background: var(--emc2-color-ground);
-}
 
 .fmv-window-label {
   display: flex;
@@ -78,12 +75,221 @@
   color: var(--emc2-color-muted);
 }
 
+/* the picture takes the room left; a Teams miniature's pick button lies over it */
+.fmv-window-picture {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .fmv-window-video {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   object-fit: contain;
   background: var(--emc2-color-ground);
+}
+
+/* M12's F3: a window page's view fills the window (the video window and the wall; brief section 15). The
+   shell's window page has a minimum height of the window, not a height, so a height of 100% would follow
+   the content: the view is laid over the whole window instead (the shell stops it when the user logs out). */
+.fmv-view {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  box-sizing: border-box;
+  min-height: 0;
+  padding: var(--emc2-space-padding);
+  color: var(--emc2-color-text);
+}
+
+.fmv-view-message {
+  justify-content: center;
+  align-items: center;
+}
+
+.fmv-wall-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--emc2-space-gap);
+  flex-wrap: wrap;
+}
+
+.fmv-wall-videos {
+  position: relative;
+}
+
+.fmv-wall-modes {
+  display: flex;
+  gap: var(--emc2-space-gap);
+}
+
+.fmv-wall-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  min-width: 16rem;
+}
+
+.fmv-wall-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--emc2-space-gap);
+  flex-wrap: wrap;
+}
+
+.fmv-wall-choice > :first-child {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+/* the tiles: one grid; the layout's columns and rows, or Teams' cells, come from the wall */
+.fmv-wall-tiles {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: var(--emc2-space-gap);
+}
+
+/* Grid: the layout's columns and rows (function 57: at most 4 videos, the owner's AWS B) */
+.fmv-wall-cols-1 {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+
+.fmv-wall-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fmv-wall-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fmv-wall-cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.fmv-wall-rows-1 {
+  grid-template-rows: repeat(1, minmax(0, 1fr));
+}
+
+.fmv-wall-rows-2 {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.fmv-wall-rows-3 {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.fmv-wall-rows-4 {
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+/* Teams: the focus large, the miniatures in a strip at the right (a wide window) or at the bottom (a tall one) */
+.fmv-wall-strip-right {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+}
+
+.fmv-wall-strip-right > .fmv-wall-focus {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+
+.fmv-wall-strip-right > .fmv-wall-mini {
+  grid-column: 2;
+}
+
+.fmv-wall-strip-bottom {
+  grid-template-rows: minmax(0, 3fr) minmax(0, 1fr);
+}
+
+.fmv-wall-strip-bottom > .fmv-wall-focus {
+  grid-row: 1;
+  grid-column: 1 / -1;
+}
+
+.fmv-wall-strip-bottom > .fmv-wall-mini {
+  grid-row: 2;
+}
+.fmv-wall-strip-right.fmv-wall-minis-1 {
+  grid-template-rows: repeat(1, minmax(0, 1fr));
+}
+
+.fmv-wall-strip-bottom.fmv-wall-minis-1 {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+
+.fmv-wall-strip-right.fmv-wall-minis-2 {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.fmv-wall-strip-bottom.fmv-wall-minis-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fmv-wall-strip-right.fmv-wall-minis-3 {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.fmv-wall-strip-bottom.fmv-wall-minis-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fmv-wall-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--emc2-space-gap);
+  border: var(--emc2-edge-width) solid var(--emc2-color-border);
+  border-radius: var(--emc2-radius);
+  background: var(--emc2-color-panel);
+}
+
+.fmv-wall-tile-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  min-width: 0;
+}
+
+.fmv-wall-tile-title {
+  display: flex;
+  align-items: center;
+  gap: var(--emc2-space-gap);
+  min-width: 0;
+}
+
+.fmv-wall-tile-title > .fmv-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* a Teams miniature: the whole picture is the button that makes it the focus */
+.fmv-wall-pick {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fmv-wall-pick:focus-visible {
+  outline: var(--emc2-focus-width) solid var(--emc2-focus-color);
+  outline-offset: calc(-1 * var(--emc2-focus-width));
+}
+
+.fmv-wall-empty {
+  align-self: center;
+  margin: auto 0;
 }
 
 .fmv-window-foot {

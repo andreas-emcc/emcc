@@ -168,6 +168,13 @@ export interface ShellView {
   readonly settingsEntry: string | null;
   /** Why the setup is not remembered in this session (`setups/setups.ts`), or null. */
   readonly setupProblem: string | null;
+  /**
+   * M12 C5 (ADR-0075 point 3): "Pick on map" runs, for the field of this label; the map of the workspace shown takes a
+   * click while the view tab chosen stays hidden, mounted (`ui/settings/MapPick.tsx`). Null: no pick.
+   */
+  readonly picking: string | null;
+  /** M12 C5: whether a workspace's map has been shown since the start; before that, its centre is only its start. */
+  readonly mapSeen: boolean;
 }
 
 /** Info notifications disappear after this time; warnings and errors stay until dismissed. */
@@ -191,6 +198,7 @@ export class ShellStore {
     plugins: [], panels: [], layout: layouts.DEFAULT_LAYOUT, workspaces: [VIEW_INFO], workspace: VIEW_WORKSPACE, reveal: null,
     topBarItems: [], settingsPanels: [], settingsFields: [], clock: 'utc', time: null, look: DEFAULT_CHOICE, installationLook: BUILT_IN_LOOK, overlays: [], mapView: null,
     notifications: [], live: 'closed', fatal: null, login: null, tab: 'view', settingsEntry: null, setupProblem: null,
+    picking: null, mapSeen: false,
   };
   /** Every panel and overlay registered, of every workspace; the view holds the shown workspace's. */
   private allPanels: readonly PanelItem[] = [];
@@ -492,7 +500,19 @@ export class ShellStore {
   }
 
   setTab(tab: string): void {
+    // M12 C5 (A3): a click on a view tab ends a pick on the map
+    if (this.view.picking !== null) this.update({ picking: null });
     if (tab !== this.view.tab) this.update({ tab });
+  }
+
+  /** M12 C5: a pick on the map starts for the field of this label, or ends (null). */
+  setPicking(label: string | null): void {
+    if (label !== this.view.picking) this.update({ picking: label });
+  }
+
+  /** M12 C5: a workspace's map has been shown. */
+  markMapSeen(): void {
+    if (!this.view.mapSeen) this.update({ mapSeen: true });
   }
 
   setSettingsEntry(entry: string | null): void {

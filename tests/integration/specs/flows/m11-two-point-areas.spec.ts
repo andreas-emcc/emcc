@@ -36,7 +36,8 @@ async function place(page: Page, sent: Request[], c: Case, a: Point, b: Point): 
   await expect(chosen.getByRole('heading', { name: c.name, exact: true }), 'the chosen graphic').toBeVisible();
   await expect(chosen, 'two points').toContainText('2 points');
   if (c.am !== undefined) {
-    await chosen.getByRole('textbox', { name: /^AM Distances \(metres\).* 1$/ }).fill(c.am);
+    // A list amplifier is a group named after it, its entries "Distance 1", ... (draw-tactical's M12 lists)
+    await chosen.getByRole('group', { name: /^AM Distances \(metres\)/ }).getByRole('textbox', { name: 'Distance 1', exact: true }).fill(c.am);
   }
   const placeButton = panel.getByRole('button', { name: 'Place graphic', exact: true }).first();
   await expect(placeButton, 'Place graphic enabled').toBeEnabled();

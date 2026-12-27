@@ -2,7 +2,7 @@
   "id": "mavlink",
   "name": "MAVLink",
   "version": "0.1.0",
-  "sdkVersion": "^1.13.0",
+  "sdkVersion": "^1.14.0",
   "kind": "general",
   "category": "simulation",
   "icon": "Plane",
@@ -191,6 +191,7 @@
                     "title": "Home",
                     "description": "Where the vehicle stands until it flies, and returns to: WGS84 longitude and latitude, and the height above the ellipsoid in metres. The ground is flat at this height.",
                     "type": "object",
+                    "x-emc2": { "kind": "position" },
                     "additionalProperties": false,
                     "required": ["longitude", "latitude"],
                     "properties": {

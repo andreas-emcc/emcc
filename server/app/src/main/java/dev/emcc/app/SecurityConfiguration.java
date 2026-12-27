@@ -3,8 +3,6 @@ package dev.emcc.app;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,7 +23,9 @@ import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequest
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.util.HtmlUtils;
 
@@ -53,8 +53,6 @@ import org.springframework.web.util.HtmlUtils;
 @Configuration
 @EnableWebSecurity
 class SecurityConfiguration {
-
-  private static final Logger LOG = LoggerFactory.getLogger(SecurityConfiguration.class);
 
   @Bean
   SecurityFilterChain emc2Security(HttpSecurity http, LoginMode mode, ObjectProvider<ClientRegistrationRepository> registrations,
@@ -113,10 +111,12 @@ class SecurityConfiguration {
         .oauth2Login(o -> o.authorizationEndpoint(a -> a.authorizationRequestResolver(authorizationRequests))
             .tokenEndpoint(t -> t.accessTokenResponseClient(codeExchange.getObject()))
             .userInfoEndpoint(u -> u.oidcUserService(userInfo.getObject()))
+            .successHandler(afterLogin())
             .failureHandler(SecurityConfiguration::loginFailed))
         .logout(l -> l.logoutRequestMatcher(paths.matcher(HttpMethod.POST, "/logout"))
             // Runs before the session is invalidated: the live picture ends with 4401, not Tomcat's 1008.
             .addLogoutHandler((request, response, authentication) -> {
+              LoginLog.loggedOut(request, authentication);
               if (request.getSession(false) instanceof jakarta.servlet.http.HttpSession session) {
                 loginSessions.end(session.getId());
               }
@@ -126,6 +126,15 @@ class SecurityConfiguration {
         .build();
   }
 
+  /** The default after a login (back to the page that asked for it), with its log line first (FORM-20). */
+  private static AuthenticationSuccessHandler afterLogin() {
+    SavedRequestAwareAuthenticationSuccessHandler back = new SavedRequestAwareAuthenticationSuccessHandler();
+    return (request, response, login) -> {
+      LoginLog.loggedIn(request, login);
+      back.onAuthenticationSuccess(request, response, login);
+    };
+  }
+
   /**
    * A login that did not succeed (the user cancelled at the IAM, a wrong client secret, an expired
    * login page): a page that says so, not a redirect, which would send the browser straight back to
@@ -133,7 +142,7 @@ class SecurityConfiguration {
    */
   static void loginFailed(HttpServletRequest request, HttpServletResponse response, AuthenticationException e) throws IOException {
     String why = e instanceof OAuth2AuthenticationException oauth ? oauth.getError().getErrorCode() : "login failed";
-    LOG.info("A login did not succeed: {}", e.getMessage());
+    LoginLog.loginFailed(request, e.getMessage());
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     response.setContentType("text/html;charset=UTF-8");
     response.getWriter().write("<!doctype html><title>emcc: login failed</title><p>The login did not succeed ("

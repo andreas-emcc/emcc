@@ -87,7 +87,7 @@ class UserDocumentsController {
     try {
       value = ecore.core().json().parse(text);
     } catch (InvalidDocumentException e) {
-      return done(problem(HttpStatus.BAD_REQUEST, "the body is not JSON: " + e.getMessage()));
+      return done(problem(HttpStatus.BAD_REQUEST, "the body is not valid JSON" + e.firstProblem())); // never the parser's message (FORM-40)
     }
     return call(UserDocuments.Kind.PUT, namespace, name, value, request);
   }

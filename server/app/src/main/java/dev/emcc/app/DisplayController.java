@@ -132,7 +132,7 @@ class DisplayController {
     try {
       return ecore.core().json().parse(text);
     } catch (InvalidDocumentException e) {
-      return problem(HttpStatus.BAD_REQUEST, "the body is not JSON: " + e.getMessage());
+      return problem(HttpStatus.BAD_REQUEST, "the body is not valid JSON" + e.firstProblem()); // never the parser's message (FORM-40)
     }
   }
 

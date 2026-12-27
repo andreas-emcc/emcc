@@ -109,6 +109,20 @@ final class PluginContextImpl implements PluginContext {
       Connections connections, Channels channels, Classifications classifications, List<DeclaredField> declaredFields,
       List<Workspace> workspaces, List<FieldSet> fieldSets, List<RelationKind> relationKinds, LocalFolders folders, Streams streams, Conversions conversions,
       PluginComputes computes, dev.emcc.sdk.cache.PluginCache cache) {
+    this(manifest, runtime, loader, statuses, endpoints, http, defaultLabel, limits, settings, dataTypes, store, documents, listeners,
+        connections, channels, classifications, declaredFields, workspaces, fieldSets, relationKinds, folders, streams, conversions,
+        computes, cache, null); // without server services (tests): services() throws, as the SDK's default
+  }
+
+  /** With its server services (SDK 1.14.0, CR-0067, ADR-0071): {@code services()}. */
+  PluginContextImpl(
+      PluginManifest manifest, WorkerRuntime runtime, ClassLoader loader, PluginStatuses statuses,
+      PluginEndpoints endpoints, OutboundHttp http, SecurityLabel defaultLabel, OwnerLimits limits,
+      PluginSettings settings, List<DataType> dataTypes, @Nullable Store store, Documents documents, Listeners listeners,
+      Connections connections, Channels channels, Classifications classifications, List<DeclaredField> declaredFields,
+      List<Workspace> workspaces, List<FieldSet> fieldSets, List<RelationKind> relationKinds, LocalFolders folders, Streams streams, Conversions conversions,
+      PluginComputes computes, dev.emcc.sdk.cache.PluginCache cache, @Nullable ServiceHub serverServices) {
+    this.services = serverServices == null ? null : new PluginServices(manifest.id(), runtime.owner(manifest.id()), serverServices);
     this.cache = Objects.requireNonNull(cache, "cache");
     this.computes = Objects.requireNonNull(computes, "computes");
     this.manifest = manifest;
@@ -139,6 +153,18 @@ final class PluginContextImpl implements PluginContext {
     this.folders = Objects.requireNonNull(folders, "folders");
     this.streams = Objects.requireNonNull(streams, "streams");
     this.conversions = Objects.requireNonNull(conversions, "conversions");
+  }
+
+  /** SDK 1.14.0: the server services, or null in a test context without them. */
+  private final @Nullable PluginServices services;
+
+  @Override
+  public dev.emcc.sdk.service.Services services() {
+    PluginServices s = services;
+    if (s == null) {
+      throw new UnsupportedOperationException("no server services in this context");
+    }
+    return s;
   }
 
   Owner owner() {

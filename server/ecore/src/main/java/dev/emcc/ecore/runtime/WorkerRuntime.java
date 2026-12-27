@@ -213,6 +213,15 @@ public final class WorkerRuntime implements AutoCloseable {
     return start(Thread.ofPlatform().daemon(true).name(Objects.requireNonNull(name, "name")), loader, body);
   }
 
+  /**
+   * CR-0069 part 5: starts a platform thread, a daemon, for the upgrade tool's dry run of one plugin's settings hook,
+   * where no runtime runs: it makes the plugin's entry class and calls the hook, and the tool waits for it within the
+   * hook's budget. One run, never a handler. Its context class loader is {@code loader}.
+   */
+  public static Thread startDryRunThread(String name, ClassLoader loader, Runnable body) {
+    return start(Thread.ofPlatform().daemon(true).name(Objects.requireNonNull(name, "name")), loader, body);
+  }
+
   private static Thread start(Thread.Builder builder, @Nullable ClassLoader loader, Runnable body) {
     Thread t = builder.unstarted(Objects.requireNonNull(body, "body"));
     if (loader != null) {

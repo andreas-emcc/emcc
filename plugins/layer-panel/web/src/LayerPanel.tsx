@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeOff, Lock, LockOpen, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Button, ConfirmDialog, IconButton, Notice, Select, TextField } from '@emc2/plugin-sdk';
+import { ChevronDown, ChevronUp, Download, Eye, EyeOff, Lock, LockOpen, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Button, ConfirmDialog, IconButton, Menu, Notice, Popover, Select, TextField } from '@emc2/plugin-sdk';
 import type { Layer, Uuid } from '@emc2/plugin-sdk';
-import { CREATE, deleteKey, LOCKED_HINT, MAX_NAME_LENGTH, NO_LOCK_HINT, UPDATE, type LayerPanelController, type NewLayer, type PanelState } from './controller.ts';
+import { CREATE, deleteKey, LOCKED_HINT, MAX_NAME_LENGTH, NO_IMPORT_HINT, NO_LOCK_HINT, UPDATE, type LayerPanelController, type NewLayer, type PanelState } from './controller.ts';
 import type { LayerState } from './layerState.ts';
 
 /** The heading of the group of View's layers in a declared workspace (brief, function 20). */
@@ -21,6 +21,19 @@ export function LayerPanel(props: { readonly controller: LayerPanelController })
   const openNewLayer = () => {
     setNewLayer(controller.newLayer());
   };
+  // "Import layer…" after the create button, in View only (brief, function 26).
+  const importButton = state.importLayer === 'hidden' ? null : (
+    <Button
+      icon={Upload}
+      {...(state.importLayer === 'disabled' ? { title: NO_IMPORT_HINT } : {})}
+      disabled={state.importLayer === 'disabled'}
+      onClick={() => {
+        controller.importLayer();
+      }}
+    >
+      Import layer…
+    </Button>
+  );
   const newLayerDialog = newLayer === null ? null : (
     <NewLayerDialog
       start={newLayer}
@@ -56,6 +69,7 @@ export function LayerPanel(props: { readonly controller: LayerPanelController })
           <Button icon={Plus} {...createTitle} disabled={creating || !state.canEdit} onClick={openNewLayer}>
             Create first layer
           </Button>
+          {importButton}
         </div>
         {readOnlyHint}
         {reference}
@@ -71,6 +85,7 @@ export function LayerPanel(props: { readonly controller: LayerPanelController })
         <Button icon={Plus} {...createTitle} disabled={creating || !state.canEdit} onClick={openNewLayer}>
           New layer
         </Button>
+        {importButton}
       </div>
       {readOnlyHint}
       {state.mapView !== 'ready' && (
@@ -137,7 +152,8 @@ interface RowProps {
 
 /** Whether a pointer event came from one of the row's buttons or its name field, which handle it themselves. */
 function onControl(target: EventTarget): boolean {
-  return target instanceof Element && target.closest('button, input') !== null;
+  // The row's menu is rendered in the row (drawn in the top layer), so its presses reach the row too.
+  return target instanceof Element && target.closest('button, input, [role="menu"]') !== null;
 }
 
 function LayerRow({ layer, index, state, controller, onDelete, onDragStart, onDrop, onDragEnd }: RowProps) {
@@ -259,10 +275,48 @@ function LayerRow({ layer, index, state, controller, onDelete, onDragStart, onDr
           disabled={!canChange || count > 0 || deleting}
           onClick={onDelete}
         />
+        {state.canExport && <LayerMenu layer={layer} controller={controller} />}
       </span>
 
       <Meta layer={layer} objects={objects} wide />
     </li>
+  );
+}
+
+/**
+ * "More actions for <name>" at the end of an own row (brief, function 25, E1): the SDK's `Menu` in
+ * a `Popover`, with "Export layer…" in M12. For everyone who sees the row, a locked layer too.
+ */
+function LayerMenu({ layer, controller }: { readonly layer: Layer; readonly controller: LayerPanelController }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const close = () => {
+    setOpen(false);
+    anchor.current?.querySelector('button')?.focus();
+  };
+  return (
+    <span ref={anchor} className="layer-panel-menu">
+      <IconButton
+        icon={MoreHorizontal}
+        label={`More actions for ${layer.name}`}
+        expanded={open}
+        hasPopup="menu"
+        onClick={() => {
+          if (open) close();
+          else setOpen(true);
+        }}
+      />
+      <Popover open={open} label={`Actions for ${layer.name}`} onClose={close}>
+        <Menu
+          label={`Actions for ${layer.name}`}
+          items={[{ id: 'export', label: 'Export layer…', icon: Download }]}
+          onChoose={() => {
+            close();
+            controller.exportLayer(layer.id);
+          }}
+        />
+      </Popover>
+    </span>
   );
 }
 

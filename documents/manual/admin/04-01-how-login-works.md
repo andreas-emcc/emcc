@@ -30,6 +30,25 @@ A login ends when:
 
 The server must reach the identity system **when it starts**: it reads the identity system's discovery document then. If it cannot, the server does not start, and the log says why. It never goes on without login by itself.
 
+## What the log says about logins
+
+Every login and logout is a line in `logs/emcc.log`, so that you can see who was in and when. There are four lines, all at level INFO, from the logger `dev.emcc.app.LoginLog`. They need no setting.
+
+| Line | When |
+|---|---|
+| `Login: user 6ef2228d-0a9c-…, session b64b1caeb80f, from 0:0:0:0:0:0:0:1` | A user has logged in |
+| `Logout: user 6ef2228d-0a9c-…, session b64b1caeb80f, from 0:0:0:0:0:0:0:1` | The user logs out. A second line, `Logout: user -, session -, from 127.0.0.1`, follows it: the identity system's call that ends its own session |
+| `A login did not succeed: <why>; session …, from …` | The identity system answered the login with an error, or the answer was refused. The text *why* is the identity system's or the server's own |
+| `Ending a login session: <why>; user …, session …, from …` | The server ends a session that it can no longer keep: *the identity system refused to renew the login (invalid_grant)*, *the login expired and cannot be renewed*, and two others about a session that has no tokens or has ended already |
+
+- **The user is the user's id**, the claim `sub` of the login (a long number with hyphens in Keycloak), and **never the name** that the user types. To find who it is, look the id up at the identity system. A name appears in the server's log only where the server writes what a user does (an import of settings, for example).
+- **The session is a short code, not the session's id.** It is the first 12 characters of a hash of the id, enough to match a login with its logout and with the other lines of the same session. The id itself is the cookie that carries the login, so it is never written in a log.
+- **The address is the browser's** as the server sees it. Behind a reverse proxy it is the browser's address only when the proxy is a trusted one: see [A proxy that ends TLS](05-01-https.md#a-proxy-that-ends-tls). Otherwise it is the proxy's.
+- **A login that did not succeed** is written when the identity system and the server disagree,, for example because the client secret is not the one of the client in that realm ([When the login does not work](04-07-problems.md)). A wrong password at the identity system's own page is the identity system's to log: emcc never sees it.
+- Without a login (the no-login mode) there are no such lines.
+
+*Tried* with a login on a development build of M12, against Keycloak: three users logged in and out through the form, and the log had the first two lines for each, as shown above (the id and the session are those of one of them). *Not tried:* a failed login, a session that the server ended, a login behind a proxy, and PostgreSQL or other providers.
+
 ## What the identity system must be able to do
 
 This is what emcc uses of OpenID Connect. Keycloak does all of it. For another system, see [Another OpenID Connect system](04-05-other-providers.md).

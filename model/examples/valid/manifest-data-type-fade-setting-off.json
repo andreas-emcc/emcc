@@ -1,0 +1,61 @@
+{
+  "id": "gmti",
+  "name": "GMTI",
+  "version": "0.9.0",
+  "sdkVersion": "^1.14.0",
+  "kind": "general",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "detectionFade": {
+        "type": "object",
+        "properties": {
+          "on": { "type": "boolean", "default": true },
+          "fromSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "default": 10,
+            "x-emc2": { "visibleWhen": { "property": "on", "in": [true] } }
+          },
+          "stepPercent": {
+            "enum": [1, 2, 4, 5, 10, 20, 25, 50],
+            "default": 5,
+            "x-emc2": { "visibleWhen": { "property": "on", "in": [true] } }
+          },
+          "invisibleAtSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "default": 100,
+            "x-emc2": { "visibleWhen": { "property": "on", "in": [true] } }
+          }
+        },
+        "required": ["on"],
+        "if": { "properties": { "on": { "const": true } }, "required": ["on"] },
+        "then": { "required": ["fromSeconds", "stepPercent", "invisibleAtSeconds"] },
+        "additionalProperties": false,
+        "default": { "on": true, "fromSeconds": 10, "stepPercent": 5, "invisibleAtSeconds": 100 }
+      }
+    },
+    "default": {
+      "detectionFade": { "on": true, "fromSeconds": 10, "stepPercent": 5, "invisibleAtSeconds": 100 }
+    }
+  },
+  "dataTypes": [
+    {
+      "id": "gmti.detection",
+      "name": "GMTI detection",
+      "defaults": {
+        "expiresAfterSeconds": 60,
+        "fadeWhenExpired": true,
+        "removeAfterExpirySeconds": 120
+      },
+      "fadeSetting": "/detectionFade",
+      "manual": false
+    }
+  ],
+  "server": {
+    "entryClass": "dev.emcc.plugins.gmti.GmtiPlugin"
+  }
+}

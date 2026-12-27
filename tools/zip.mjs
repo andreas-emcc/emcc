@@ -70,8 +70,10 @@ export function listFiles(dir) {
 /**
  * Zips the files below `dir` into `zipFile`, each under `prefix/` (the folder the zip unpacks to).
  * `date` is used for every entry, so the same input gives the same zip.
+ * `unixMode(file, stat)`, when given, makes the zip a Unix one: each entry keeps the permission bits it returns
+ * (e.g. 0o755), so unzip keeps start.sh and the runtime's programs executable (M12 B3). Without it, MS-DOS entries.
  */
-export function zipDirectory(dir, zipFile, prefix, date = new Date()) {
+export function zipDirectory(dir, zipFile, prefix, date = new Date(), { unixMode } = {}) {
   const { time, date: day } = dosDateTime(date);
   const locals = [];
   const centrals = [];
@@ -80,6 +82,7 @@ export function zipDirectory(dir, zipFile, prefix, date = new Date()) {
   if (files.length >= 0xffff) throw new Error(`too many files for a zip without Zip64: ${files.length}`);
   for (const file of files) {
     const data = readFileSync(join(dir, file));
+    const mode = unixMode ? unixMode(file, statSync(join(dir, file))) & 0o777 : undefined;
     const packed = deflateRawSync(data, { level: 9 });
     const stored = packed.length >= data.length;
     const body = stored ? data : packed;
@@ -102,7 +105,7 @@ export function zipDirectory(dir, zipFile, prefix, date = new Date()) {
 
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0); // central directory header
-    central.writeUInt16LE(20, 4); // made by: 2.0, MS-DOS attributes
+    central.writeUInt16LE(mode === undefined ? 20 : (3 << 8) | 20, 4); // made by: 2.0, MS-DOS or Unix attributes
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
     central.writeUInt16LE(stored ? 0 : 8, 10);
@@ -112,6 +115,7 @@ export function zipDirectory(dir, zipFile, prefix, date = new Date()) {
     central.writeUInt32LE(body.length, 20);
     central.writeUInt32LE(data.length, 24);
     central.writeUInt16LE(name.length, 28);
+    if (mode !== undefined) central.writeUInt32LE(((0o100000 | mode) << 16) >>> 0, 38); // a regular file and its permissions
     central.writeUInt32LE(offset, 42);
 
     locals.push(local, name, body);

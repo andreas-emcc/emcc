@@ -225,4 +225,44 @@ class GeoAreaTest {
     assertThatThrownBy(() -> area(ring(9, 49, 11, 49, 9, 49), 10, 50)).isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> area(ring(9, 49, 11, 49, 11, 51, 9, 51), 10, 50)).isInstanceOf(IllegalArgumentException.class);
   }
+
+  /** The review's TEST-3: a ring without area would make every point inside, the whole world. */
+  @Test
+  void aRingWithoutAreaIsRefused() {
+    assertThatThrownBy(() -> area(ring(10, 50, 10, 50, 10, 50, 10, 50), 11, 51)).as("four identical positions")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("three distinct corners");
+    assertThatThrownBy(() -> area(ring(9, 49, 11, 49, 11, 49, 9, 49), 10, 50)).as("two corners, one repeated")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("three distinct corners");
+    assertThatThrownBy(() -> area(ring(0, 0, 10, 0, 20, 0, 0, 0), 5, 5)).as("corners on the equator, one great circle")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("no area");
+    assertThatThrownBy(() -> area(ring(9, 49, 11, 49, 11, 51, 11, 49, 9, 49), 10, 50)).as("a ring that runs back over itself")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("no area");
+  }
+
+  @Test
+  void anInsidePositionOnTheRingIsRefused() {
+    assertThatThrownBy(() -> area(ring(9, 49, 11, 49, 11, 51, 9, 51, 9, 49), 9, 49)).as("on a corner")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("lies on the ring");
+    assertThatThrownBy(() -> area(ring(0, 0, 20, 0, 20, 10, 0, 10, 0, 0), 10, 0)).as("on an edge, the equator")
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("lies on the ring");
+  }
+
+  @Test
+  void repeatedPositionsInARowGiveTheSameAreaAsTheRingWithoutThem() {
+    GeoArea plain = area(ring(9, 49, 11, 49, 11, 51, 9, 51, 9, 49), 10, 50);
+    GeoArea repeated = area(ring(9, 49, 9, 49, 11, 49, 11, 51, 11, 51, 11, 51, 9, 51, 9, 49), 10, 50);
+    for (double[] p : new double[][] {{10, 50}, {9.5, 50.5}, {12, 50}, {10, 48.5}, {-170, -50}}) {
+      Cap point = Cap.of(Sphere.vec(p[0], p[1]), 0);
+      assertThat(repeated.matches(point)).as("%s, %s", p[0], p[1]).isEqualTo(plain.matches(point));
+    }
+    assertThat(repeated.bound()).isEqualTo(plain.bound());
+  }
+
+  @Test
+  void aSmallRingStillCounts() {
+    // About 10 m across, near Sundsvall: far above the rounding the area check allows.
+    GeoArea small = area(ring(17.3, 62.39, 17.3002, 62.39, 17.3002, 62.3901, 17.3, 62.3901, 17.3, 62.39), 17.3001, 62.39005);
+    assertThat(small.matches(Cap.of(Sphere.vec(17.3001, 62.39005), 0))).isTrue();
+    assertThat(small.matches(Cap.of(Sphere.vec(17.31, 62.39005), 0))).isFalse();
+  }
 }

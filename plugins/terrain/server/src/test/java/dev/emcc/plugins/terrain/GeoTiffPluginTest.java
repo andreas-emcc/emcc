@@ -133,7 +133,7 @@ class GeoTiffPluginTest {
   }
 
   private void startWith(int partBytes, boolean throwing, Object... overrides) {
-    ctx = FakePluginContext.builder(Manifest.id()).settings(settings(overrides)).folder("heights", folder).build();
+    ctx = FakePluginContext.builder(Manifest.id()).serverServices(Manifest.serverServices()).settings(settings(overrides)).folder("heights", folder).build();
     TerrainPlugin plugin = new TerrainPlugin(f -> {
       recording = new RecordingFolder(f);
       recording.throwing = throwing;
@@ -243,7 +243,7 @@ class GeoTiffPluginTest {
     assertThat(flag(status, "geoTiffUnavailable")).isFalse();
     assertThat(number(status, "cells")).as("no DTED cell").isZero();
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.OK);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0), 3 GeoTIFF files (finest 25 m); 4 files skipped, see the log");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0), 3 GeoTIFF files (finest 25 m); 4 files skipped, see the log");
     // every call is the SDK's: a listing, or geoTiffInfo of a file of the listing; the plugin read no byte itself
     assertThat(ctx.folders().calls()).allSatisfy(c -> assertThat(c.operation()).isIn("list", "geoTiffInfo"));
     assertThat(paths("geoTiffInfo")).containsExactlyInAnyOrderElementsOf(GeoTiffTestFiles.ALL);
@@ -344,7 +344,7 @@ class GeoTiffPluginTest {
     JsonObject status = status();
     assertThat(number(status, "geoTiffFiles")).isZero();
     assertThat(number(status, "skipped")).isEqualTo(1);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0); 1 files skipped, see the log");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 0 cells (level 2: 0, level 1: 0, level 0: 0); 1 files skipped, see the log");
     assertThat(answer(heightMap(17.35, 62.40, 1_000), 404).getString("error")).contains("no height data");
   }
 
@@ -544,7 +544,7 @@ class GeoTiffPluginTest {
     startWith(Planner.PART_BYTES, true);
 
     assertThat(ctx.effectiveStatus().state()).isEqualTo(PluginState.OK);
-    assertThat(ctx.effectiveStatus().detail()).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); GeoTIFF needs a newer emcc");
+    assertThat(Manifest.heightLine(ctx.effectiveStatus().detail())).isEqualTo("Height data: 1 cells (level 2: 0, level 1: 0, level 0: 1); GeoTIFF needs a newer emcc");
     assertThat(warnings().stream().filter(m -> m.contains("GeoTIFF needs a newer emcc"))).as("said once, for all seven files").hasSize(1);
     JsonObject status = status();
     assertThat(flag(status, "geoTiffUnavailable")).isTrue();

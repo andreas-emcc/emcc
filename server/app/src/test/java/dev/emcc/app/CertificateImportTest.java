@@ -49,6 +49,7 @@ class CertificateImportTest {
   private ECore core;
   private StandardEnvironment environment;
   private CertificateImport importer;
+  private final SkippingClock clock = new SkippingClock();
   private Path credentials;
 
   @BeforeEach
@@ -63,7 +64,7 @@ class CertificateImportTest {
     core = new ECore(ECoreConfig.defaults().dataDirectory(data).pluginsDirectory(plugins).listeners(new ListenerConfig(10, Map.of())));
     core.start();
     environment = new StandardEnvironment();
-    importer = new CertificateImport(emcc, environment, core::plugins, null, null, Clock.systemUTC());
+    importer = new CertificateImport(emcc, environment, core::plugins, null, null, clock);
   }
 
   @AfterEach
@@ -124,7 +125,7 @@ class CertificateImportTest {
         .isInstanceOfSatisfying(CertificateImport.Refused.class, r -> assertThat(r.status()).isEqualTo(HttpStatus.CONFLICT))
         .hasMessage("the TLS credential north exists: confirm Replace");
 
-    Thread.sleep(1100); // a new second: new names
+    clock.skip(Duration.ofSeconds(1)); // a new second: new names (TEST-6: no sleep)
     client("client2", "client2.p12", "200");
     CertificateImport.Answer second = importer.importNow(new CertificateImport.Request("tls", "north", part("pkcs12", "trust.p12", PASSWORD),
         part("pkcs12", "client2.p12", PASSWORD), true, false), "localhost", "admin-1");
@@ -138,7 +139,7 @@ class CertificateImportTest {
       assertThat(SettingsFiles.readableByOthers(credentials.resolve(f))).as(f).isFalse();
     }
 
-    Thread.sleep(1100);
+    clock.skip(Duration.ofSeconds(1));
     importer.importNow(tls("north", true), "localhost", "admin-1");
     assertThat(files().stream().filter(f -> f.endsWith(".previous"))).as("kept once: the older ones are gone").hasSize(3)
         .noneMatch(f -> previous.contains(f) && !f.equals("tls-north.properties.previous")); // that one is overwritten

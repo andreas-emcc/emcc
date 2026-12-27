@@ -97,3 +97,32 @@
   font-size: var(--emc2-size-text-small);
   color: var(--emc2-color-muted);
 }
+
+/* M12: the WMS heights' layer field in Settings (function 17). */
+.terrain-wms-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* the layer's control takes the row's room and no more: long layer titles must not widen the form */
+.terrain-wms-row > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.terrain-wms-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--emc2-space-gap);
+  flex-wrap: wrap;
+}
+
+.terrain-wms-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emc2-space-gap);
+  color: var(--emc2-color-muted);
+}

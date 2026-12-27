@@ -8,6 +8,7 @@ import dev.emcc.sdk.document.DocumentResult;
 import dev.emcc.sdk.http.EndpointRequest;
 import dev.emcc.sdk.store.ChangeOutcome;
 import dev.emcc.sdk.store.QueryResult;
+import java.util.List;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
@@ -65,6 +66,16 @@ public sealed interface LinkMsg extends Message {
 
   /** The channel that takes {@code uav-simulation.camera-control}, or {@code null} for none (the brief, function 17); kept across the link's sessions. */
   record CameraChannel(@Nullable ChannelId channel) implements LinkMsg {}
+
+  /** The channels that take {@code fmv.vehicle-video}, in the list's order (the brief, function 32); kept across the link's sessions. */
+  record VideoChannels(List<ChannelId> channels) implements LinkMsg {
+    public VideoChannels {
+      channels = List.copyOf(channels);
+    }
+  }
+
+  /** The video announcements' repeat, every 5 s (function 32, M16); not tied to a session. */
+  record VideoTick() implements LinkMsg {}
 
   /**
    * {@code POST vehicles/{id}/hand-over} or {@code take-back} for one of this link's vehicles, by its

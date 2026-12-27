@@ -5,9 +5,9 @@ import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.plugins.fmv.out.render.GroundFallback;
 import dev.emcc.plugins.fmv.out.render.ModelPlace;
 import dev.emcc.plugins.fmv.out.render.Renderer;
-import dev.emcc.plugins.fmv.out.terrain.CellKey;
+import dev.emcc.plugins.fmv.out.terrain.GroundPlan;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
-import dev.emcc.plugins.fmv.out.terrain.TerrainReader;
+import dev.emcc.plugins.fmv.out.terrain.TileKey;
 import dev.emcc.plugins.fmv.out.wms.WmsCache;
 import dev.emcc.plugins.fmv.out.wms.WmsCapabilities;
 import dev.emcc.plugins.fmv.out.wms.WmsGrid;
@@ -50,6 +50,8 @@ import dev.emcc.sdk.model.Symbol;
 import dev.emcc.sdk.model.SymbolStandard;
 import dev.emcc.sdk.model3d.Model3d;
 import dev.emcc.sdk.model3d.ModelTable;
+import dev.emcc.sdk.service.ServiceFailure;
+import dev.emcc.sdk.service.ServiceState;
 import dev.emcc.sdk.stream.ConversionEvent;
 import dev.emcc.sdk.stream.Conversions;
 import dev.emcc.sdk.stream.EncoderRef;
@@ -77,9 +79,10 @@ import org.jspecify.annotations.Nullable;
  * each enabled output link it offers a channel that takes {@code fmv.camera-pose}; for each pose it
  * checks the release limit and the link's one camera (O2), starts the link's pipeline on the first
  * one (a compute task that renders and muxes, ECore's encoder, a connection task that sends),
- * reads the terrain and imagery round the camera through the declared folders, and stops the
- * encoder and sender 2 s after the camera's last pose, the task 60 s later unless a camera comes
- * back ({@link #IDLE}; owner AJG A). With the WMS (F2) it also wants the WMS tiles round where
+ * reads the imagery round the camera through the declared folder, asks {@code terrain}'s server
+ * service {@code terrain.heights} for the ground round where it looks ({@link GroundPlan}; M12,
+ * function 51; flat at 0 m without it), and stops the encoder and sender 2 s after the camera's
+ * last pose, the task 60 s later unless a camera comes back ({@link #IDLE}; owner AJG A). With the WMS (F2) it also wants the WMS tiles round where
  * each camera looks, from {@code fmv}'s tile cache or the admin's server ({@link WmsCache}).
  * Its status lines go to the links' worker, which owns the
  * plugin's status. A handler handles one message at a time; it never blocks.
@@ -93,7 +96,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
   static final Duration HOLD = Duration.ofSeconds(2);
 
   /**
-   * A freed link's render task waits this long with its terrain and imagery, its encoder and sender
+   * A freed link's render task waits this long with its ground and imagery, its encoder and sender
    * stopped (the conversion slot free), so that a camera back within it renders at once (owner AJG
    * A; 60 s, the owner, 2026-11-25, in PCA-fmv's session). It gives its thread up at once to a link
    * that waits for one.
@@ -146,15 +149,28 @@ public final class OutputWorker implements Handler<OutputMsg> {
   private @Nullable WorkerRef<OutputMsg> self;
   private @Nullable Cancellable ticker;
   private @Nullable WmsCache<OutputMsg> wms;
-  /** The imagery and terrain folder settings last applied; a change restarts the pipelines. */
+  /** The imagery folder setting last applied; a change restarts the pipelines. */
   private @Nullable String folders;
+  /** {@code terrain.heights}' state, as {@code watch} last gave it; {@code null} before its first. */
+  private @Nullable ServiceState heights;
+  private @Nullable Cancellable heightsWatch;
   /** No height data: the view's centre is on flat ground at 0 m (owner, 2026-11-17). Never filled. */
   private final Terrain flat = new Terrain();
   private long ticks;
+  /** The vehicles announced on {@code vehicle-video} (M12's F5): in memory only, never in the settings. */
+  private final VehicleLinks vehicles = new VehicleLinks();
+  /** The vehicles as last placed: each with its link, or why it has none. */
+  private List<VehicleLinks.Placed> placed = List.of();
+  private @Nullable ChannelRef vehicleChannel;
+  /** Why the channel {@code vehicle-video} is not offered, or {@code null}. */
+  private @Nullable String vehicleProblem;
+  private long vehicleBadItems;
 
   /** One output link: its settings, its channel, its pipeline and what it counted. */
   static final class Out {
     OutLink link;
+    /** The vehicle a vehicle link is for (M12's F5), or {@code null}: an admin's link from the settings. */
+    VehicleLinks.@Nullable Vehicle vehicle;
     @Nullable ChannelRef channel;
     @Nullable UUID holder;
     Instant lastPose = Instant.EPOCH;
@@ -172,7 +188,9 @@ public final class OutputWorker implements Handler<OutputMsg> {
     @Nullable Instant encoderFailedAt;
     /** ECore has no converter (UNAVAILABLE): nothing starts until the settings change (owner, 2026-11-17). */
     boolean noEncoder;
-    @Nullable TerrainReader<OutputMsg> terrain;
+    /** The link's ground from {@code terrain.heights} (function 51): kept for the link's life, reset with its task. */
+    final GroundPlan ground = new GroundPlan();
+    final Rate groundAskRate = new Rate();
     @Nullable ImageryReader<OutputMsg> imagery;
     /** Counts the readers made; a folder's answer to an older generation is dropped. */
     int readers;
@@ -206,7 +224,6 @@ public final class OutputWorker implements Handler<OutputMsg> {
     long tracksNoModel;
     long badPoses;
     long unmapped;
-    long terrainFailed;
     long imageryFailed;
     long wmsFetched;
     long wmsFromCache;
@@ -242,6 +259,11 @@ public final class OutputWorker implements Handler<OutputMsg> {
   /** {@code GET /wms/source} (M10 F9): the plugin registers it, with {@code settings.admin}. */
   public static OutputMsg source(EndpointRequest request) {
     return new OutputMsg.WmsSourceAsked(request);
+  }
+
+  /** {@code GET /vehicle-links} (M12's F5, function 66): the plugin registers it, for a login only, as {@code GET /streams}. */
+  public static OutputMsg vehicleLinks(EndpointRequest request) {
+    return new OutputMsg.VehicleLinksAsked(request);
   }
 
   /** The GetCapabilities call's timeout; the endpoint waits a little longer. */
@@ -334,6 +356,12 @@ public final class OutputWorker implements Handler<OutputMsg> {
       }
       wms = new WmsCache<>(context.documents(), pluginCache, context.http(), ctx.self(), WRAP, now, context.log());
     }
+    if (heightsWatch == null) {
+      heightsWatch = context.services().watch(GroundPlan.SERVICE, ctx.self(), OutputMsg.GroundState::new); // from the start, no polling (function 51)
+    }
+    if (vehicleChannel == null && vehicleProblem == null) {
+      offerVehicleChannel(); // at the start (function 63)
+    }
     switch (message) {
       case OutputMsg.SettingsChanged m -> {
         apply(m.settings());
@@ -368,9 +396,13 @@ public final class OutputWorker implements Handler<OutputMsg> {
       case OutputMsg.WmsCached m -> wmsOutcomes(cache().onCache(m.op(), m.key(), m.result()));
       case OutputMsg.WmsFetched m -> wmsOutcomes(cache().onFetched(m.key(), m.result()));
       case OutputMsg.WmsLooked m -> onWmsLooked(m);
+      case OutputMsg.GroundState m -> onGroundState(m.state());
+      case OutputMsg.Heights m -> onHeights(m);
       case OutputMsg.WmsCapabilitiesAsked m -> askCapabilities(m.request());
       case OutputMsg.WmsCapabilitiesFetched m -> onCapabilities(m);
       case OutputMsg.WmsSourceAsked m -> m.request().response().respond(HttpReply.json(200, sourceJson()));
+      case OutputMsg.VehicleItem m -> onVehicle(m.item());
+      case OutputMsg.VehicleLinksAsked m -> m.request().response().respond(HttpReply.json(200, vehicleLinksJson()));
       case OutputMsg.Tick m -> {
         onTick();
         publish();
@@ -399,7 +431,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     for (var it = outs.entrySet().iterator(); it.hasNext(); ) {
       Out out = it.next().getValue();
-      if (!wanted.containsKey(out.link.id())) {
+      if (out.vehicle == null && !wanted.containsKey(out.link.id())) { // a vehicle link is not in the settings (function 64)
         stopPipeline(out);
         withdraw(out);
         it.remove();
@@ -442,13 +474,18 @@ public final class OutputWorker implements Handler<OutputMsg> {
         }
       }
     }
-    String folders = String.valueOf(settings.get("imageryFolder")) + "\n" + settings.get("terrainFolder");
+    String folders = String.valueOf(settings.get("imageryFolder"));
     if (this.folders != null && !this.folders.equals(folders)) {
       for (Out out : outs.values()) {
         stopPipeline(out); // a changed folder setting restarts the pipelines (O10): the next pose reads the new folders
       }
     }
     this.folders = folders;
+    placeVehicles(); // an admin's link may have taken a vehicle's port, or given it back (function 65)
+    for (Out out : outs.values()) {
+      out.ground.unblock(); // a fault of a build is asked again after a settings change (G8)
+      askGround(out);
+    }
     WmsCache<OutputMsg> c = cache();
     WmsSettings w = WmsSettings.from(settings);
     boolean changed = !w.sameSource(c.settings()); // the requests at a time and the cache's size apply without planning again (M11)
@@ -471,8 +508,11 @@ public final class OutputWorker implements Handler<OutputMsg> {
   private void offer(Out out) {
     withdraw(out);
     String id = out.link.id();
+    VehicleLinks.Vehicle vehicle = out.vehicle;
     try {
-      ChannelSpec spec = ChannelSpec.of(out.link.channelLink(), out.link.name(), "stanag-4609").declaredKinds(Set.of(PoseJson.KIND)).kinds(Set.of());
+      // a vehicle link's pose channel is vehicle-<vehicle id> (function 64), an admin's out-<link id>
+      String link = vehicle != null ? vehicle.channelLink() : out.link.channelLink();
+      ChannelSpec spec = ChannelSpec.of(link, out.link.name(), "stanag-4609").declaredKinds(Set.of(PoseJson.KIND)).kinds(Set.of());
       out.channel = context.channels().offer(spec, Objects.requireNonNull(self), item -> new OutputMsg.Ignored(), item -> new OutputMsg.Declared(id, item));
     } catch (UnsupportedOperationException e) {
       problems.add("output links wait for declared channel kinds in ECore (SDK 1.9.0, C8)");
@@ -486,6 +526,146 @@ public final class OutputWorker implements Handler<OutputMsg> {
       out.channel.withdraw();
       out.channel = null;
     }
+  }
+
+  // ------------------------------------------------------------------- vehicle links (M12's F5, section 16)
+
+  /**
+   * Offers the channel that takes {@code fmv.vehicle-video} (function 63). It belongs to no output
+   * link and sends nothing out of emcc, so it has no release limit; it takes no other kind.
+   */
+  private void offerVehicleChannel() {
+    try {
+      ChannelSpec spec = ChannelSpec.of(VehicleLinks.CHANNEL, "Vehicle video", "fmv-vehicle-video").declaredKinds(Set.of(VehicleLinks.KIND)).kinds(Set.of());
+      vehicleChannel = context.channels().offer(spec, Objects.requireNonNull(self), item -> new OutputMsg.Ignored(), OutputMsg.VehicleItem::new);
+    } catch (UnsupportedOperationException | IllegalArgumentException | IllegalStateException e) {
+      vehicleProblem = "the channel vehicle-video cannot be offered: " + e.getMessage();
+      context.log().warn("{}", vehicleProblem);
+    }
+  }
+
+  /** An item on {@code vehicle-video}: a vehicle announced, kept or withdrawn (functions 62 and 64). */
+  private void onVehicle(DeclaredItem item) {
+    if (!VehicleLinks.KIND.equals(item.kind())) {
+      return;
+    }
+    VehicleLinks.Change change;
+    try {
+      change = vehicles.onItem(item.id(), item.payload(), now.get());
+    } catch (IllegalArgumentException e) {
+      vehicleBadItems++; // ECore checks the schema at send: none such come
+      context.log().warn("a vehicle-video item for {} is refused: {}", item.id(), e.getMessage());
+      return;
+    }
+    if (change == VehicleLinks.Change.CHANGED) {
+      placeVehicles();
+    }
+  }
+
+  /**
+   * Places the vehicles again (function 65): each one with a link gets its {@link Out}, made or
+   * changed; one refused or gone loses its own, which withdraws its pose channel. The ports an
+   * enabled admin's {@code udp} link sends to on this machine are taken first.
+   */
+  private void placeVehicles() {
+    Map<Integer, String> taken = new HashMap<>();
+    for (Out o : outs.values()) {
+      OutLink.Destination d = o.link.destination();
+      if (o.vehicle == null && o.link.enabled() && d != null && !d.multicast()
+          && (d.noAddressSet() || d.host().equals(OutLink.LOOPBACK) || d.host().equalsIgnoreCase("localhost"))) {
+        taken.putIfAbsent(d.port(), o.link.name());
+      }
+    }
+    placed = vehicles.place(taken);
+    Set<String> kept = new java.util.HashSet<>();
+    for (VehicleLinks.Placed p : placed) {
+      if (p.refusal() == null) {
+        kept.add(p.vehicle().linkId());
+        vehicleLink(p.vehicle());
+      }
+    }
+    for (var it = outs.values().iterator(); it.hasNext(); ) {
+      Out out = it.next();
+      if (out.vehicle != null && !kept.contains(out.link.id())) {
+        stopPipeline(out);
+        withdraw(out);
+        it.remove();
+      }
+    }
+  }
+
+  /**
+   * Makes a vehicle's link, or brings it up to the vehicle's newest item (function 64): an admin's
+   * {@code udp} link with that link's defaults, to {@link OutLink#LOOPBACK} at the vehicle's port,
+   * never elsewhere; its release limit the server's default label's. A new port restarts its
+   * pipeline, as an admin's change of port does; a new name renames its channel.
+   */
+  private void vehicleLink(VehicleLinks.Vehicle v) {
+    OutLink link = OutLink.from(JsonObject.builder()
+        .put("id", JsonString.of(v.linkId()))
+        .put("name", JsonString.of(v.displayName()))
+        .put("direction", JsonString.of("out"))
+        .put("mode", JsonString.of("udp"))
+        .put("address", JsonString.of(OutLink.LOOPBACK)) // never a host from an item (ADR-0030 point 2): the port only
+        .put("port", JsonNumber.of(v.port()))
+        .build());
+    Out out = outs.get(link.id());
+    if (out == null) {
+      out = new Out(link);
+      out.vehicle = v;
+      outs.put(link.id(), out);
+      offer(out);
+      return;
+    }
+    out.vehicle = v;
+    if (!out.link.equals(link)) {
+      boolean renamed = !out.link.name().equals(link.name());
+      boolean moved = !Objects.equals(out.link.destination(), link.destination());
+      out.link = link;
+      if (moved) {
+        stopPipeline(out); // the next pose starts it to the new port
+        out.refusedAt = null;
+      } else {
+        post(out, new TaskItem.Look(link)); // the name: from the next frame
+      }
+      if (renamed) {
+        offer(out); // the same channel id, with its new name
+      }
+    }
+  }
+
+  /**
+   * {@code GET /vehicle-links} (function 66): one row per announced vehicle, in the order their first
+   * items came: its name, the port on {@code 127.0.0.1}, the chip's state ({@code rendering}, {@code
+   * waiting}, {@code refused} or {@code stopped}), what the state is or why, and the plugin that
+   * announced it. No host and no user.
+   */
+  private JsonArray vehicleLinksJson() {
+    List<JsonValue> rows = new ArrayList<>(placed.size());
+    for (VehicleLinks.Placed p : placed) {
+      VehicleLinks.Vehicle v = p.vehicle();
+      Out out = outs.get(v.linkId());
+      String chip;
+      String detail;
+      if (p.refusal() != null || out == null) {
+        chip = "refused";
+        detail = p.refusal() != null ? p.refusal() : "no link";
+      } else {
+        detail = out.state + (out.failure != null ? " (" + out.failure + ")" : "");
+        // the brief's four chips; one that cannot render for its own reason (a conversion slot, the release
+        // limit, the encoder) is Stopped, with the state as its detail (the owner, 2026-12-19, in PCA-fmv's session)
+        chip = out.state.startsWith("Rendering") ? "rendering" : out.state.equals("Waiting for a pose") ? "waiting" : "stopped";
+      }
+      rows.add(JsonObject.builder()
+          .put("id", JsonString.of(v.id().toString()))
+          .put("name", JsonString.of(v.name()))
+          .put("port", JsonNumber.of(v.port()))
+          .put("state", JsonString.of(chip))
+          .put("detail", JsonString.of(detail))
+          .put("source", JsonString.of(v.source()))
+          .build());
+    }
+    return new JsonArray(rows);
   }
 
   // ------------------------------------------------------------------- poses
@@ -713,7 +893,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
 
   /**
    * A camera came to a link whose task waits idle ({@link #IDLE}; owner AJG A): a new sender and
-   * encoder for the task, which still holds its terrain and imagery, so the first picture has them.
+   * encoder for the task, which still holds its ground and imagery, so the first picture has them.
    * The pose's frame is checked before (a new size or rate starts a new pipeline, O10); the folders
    * are looked at again as after a pause (F1). The link's bit rate and keyframe interval may have
    * changed meanwhile: the encoder takes them.
@@ -749,7 +929,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
 
   /**
    * The camera's poses stopped (O2): the encoder and the sender stop, which frees the conversion
-   * slot; the task waits idle with its terrain and imagery ({@link #IDLE}), unless another link
+   * slot; the task waits idle with its ground and imagery ({@link #IDLE}), unless another link
    * waits for a thread: then it stops too.
    */
   private void release(Out out) {
@@ -816,7 +996,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
 
   /**
    * A new bit rate or keyframe interval while the pipeline runs (owner AJG A): the old encoder stops,
-   * and the running task gets a new one for the same frame, so it keeps its terrain and imagery and
+   * and the running task gets a new one for the same frame, so it keeps its ground and imagery and
    * renders the next pose at once; the sender and the transport stream go on. Without a running
    * pipeline the next pose starts one with the new settings.
    */
@@ -874,15 +1054,11 @@ public final class OutputWorker implements Handler<OutputMsg> {
   /**
    * The camera came back after a pause while the pipeline ran on, or to a task waiting idle (F1; the
    * UDA's finding 2, owner ACW A; owner, M9.2: read the folders again; owner AJG A: keep what is
-   * loaded): the readers look at the folders again, and the task keeps its terrain and imagery but
-   * for the files that changed or went, which are read again; new files and sets are taken. The
-   * encoder and the stream go on; the WMS view stays (its tiles come from the cache).
+   * loaded): the imagery reader looks at the folder again, and the task keeps its imagery but for
+   * the files that changed or went, which are read again; new files and sets are taken. The encoder
+   * and the stream go on; the WMS view and the ground stay (M12: the ground is no folder's).
    */
   private void reread(Out out) {
-    TerrainReader<OutputMsg> terrain = out.terrain;
-    if (terrain != null) {
-      terrain.refresh();
-    }
     ImageryReader<OutputMsg> imagery = out.imagery;
     if (imagery != null) {
       out.imageryRefused.clear(); // named again if still refused
@@ -891,7 +1067,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.rereads++;
   }
 
-  /** Fresh terrain and imagery readers, of a new generation, and a fresh WMS view. */
+  /** A fresh imagery reader, of a new generation, a fresh WMS view, and the ground planned anew (the task holds none). */
   private void readers(Out out) {
     ComputeRef<TaskItem> task = out.task;
     if (task == null) {
@@ -899,8 +1075,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
     String id = out.link.id();
     int generation = ++out.readers;
-    out.terrain = new TerrainReader<>(context.folders().folder("terrain"), Objects.requireNonNull(self), r -> new OutputMsg.Folder(id, "terrain", r, generation),
-        FOLDER_TIMEOUT);
+    out.ground.reset();
     out.imagery = new ImageryReader<>(context.folders().folder("imagery"), Objects.requireNonNull(self), r -> new OutputMsg.Folder(id, "imagery", r, generation),
         r -> new OutputMsg.GeoTiff(id, r, generation), FOLDER_TIMEOUT, out.link.imagerySet());
     out.imageryRefused.clear();
@@ -933,7 +1108,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.frame = null;
     out.encoderWaiting = false;
     out.encoderFailedAt = null;
-    out.terrain = null;
+    out.ground.reset(); // the task's tiles are gone with it
     out.imagery = null;
     WmsView view = out.wmsView;
     if (view != null && wms != null) {
@@ -946,16 +1121,19 @@ public final class OutputWorker implements Handler<OutputMsg> {
     out.restarting = false;
   }
 
-  /** Aims the readers at the camera when it has moved far enough (O6). */
+  /**
+   * Aims the imagery reader at the camera when it has moved far enough (O6), and plans the ground:
+   * the fine tiles round where the camera looks, nearest the point ahead first, the coarse ring
+   * round the camera (function 51).
+   */
   private void aim(Out out, Pose pose) {
     double lon = pose.platform().lon();
     double lat = pose.platform().lat();
-    TerrainReader<OutputMsg> terrain = out.terrain;
-    if (terrain != null && terrain.shouldAim(lon, lat)) {
-      for (CellKey key : terrain.aim(lon, lat)) {
-        post(out, new TaskItem.DropCell(key));
-      }
-    }
+    double[] at = viewCentre(pose, flat);
+    moved(out, at);
+    double[] ahead = ahead(out, at, LEAD_MIN);
+    out.ground.aim(at[0], at[1], ahead[0], ahead[1], lon, lat);
+    askGround(out);
     ImageryReader<OutputMsg> imagery = out.imagery;
     if (imagery != null && imagery.shouldAim(lon, lat)) {
       imageryOutcomes(out, imagery.aim(lon, lat));
@@ -977,8 +1155,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
     if (imagery != null && !imagery.ready()) {
       return;
     }
-    double[] at = viewCentre(pose, flat);
-    moved(out, at);
+    double[] at = viewCentre(pose, flat); // its speed is taken in aim, for this pose
     Instant time = now.get();
     if (!view.shouldAim(at[0], at[1])) {
       if (Duration.between(out.prioritised, time).compareTo(PRIORITISE_EVERY) >= 0 && Math.hypot(out.viewEast, out.viewNorth) >= MOVING_METRES_PER_SECOND) {
@@ -1138,26 +1315,9 @@ public final class OutputWorker implements Handler<OutputMsg> {
     if (out == null || m.readers() != out.readers) {
       return; // readers since replaced asked: what they read may be the old files (F1)
     }
-    if (m.folder().equals("terrain")) {
-      TerrainReader<OutputMsg> terrain = out.terrain;
-      if (terrain == null) {
-        return;
-      }
-      for (TerrainReader.Outcome o : terrain.onResult(m.result())) {
-        switch (o) {
-          case TerrainReader.Outcome.Loaded l -> post(out, new TaskItem.Cell(l.key(), l.data()));
-          case TerrainReader.Outcome.Missing x -> post(out, new TaskItem.DropCell(x.key())); // flat at 0 m there (O5); a file gone since is dropped
-          case TerrainReader.Outcome.Failed f -> {
-            out.terrainFailed++;
-            context.log().warn("{}: terrain {}: {} {}", out.link.name(), f.path(), f.reason(), f.message());
-          }
-        }
-      }
-    } else {
-      ImageryReader<OutputMsg> imagery = out.imagery;
-      if (imagery != null) {
-        imageryOutcomes(out, imagery.onResult(m.result()));
-      }
+    ImageryReader<OutputMsg> imagery = out.imagery;
+    if (imagery != null) {
+      imageryOutcomes(out, imagery.onResult(m.result()));
     }
   }
 
@@ -1186,6 +1346,136 @@ public final class OutputWorker implements Handler<OutputMsg> {
     }
   }
 
+  // ------------------------------------------------------------------- the ground (M12, function 51)
+
+  private boolean heightsUp() {
+    return heights instanceof ServiceState.Up;
+  }
+
+  /** Sends the link's asks that may go now: only while its task renders and the service is up. */
+  private void askGround(Out out) {
+    WorkerRef<OutputMsg> me = self;
+    if (me == null || out.task == null || out.idleSince != null) {
+      return;
+    }
+    String id = out.link.id();
+    for (GroundPlan.Ask a : out.ground.next(now.get(), heightsUp())) {
+      long ask = a.id();
+      context.services().ask(GroundPlan.SERVICE, a.request(), GroundPlan.TIMEOUT, me, r -> new OutputMsg.Heights(id, ask, r));
+    }
+  }
+
+  /**
+   * {@code watch}'s news of {@code terrain.heights}: up, every link asks what it wants (a fault of a
+   * build is asked again); down, every link's task drops its tiles, so the ground is flat at 0 m
+   * until the service is up again (criterion 86).
+   */
+  private void onGroundState(ServiceState state) {
+    boolean wasUp = heightsUp();
+    heights = state;
+    switch (state) {
+      case ServiceState.Up up -> {
+        for (Out out : outs.values()) {
+          out.ground.unblock();
+          askGround(out);
+        }
+      }
+      case ServiceState.Down down -> {
+        if (wasUp) {
+          context.log().info("{} is down ({}): the output links' ground is flat at 0 m", GroundPlan.SERVICE, down.detail());
+        }
+        for (Out out : outs.values()) {
+          for (TileKey k : out.ground.dropAll()) {
+            post(out, new TaskItem.DropGround(k));
+          }
+        }
+      }
+    }
+  }
+
+  private void onHeights(OutputMsg.Heights m) {
+    Out out = outs.get(m.link());
+    if (out == null) {
+      return;
+    }
+    String fault = out.ground.fault();
+    GroundPlan.Taken taken = out.ground.onResult(m.ask(), m.result(), now.get());
+    if (taken != null) {
+      post(out, new TaskItem.Ground(taken.key(), taken.posts()));
+      for (TileKey k : taken.dropped()) {
+        post(out, new TaskItem.DropGround(k));
+      }
+    }
+    String after = out.ground.fault();
+    if (after != null && !after.equals(fault)) {
+      context.log().warn("{}: {}: {}", out.link.name(), GroundPlan.SERVICE, after); // a fault of a build, once while it lasts
+    }
+    askGround(out);
+  }
+
+  /** The ground's short state and whether it is a fault (listed first, as the WMS part's). */
+  record Ground(String text, boolean fault) {}
+
+  /**
+   * The ground's state over some links (function 51's status): {@code null} with no enabled link;
+   * faults first (a down service's version or declaration, a fault of a build, {@code terrain}'s
+   * refusal), then {@code no height service}, {@code waiting for heights} (asks outstanding and no
+   * tile held for a rendering link) or {@code from terrain}.
+   */
+  private @Nullable Ground groundState(Iterable<Out> links) {
+    boolean any = false;
+    boolean waiting = false;
+    String refusal = null;
+    for (Out out : links) {
+      if (!out.link.enabled()) {
+        continue;
+      }
+      any = true;
+      String fault = out.ground.fault();
+      if (fault != null) {
+        return new Ground(fault, true);
+      }
+      if (refusal == null) {
+        refusal = out.ground.refusal();
+      }
+      waiting |= out.task != null && out.idleSince == null && out.ground.waiting();
+    }
+    if (!any) {
+      return null;
+    }
+    ServiceState s = heights;
+    if (s instanceof ServiceState.Down d && d.reason() != ServiceFailure.NO_PROVIDER) {
+      return new Ground(d.detail(), true); // e.g. "version 2.0.0 outside ^1.0.0"
+    }
+    if (refusal != null) {
+      return new Ground(refusal, true);
+    }
+    if (!(s instanceof ServiceState.Up)) {
+      return new Ground("no height service", false);
+    }
+    return new Ground(waiting ? "waiting for heights" : "from terrain", false);
+  }
+
+  /** The compute task's detail {@code ground}: the state, the finest spacing, the tiles held, the asks a minute, the incomplete answers and the failures. */
+  private String groundLine(Out out) {
+    Ground g = groundState(List.of(out));
+    StringBuilder b = new StringBuilder(g == null ? "off" : g.text());
+    GroundPlan p = out.ground;
+    Double spacing = p.finestSpacing();
+    if (spacing != null) {
+      b.append(", finest ").append(spacing >= 10 ? String.valueOf(Math.round(spacing)) : String.format(java.util.Locale.ROOT, "%.1f", spacing)).append(" m");
+    }
+    b.append(", ").append(p.held()).append(p.held() == 1 ? " tile" : " tiles").append(" held");
+    b.append(", ").append(out.groundAskRate.perMinute(p.asks())).append(" asks/min");
+    appendNonZero(b, "outstanding", p.outstanding());
+    appendNonZero(b, "incomplete", p.incomplete());
+    appendNonZero(b, "bad answer", p.badAnswers());
+    for (var f : p.failures().entrySet()) {
+      appendNonZero(b, f.getKey().name(), f.getValue());
+    }
+    return b.toString();
+  }
+
   private void post(Out out, TaskItem item) {
     if (out.task != null) {
       out.task.post(item);
@@ -1207,7 +1497,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
             out.failure = null; // what failed is gone with it: the idle link only waits
             stopPipeline(out); // an idle task that started clean holds no imagery: nothing to keep it for
           } else {
-            setup(out); // a restarted task starts clean: the setup, the cells and the tiles again (section 10.3 point 12)
+            setup(out); // a restarted task starts clean: the setup, the ground and the tiles again (section 10.3 point 12)
           }
         }
       }
@@ -1287,6 +1577,9 @@ public final class OutputWorker implements Handler<OutputMsg> {
       wms.tick();
     }
     boolean second = ++ticks % 2 == 0;
+    if (!vehicles.expire(t).isEmpty()) {
+      placeVehicles(); // 30 s with no item, e.g. mavlink stopped (function 64): within half a second
+    }
     for (Out out : outs.values()) {
       Instant idle = out.idleSince;
       if (idle != null && Duration.between(idle, t).compareTo(IDLE) >= 0) {
@@ -1307,9 +1600,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
       if (out.task != null && out.encoder == null && failed != null && Duration.between(failed, t).compareTo(Conversions.RETRY_AFTER) >= 0) {
         startEncoder(out); // a failed encoder is started again after ECore's RETRY_AFTER (section 10.4)
       }
-      if (out.terrain != null) {
-        out.terrain.pump();
-      }
+      askGround(out); // a tile held back 1 s (a timeout, a busy provider, an incomplete answer)
       if (out.imagery != null) {
         out.imagery.pump();
       }
@@ -1317,6 +1608,7 @@ public final class OutputWorker implements Handler<OutputMsg> {
         out.poseRate.sample(out.poses);
         out.renderedRate.sample(out.rendered != null ? out.rendered.rendered() : 0);
         out.sentRate.sample(out.sent != null ? out.sent.datagrams() : 0);
+        out.groundAskRate.sample(out.ground.asks());
       }
     }
   }
@@ -1332,13 +1624,22 @@ public final class OutputWorker implements Handler<OutputMsg> {
     List<String> lines = new ArrayList<>();
     boolean degraded = !problems.isEmpty();
     String wmsLine = wmsLine();
-    for (Out out : outs.values()) {
+    List<Out> ordered = new ArrayList<>(outs.size()); // the admin's links, then the vehicle links (function 66)
+    outs.values().stream().filter(o -> o.vehicle == null).forEach(ordered::add);
+    outs.values().stream().filter(o -> o.vehicle != null).forEach(ordered::add);
+    for (Out out : ordered) {
       OutLink.Destination d = out.link.destination();
       String state = out.link.enabled() && d == null && !out.cannotRender ? "No destination" : out.state;
       String failure = out.failure != null ? " (" + out.failure + ")" : "";
       (out.link.enabled() && (out.cannotRender || out.failure != null) ? faults : lines).add(out.link.name() + ": " + state + failure);
-      StringBuilder b = new StringBuilder(out.link.name()).append(" [out, ").append(d == null ? "no destination" : d.where()).append("]: ").append(state)
-          .append(failure);
+      VehicleLinks.Vehicle vehicle = out.vehicle;
+      StringBuilder b = new StringBuilder(out.link.name());
+      if (vehicle != null) { // " to 127.0.0.1:<port>" and "announced by <source>" (function 66, L3)
+        b.append(" [vehicle to ").append(d == null ? "no destination" : d.to()).append(", announced by ").append(vehicle.source()).append("]: ");
+      } else {
+        b.append(" [out, ").append(d == null ? "no destination" : d.where()).append("]: ");
+      }
+      b.append(state).append(failure);
       if (out.sendError != null) {
         b.append(", send: ").append(out.sendError);
       }
@@ -1375,7 +1676,6 @@ public final class OutputWorker implements Handler<OutputMsg> {
         appendNonZero(b, "wms over cap", out.wmsView.overCap());
       }
       appendNonZero(b, "folders read again", out.rereads);
-      appendNonZero(b, "terrain failed", out.terrainFailed);
       appendNonZero(b, "imagery failed", out.imageryFailed);
       ImagerySet set = out.imagery != null ? out.imagery.chosen() : null;
       if (set != null) {
@@ -1384,13 +1684,33 @@ public final class OutputWorker implements Handler<OutputMsg> {
       for (var r : out.imageryRefused.entrySet()) {
         b.append(r.getKey().contains("/") ? ", imagery file " : ", imagery set ").append(r.getKey()).append(" refused: ").append(r.getValue()); // a GeoTIFF of a set (M10 F8)
       }
-      post(out, new TaskItem.Status(b.toString(), wmsLine != null ? wmsLine : "off"));
+      post(out, new TaskItem.Status(b.toString(), wmsLine != null ? wmsLine : "off", groundLine(out)));
       degraded |= out.link.enabled() && out.cannotRender && Duration.between(out.lastPose, now.get()).compareTo(HOLD) < 0;
+    }
+    for (VehicleLinks.Placed p : placed) {
+      if (p.refusal() != null) { // a fault, and the level degraded (the owner, 2026-12-19, in PCA-fmv's session)
+        faults.add(p.vehicle().displayName() + ": refused (" + p.refusal() + ")");
+        degraded = true;
+      }
+    }
+    if (vehicleProblem != null) {
+      faults.add(vehicleProblem);
+      degraded = true;
+    }
+    if (vehicles.dropped() > 0 || vehicleBadItems > 0) {
+      StringBuilder b = new StringBuilder("Vehicle video");
+      appendNonZero(b, "items for more than " + VehicleLinks.MAX_KEPT + " vehicles dropped", vehicles.dropped());
+      appendNonZero(b, "bad items", vehicleBadItems);
+      lines.add(b.toString().replaceFirst(", ", ": "));
     }
     String wmsShort = wmsShort();
     if (wmsShort != null) {
       WmsCache<OutputMsg> c = wms;
       (c != null && c.settings().enabled() && (c.settings().whyNotFetching() != null || c.reason() != null) ? faults : lines).add(wmsShort);
+    }
+    Ground ground = groundState(outs.values());
+    if (ground != null) {
+      (ground.fault() ? faults : lines).add("Ground: " + ground.text()); // after the WMS part; the level stays (G10)
     }
     links.send(new TransportMsg.OutputStatus(faults, lines, degraded));
   }

@@ -1,6 +1,7 @@
 // Quick run: @plugin-cot @plugin-simulator @plugin-layer-panel @plugin-draw-shapes @plugin-draw-symbols @plugin-map-view-2d @tak @settings
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { pageQuiet } from '../../lib/barrier';
 import { setLinks } from '../../lib/cot';
 import { createLayer, createSymbol, LiveClient, seededLayer } from '../../lib/live.mjs';
 import { bottomPanel, colourAround, drag, frameSymbol, FRIEND, mapCentre, nextEvent, positionAt, settle, userPause, withM0 } from '../../lib/m0';
@@ -425,7 +426,7 @@ test('draw-symbols (T-120): with the active layer locked in the layer list "Plac
     // No drag: pressing the symbol and moving drags the map, and nothing is sent for the symbol.
     const before = sent.length;
     await drag(page, at, { x: at.x + 60, y: at.y + 40 });
-    await page.waitForTimeout(1_500); // nothing may be sent: a fixed wait, the absence is the check
+    await pageQuiet(page, 1_500); // nothing may be sent: the wait, then the page's own barrier (TEST-5)
     expect(sent.slice(before).filter((r) => r.entityId === symbol.entityId), 'no update of the symbol in a locked layer').toEqual([]);
     expect((await live.getObjects([symbol.entityId])).found[0].version, 'the symbol unchanged in the store').toBe(created.version);
 
@@ -433,7 +434,7 @@ test('draw-symbols (T-120): with the active layer locked in the layer list "Plac
     await expect(place).toBeEnabled();
     await expect(properties).not.toContainText('is locked');
     await expect(properties.getByLabel('Name')).toBeEditable();
-  });
+  }, { probe: true }); // the probe: the page's barrier (lib/barrier.ts)
 });
 
 test('simulator (T-120): with Simulation\'s active layer locked in the layer list "New route" is off with its title, and the route editor and the route\'s "At the end" turn read only with "Layer … is locked"; the unlock gives them back', async ({ browser }, testInfo) => {

@@ -13,7 +13,8 @@ import java.util.TreeSet;
 /**
  * Orders plugins for the start (overview 4.1): a plugin starts after the plugins it depends on
  * ({@code dependsOn}) and after the providers of the web services it requires or uses ({@code requires},
- * {@code uses}: a provider that is loaded comes first; the PDA's D4 review, owner: as the shell's {@code plan.ts}),
+ * {@code uses}: a provider that is loaded comes first; the PDA's D4 review, owner: as the shell's {@code plan.ts}), and after
+ * the installed providers of the server services it uses ({@code serverServices.uses}, SDK 1.14.0, ADR-0071 point 4),
  * so that the shell can activate in the same order. Plugins whose dependencies are missing, or
  * that are part of a cycle, or depend ({@code dependsOn}) on such a one, are rejected with a reason; a {@code uses} key nobody provides is
  * never a reason. Ties are broken by id, so the
@@ -72,6 +73,13 @@ record StartOrder(List<PluginManifest> order, Map<String, String> rejected) {
             first.add(provider.id());
           }
         }
+        // SDK 1.14.0 (ADR-0071 point 4): an installed provider of a server service it uses starts first; a use is soft
+        for (ServerServices.Used use : m.serverServices().uses()) {
+          String provider = ServerServices.providerOf(use.service());
+          if (!provider.equals(m.id()) && byId.containsKey(provider) && !rejected.containsKey(provider)) {
+            first.add(provider);
+          }
+        }
         before.put(m.id(), first);
         first.forEach(f -> after.computeIfAbsent(f, k -> new ArrayList<>()).add(m.id()));
       }
@@ -105,7 +113,7 @@ record StartOrder(List<PluginManifest> order, Map<String, String> rejected) {
           cyclic.add(id);
         }
       }
-      cyclic.forEach(id -> rejected.put(id, "part of a cycle of dependsOn, requires and uses among " + cyclic));
+      cyclic.forEach(id -> rejected.put(id, "part of a cycle of dependsOn, requires, uses and serverServices.uses among " + cyclic));
     }
   }
 

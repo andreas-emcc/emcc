@@ -444,8 +444,11 @@
 
 /* SDK 1.8.0 (CR-0043 part B; T-202): the panel foot, chips and tiles. Their structure is the SDK's,
    their look the UXA's (ADR-0056), on the tokens' values in tokens.css. */
+/* A status too long to sit beside the actions takes its own line above them (M12: draw-tactical's
+   reason in a narrow pane wrapped into four lines and squeezed Place). */
 .emc2-panel-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--emc2-space-gap);
   padding: var(--emc2-space-padding);
@@ -453,11 +456,15 @@
   background: var(--emc2-color-panel);
 }
 .emc2-panel-foot-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--emc2-color-muted);
   font-size: var(--emc2-size-text-small);
 }
 .emc2-panel-foot-actions {
   display: flex;
+  flex: none;
   gap: var(--emc2-space-gap);
   margin-left: auto;
 }

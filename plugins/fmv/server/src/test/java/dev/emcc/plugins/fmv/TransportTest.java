@@ -41,6 +41,7 @@ class TransportTest {
   @BeforeEach
   void start() throws Exception {
     ctx = Manifest.context().build();
+    Manifest.declareKinds(ctx); // as ECore declares them: vehicle-video's channel is offered at the start (M12 F5)
     plugin = new FmvPlugin(ctx::clock);
     plugin.init(ctx);
     plugin.start();

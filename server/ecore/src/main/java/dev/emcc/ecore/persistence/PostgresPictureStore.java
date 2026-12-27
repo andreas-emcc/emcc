@@ -31,10 +31,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,8 +75,41 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class PostgresPictureStore implements PictureStore {
 
-  /** The schema version this code writes and reads; ECore's own scripts make it (point 4). */
-  public static final int SCHEMA_VERSION = 1;
+  /** The schema version the tables are made in; the numbered steps go on from it (ADR-0076 point 3). */
+  static final int FIRST_VERSION = 1;
+
+  /**
+   * ADR-0076 point 3 (M12 C6): a numbered schema step, for a change an older release cannot read. Its statements (given
+   * the schema's name) run in one transaction with the version set to {@code version}; a step already done is skipped.
+   * Each release's steps go on from the last one, without gaps.
+   */
+  record SchemaStep(int version, String name, Function<String, List<String>> statements) {
+    SchemaStep {
+      Objects.requireNonNull(name, "name");
+      Objects.requireNonNull(statements, "statements");
+    }
+  }
+
+  /**
+   * The numbered steps after schema version 1, in order. M12 has one (owner AUZ B, 2026-12-13): step 2 makes the event
+   * table's day partitions UTC days ({@link UtcDayPartitions}). Thinning's table takes no number (ADR-0073 point 9).
+   */
+  static final List<SchemaStep> STEPS = List.of(new SchemaStep(2, UtcDayPartitions.NAME, UtcDayPartitions::step));
+  /**
+   * The longest a numbered step may run before its connection gives up: step 2 reads every day of an M11 database once.
+   * The store's ordinary 60 s is set again after the step.
+   */
+  static final int STEP_TIMEOUT_MILLIS = 6 * 60 * 60 * 1000;
+  /**
+   * Additions an older release ignores (a table it never reads), without a number, so that release still reads the
+   * database: each statement must be harmless when run again ({@code if not exists}), as they run at every start.
+   *
+   * <p>M12: {@code history_thinning}, the record of thinning out old history (ADR-0073 point 9): one row per day and band
+   * applied. M11 ignores it, and reads a thinned day as any other.
+   */
+  static final List<Function<String, List<String>>> UNNUMBERED = List.of(PostgresPictureStore::historyThinning);
+  /** The schema version this code writes and reads: 1 and its numbered steps. */
+  public static final int SCHEMA_VERSION = schemaVersion(STEPS);
   /** The longest pause between tries after a failed write, in flushes. */
   static final int MAX_PAUSE_FLUSHES = 40;
 
@@ -84,6 +119,9 @@ public final class PostgresPictureStore implements PictureStore {
   private final ModelJson json;
   private final Clock clock;
   private final String s;
+  private final List<SchemaStep> steps;
+  private final List<Function<String, List<String>>> unnumbered;
+  private final int schemaVersion;
   private @Nullable Connection connection;
   private final List<ChangeEvent> buffer = new ArrayList<>();
   /** Each object's content without its move (ADR-0041 point 1), to mark an update as a move only. */
@@ -92,6 +130,7 @@ public final class PostgresPictureStore implements PictureStore {
   /** Partitions made in the open transaction. */
   private final Set<LocalDate> madeNow = new HashSet<>();
   private long sequenceNo;
+  private long daysMadeInWrites;
   private int pause;
   private int nextPause = 1;
   private int failures;
@@ -136,6 +175,20 @@ public final class PostgresPictureStore implements PictureStore {
    * @param maxAway how long writes may fail before saved changes are refused
    */
   public PostgresPictureStore(PostgresSettings settings, ModelJson json, Clock clock, int maxBacklog, Duration maxAway) {
+    this(settings, json, clock, maxBacklog, maxAway, STEPS, UNNUMBERED);
+  }
+
+  /** For tests (M12 C6): other schema steps than this release's. */
+  PostgresPictureStore(PostgresSettings settings, ModelJson json, Clock clock, List<SchemaStep> steps,
+      List<Function<String, List<String>>> unnumbered) {
+    this(settings, json, clock, PictureHealth.DEFAULT_MAX_BACKLOG, PictureHealth.DEFAULT_MAX_AWAY, steps, unnumbered);
+  }
+
+  private PostgresPictureStore(PostgresSettings settings, ModelJson json, Clock clock, int maxBacklog, Duration maxAway,
+      List<SchemaStep> steps, List<Function<String, List<String>>> unnumbered) {
+    this.steps = List.copyOf(steps);
+    this.unnumbered = List.copyOf(unnumbered);
+    this.schemaVersion = schemaVersion(this.steps);
     if (maxBacklog < 1 || maxAway.isNegative() || maxAway.isZero()) {
       throw new IllegalArgumentException("the picture's limits must be positive: " + maxBacklog + " changes, " + maxAway);
     }
@@ -169,6 +222,52 @@ public final class PostgresPictureStore implements PictureStore {
     } catch (SQLException e) {
       dropConnection();
       throw new IllegalStateException("The picture's database " + settings + " cannot be read: " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * What the upgrade tool's dry run found in the database (ADR-0076 point 2): whether the picture's tables are there, their
+   * schema version, the numbered steps this release would run on them (the tool then asks for a backup with {@code pg_dump},
+   * point 3), the picture's size, and what step 2 would repair: {@code localDays}, the event table's day partitions that
+   * are not the UTC day of their name, and {@code defaultRows}, the events in its default partition (both 0 from schema
+   * version 2 on).
+   */
+  public record Checked(boolean tables, int schemaVersion, List<String> pendingSteps, int layers, int objects, int localDays,
+      long defaultRows) {}
+
+  /**
+   * The upgrade tool's dry run: reads the picture in a read-only transaction, with the same checks as {@link #load}, and
+   * changes nothing: no schema, no table, no step. Without the picture's tables the database is reported as empty.
+   *
+   * @throws IllegalStateException with what refuses the database, or why it cannot be read
+   */
+  public Checked checkReadOnly() {
+    try {
+      Connection c = connection();
+      c.setReadOnly(true);
+      try (Statement st = c.createStatement();
+          ResultSet rs = st.executeQuery("select to_regclass('" + s + ".store_state') is not null")) {
+        rs.next();
+        if (!rs.getBoolean(1)) {
+          c.rollback();
+          return new Checked(false, 0, List.of(), 0, 0, 0, 0);
+        }
+      }
+      int version;
+      try (Statement st = c.createStatement()) {
+        version = storedVersion(st);
+      }
+      PictureSnapshot read = read(c);
+      UtcDayPartitions.Found days = UtcDayPartitions.find(c, s);
+      c.rollback();
+      List<String> pending = steps.stream().filter(step -> step.version() > version)
+          .map(step -> step.version() + " (" + step.name() + ")").toList();
+      return new Checked(true, version, pending, read.layers().size(), read.objects().size(), days.localDays(),
+          days.defaultRows());
+    } catch (SQLException | RuntimeException e) {
+      throw new IllegalStateException("The picture's database " + settings + " cannot be read: " + e.getMessage(), e);
+    } finally {
+      dropConnection();
     }
   }
 
@@ -659,18 +758,73 @@ public final class PostgresPictureStore implements PictureStore {
     }
   }
 
-  /** Makes the day's partition of the event table the first time an event of that day is written. */
+  /**
+   * How many days after today have their partition made ahead (the external review's ARK-7; owner AVB, 2026-12-13): at the
+   * start, and each night by the history worker on its own connection, so that a write does not make one.
+   */
+  public static final int DAYS_AHEAD = 7;
+
+  /**
+   * The statement that makes a day's partition of the event table: the UTC day, with its bounds written as UTC instants. A
+   * date alone would be read in the session's time zone, which is the server's: that made local days up to M11 (schema
+   * step 2 repairs them, {@link UtcDayPartitions}).
+   */
+  static String dayPartitionSql(String schema, LocalDate day) {
+    return "create table if not exists " + schema + ".events_" + day.toString().replace("-", "") + " partition of " + schema
+        + ".events for values from ('" + day + "T00:00:00Z') to ('" + day.plusDays(1) + "T00:00:00Z')";
+  }
+
+  private static boolean dayExists(Statement st, String schema, LocalDate day) throws SQLException {
+    try (ResultSet rs = st.executeQuery("select to_regclass('" + schema + ".events_" + day.toString().replace("-", "")
+        + "') is not null")) {
+      rs.next();
+      return rs.getBoolean(1);
+    }
+  }
+
+  /**
+   * Makes the partitions of {@code today} and of the {@link #DAYS_AHEAD} days after it that are missing, in {@code c}'s
+   * transaction, which is never a write's: the start's, or the history worker's at night. Returns how many it made.
+   */
+  public static int makeDaysAhead(Connection c, String schema, LocalDate today) throws SQLException {
+    int made = 0;
+    try (Statement st = c.createStatement()) {
+      for (int ahead = 0; ahead <= DAYS_AHEAD; ahead++) {
+        LocalDate day = today.plusDays(ahead);
+        if (!dayExists(st, schema, day)) {
+          st.execute(dayPartitionSql(schema, day));
+          made++;
+        }
+      }
+    }
+    return made;
+  }
+
+  /**
+   * The day's partition for a write. It is there already, made ahead (ARK-7): the write only looks it up, once a day. Only
+   * a day nobody made, an old one written late or after more than {@link #DAYS_AHEAD} nights without the history worker's
+   * run, is made here, inside the write's transaction, and the log says so.
+   */
   private void partition(Connection c, Instant at) throws SQLException {
     LocalDate day = LocalDate.ofInstant(at, ZoneOffset.UTC);
     if (partitions.contains(day) || madeNow.contains(day)) {
       return;
     }
-    String name = s + ".events_" + day.toString().replace("-", "");
     try (Statement st = c.createStatement()) {
-      st.execute("create table if not exists " + name + " partition of " + s + ".events for values from ('" + day
-          + "') to ('" + day.plusDays(1) + "')");
+      if (dayExists(st, s, day)) {
+        partitions.add(day); // made ahead by the history worker, and committed: no other transaction's could be seen
+        return;
+      }
+      st.execute(dayPartitionSql(s, day));
     }
+    daysMadeInWrites++;
+    LOG.info("The event table's day {} was not made ahead: it is made with the write of its first change", day);
     madeNow.add(day); // known only once committed: a rolled-back one is made again
+  }
+
+  /** How many days' partitions were made inside a write, since this store was opened: for tests. */
+  long daysMadeInWrites() {
+    return daysMadeInWrites;
   }
 
   // ---- The connection and the schema -----------------------------------------------------------
@@ -679,11 +833,24 @@ public final class PostgresPictureStore implements PictureStore {
     if (connection != null) {
       return connection;
     }
+    Connection c = connect(settings, "emcc");
+    c.setAutoCommit(false);
+    connection = c;
+    return c;
+  }
+
+  /**
+   * A new connection to the picture's database. The picture's writer has one; the history worker has the second, for old
+   * partitions only (ADR-0068 point 8, amended by ADR-0073 point 7). There is no pool. The JDBC driver is loaded here only.
+   *
+   * @param applicationName what the database shows for the session
+   */
+  public static Connection connect(PostgresSettings settings, String applicationName) throws SQLException {
     Properties properties = new Properties();
     properties.setProperty("user", settings.user());
     properties.setProperty("password", settings.password());
     properties.setProperty("reWriteBatchedInserts", "true");
-    properties.setProperty("ApplicationName", "emcc");
+    properties.setProperty("ApplicationName", applicationName);
     properties.setProperty("connectTimeout", "10");
     properties.setProperty("socketTimeout", "60");
     properties.setProperty("tcpKeepAlive", "true");
@@ -692,8 +859,6 @@ public final class PostgresPictureStore implements PictureStore {
     if (c == null) {
       throw new SQLException("the JDBC driver did not accept " + settings.url());
     }
-    c.setAutoCommit(false);
-    connection = c;
     return c;
   }
 
@@ -701,7 +866,7 @@ public final class PostgresPictureStore implements PictureStore {
    * The cause of a failed write without the statement: a batch's message holds its SQL and data,
    * which the log must not (the picture's content and its labels).
    */
-  static String shortly(Exception e) {
+  public static String shortly(Exception e) {
     Throwable cause = e instanceof java.sql.BatchUpdateException b && b.getNextException() != null ? b.getNextException() : e;
     String text = String.valueOf(cause.getMessage());
     int line = text.indexOf('\n');
@@ -740,11 +905,84 @@ public final class PostgresPictureStore implements PictureStore {
 
   private boolean prepared;
 
-  /** ECore's own scripts (point 4): makes schema version 1, or checks the one that is there. */
+  /**
+   * ECore's own scripts (point 4): makes schema version 1, or checks the one that is there; then, ADR-0076 point 3 (M12
+   * C6), runs each numbered step above the stored version in its own transaction, which also sets the version, and
+   * then the steps without a number.
+   */
   private void prepareSchema(Connection c) throws SQLException {
     if (prepared) {
       return;
     }
+    int stored = checkSchema(c);
+    commit(c);
+    for (SchemaStep step : steps) {
+      if (step.version() > stored) {
+        runStep(c, step);
+        stored = step.version();
+      }
+    }
+    try (Statement st = c.createStatement()) {
+      for (Function<String, List<String>> unnumbered : this.unnumbered) {
+        for (String statement : unnumbered.apply(s)) {
+          st.execute(statement);
+        }
+      }
+    }
+    commit(c);
+    try (Statement st = c.createStatement()) {
+      try (ResultSet rs = st.executeQuery("select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid "
+          + "join pg_namespace n on n.oid = c.relnamespace where n.nspname = '" + s + "' and c.relname ~ '^events_[0-9]{8}$'")) {
+        while (rs.next()) {
+          String day = rs.getString(1).substring("events_".length());
+          partitions.add(LocalDate.of(Integer.parseInt(day.substring(0, 4)), Integer.parseInt(day.substring(4, 6)),
+              Integer.parseInt(day.substring(6))));
+        }
+      }
+    }
+    commit(c);
+    prepared = true;
+    // ARK-7: today's day and the days ahead, here at the start, in a transaction of their own
+    LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
+    makeDaysAhead(c, s, today);
+    commit(c);
+    for (int ahead = 0; ahead <= DAYS_AHEAD; ahead++) {
+      partitions.add(today.plusDays(ahead));
+    }
+  }
+
+  /** ADR-0076 point 3: one numbered step and its version, in one transaction; a failure leaves the version as it was. */
+  private void runStep(Connection c, SchemaStep step) throws SQLException {
+    long started = System.nanoTime();
+    LOG.info("Schema step {} ({}) starts in {}; the start goes on when it is done", step.version(), step.name(), settings);
+    int timeout = c.getNetworkTimeout();
+    c.setNetworkTimeout(Runnable::run, STEP_TIMEOUT_MILLIS); // a step may read a whole history; a flush may not
+    try (Statement st = c.createStatement()) {
+      for (String statement : step.statements().apply(s)) {
+        st.execute(statement);
+        for (java.sql.SQLWarning said = st.getWarnings(); said != null; said = said.getNextWarning()) {
+          LOG.info("Schema step {} ({}): {}", step.version(), step.name(), said.getMessage());
+        }
+        st.clearWarnings();
+      }
+      st.executeUpdate("update " + s + ".store_state set schema_version = " + step.version());
+      commit(c);
+      c.setNetworkTimeout(Runnable::run, timeout);
+    } catch (SQLException e) {
+      try {
+        c.rollback();
+      } catch (SQLException ignored) {
+        // the connection is dropped by the caller
+      }
+      throw new SQLException("schema step " + step.version() + " (" + step.name() + ") failed, so the picture's tables "
+          + "stay at schema version " + (step.version() - 1) + ": " + e.getMessage(), e);
+    }
+    LOG.info("Schema step {} ({}) done in {}: the picture's tables are now of schema version {}, in {} ms", step.version(),
+        step.name(), settings, step.version(), (System.nanoTime() - started) / 1_000_000);
+  }
+
+  /** Makes schema version 1 if there are no tables; returns the stored version, refusing one newer than this code's. */
+  private int checkSchema(Connection c) throws SQLException {
     try (Statement st = c.createStatement()) {
       st.execute("create schema if not exists " + s);
       boolean exists;
@@ -763,42 +1001,34 @@ public final class PostgresPictureStore implements PictureStore {
         for (String statement : schemaV1()) {
           st.execute(statement);
         }
-        LOG.info("Made the picture's tables in {}, schema version {}", settings, SCHEMA_VERSION);
+        LOG.info("Made the picture's tables in {}, schema version {}", settings, FIRST_VERSION);
       }
-      try (ResultSet rs = st.executeQuery("select schema_version, data_model from " + s + ".store_state")) {
-        rs.next();
-        int version = rs.getInt(1);
-        String dataModel = rs.getString(2);
-        if (version > SCHEMA_VERSION) {
-          throw new SQLException("the picture's tables are of schema version " + version + ", newer than this server's "
-              + SCHEMA_VERSION + "; use a newer server");
-        }
-        if (major(dataModel) > major(ModelJson.DATA_MODEL)) {
-          throw new SQLException("the stored picture is of data model " + dataModel + ", newer than this server's "
-              + ModelJson.DATA_MODEL + "; use a newer server");
-        }
-      }
-      try (ResultSet rs = st.executeQuery("select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid "
-          + "join pg_namespace n on n.oid = c.relnamespace where n.nspname = '" + s + "' and c.relname ~ '^events_[0-9]{8}$'")) {
-        while (rs.next()) {
-          String day = rs.getString(1).substring("events_".length());
-          partitions.add(LocalDate.of(Integer.parseInt(day.substring(0, 4)), Integer.parseInt(day.substring(4, 6)),
-              Integer.parseInt(day.substring(6))));
-        }
-      }
+      return storedVersion(st);
     }
-    commit(c);
-    prepared = true;
-    LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC);
-    partition(c, today.atStartOfDay().toInstant(ZoneOffset.UTC));
-    partition(c, today.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC));
-    commit(c);
+  }
+
+  /** The stored schema version, refusing one newer than this code's, or a newer data model. */
+  private int storedVersion(Statement st) throws SQLException {
+    try (ResultSet rs = st.executeQuery("select schema_version, data_model from " + s + ".store_state")) {
+      rs.next();
+      int version = rs.getInt(1);
+      String dataModel = rs.getString(2);
+      if (version > schemaVersion) {
+        throw new SQLException("the picture's tables are of schema version " + version + ", newer than this server's "
+            + schemaVersion + "; use a newer server");
+      }
+      if (major(dataModel) > major(ModelJson.DATA_MODEL)) {
+        throw new SQLException("the stored picture is of data model " + dataModel + ", newer than this server's "
+            + ModelJson.DATA_MODEL + "; use a newer server");
+      }
+      return version;
+    }
   }
 
   private List<String> schemaV1() {
     return List.of(
         "create table " + s + ".store_state (schema_version int not null, data_model text not null, sequence_no bigint not null)",
-        "insert into " + s + ".store_state values (" + SCHEMA_VERSION + ", '" + ModelJson.DATA_MODEL + "', 0)",
+        "insert into " + s + ".store_state values (" + FIRST_VERSION + ", '" + ModelJson.DATA_MODEL + "', 0)",
         "create table " + s + ".layers (id uuid primary key, version bigint not null, created bigint not null, content jsonb not null)",
         "create table " + s + ".objects (id uuid primary key, layer_id uuid not null, version bigint not null, "
             + "created bigint not null, content jsonb not null, geog public.geography)",
@@ -819,6 +1049,29 @@ public final class PostgresPictureStore implements PictureStore {
             + "when 'Corridor' then public.st_geomfromgeojson(jsonb_build_object('type', 'LineString', 'coordinates', g -> 'coordinates')) "
             + "else public.st_geomfromgeojson(g) end::public.geography; "
             + "exception when others then return null; end $$");
+  }
+
+  /**
+   * ADR-0073 point 9 (M12 C2): the record of thinning, one row per day and band applied: the day, the interval, when, the
+   * run it was part of, and the rows and bytes before and after. Added at any start, without a schema number.
+   */
+  static List<String> historyThinning(String schema) {
+    return List.of("create table if not exists " + schema + ".history_thinning (day date not null, "
+        + "interval_seconds integer not null, applied_at timestamptz not null, run_started timestamptz not null, "
+        + "rows_before bigint not null, rows_after bigint not null, bytes_before bigint not null, bytes_after bigint not null, "
+        + "primary key (day, interval_seconds))");
+  }
+
+  /** The version the steps lead to; they must go on from 1 without a gap. */
+  static int schemaVersion(List<SchemaStep> steps) {
+    int version = FIRST_VERSION;
+    for (SchemaStep step : steps) {
+      if (step.version() != version + 1) {
+        throw new IllegalArgumentException("schema step " + step.version() + " does not follow version " + version);
+      }
+      version = step.version();
+    }
+    return version;
   }
 
   private static int major(String version) {

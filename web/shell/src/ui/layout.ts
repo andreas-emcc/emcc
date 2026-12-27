@@ -242,7 +242,9 @@ const strings = (value: unknown): readonly string[] | null =>
  * may have been written by another version. Panels it names that are not registered are kept, so
  * that they find their place when their plugin runs again. A layout saved before T-153 lists the
  * panels the user collapsed instead of those expanded: its panels all start collapsed, once (owner,
- * 2026-11-10).
+ * 2026-11-10). ADR-0076 point 5 (M12 C6): a layout of another release may lack a pane this one has,
+ * which then takes its default, or name one this one does not have, which is ignored, and a panel
+ * placed there goes to its default pane.
  */
 export function layoutFromJson(value: unknown): Layout | null {
   if (!isRecord(value) || !isRecord(value.panes) || !isRecord(value.placed) || !isRecord(value.sequence)) return null;
@@ -250,23 +252,28 @@ export function layoutFromJson(value: unknown): Layout | null {
   const sequence: Partial<Record<Pane, readonly string[]>> = {};
   for (const pane of PANES) {
     const saved = value.panes[pane];
-    if (!isRecord(saved)) return null;
-    const size = saved.size;
-    if ((size !== null && (typeof size !== 'number' || !Number.isFinite(size))) || typeof saved.collapsed !== 'boolean') return null;
-    // A size equal to the compact default was saved before the densities came: not resized.
-    const own = typeof size === 'number' && size !== DEFAULT_SIZES[pane] ? Math.round(Math.max(MIN_SIZE, Math.min(size, MAX_SAVED_SIZE))) : null;
-    panes[pane] = { size: own, collapsed: saved.collapsed };
-    const ids = strings(value.sequence[pane]);
+    if (saved === undefined) {
+      panes[pane] = DEFAULT_LAYOUT.panes[pane];
+    } else {
+      if (!isRecord(saved)) return null;
+      const size = saved.size;
+      if ((size !== null && (typeof size !== 'number' || !Number.isFinite(size))) || typeof saved.collapsed !== 'boolean') return null;
+      // A size equal to the compact default was saved before the densities came: not resized.
+      const own = typeof size === 'number' && size !== DEFAULT_SIZES[pane] ? Math.round(Math.max(MIN_SIZE, Math.min(size, MAX_SAVED_SIZE))) : null;
+      panes[pane] = { size: own, collapsed: saved.collapsed };
+    }
+    const ids = value.sequence[pane] === undefined ? [] : strings(value.sequence[pane]);
     if (ids === null) return null;
     sequence[pane] = ids;
   }
   const placed = Object.entries(value.placed);
   const expanded = 'expanded' in value ? strings(value.expanded) : strings(value.collapsed) === null ? null : [];
-  if (!placed.every(([, pane]) => isPane(pane)) || expanded === null) return null;
+  // A pane name this release does not have is ignored; a value that is not a name is not a layout.
+  if (!placed.every(([, pane]) => typeof pane === 'string') || expanded === null) return null;
   if (value.bottomTab !== null && typeof value.bottomTab !== 'string') return null;
   return {
     panes: panes as Record<Pane, PaneLayout>,
-    placed: Object.fromEntries(placed) as Record<string, Pane>,
+    placed: Object.fromEntries(placed.filter(([, pane]) => isPane(pane))) as Record<string, Pane>,
     sequence: sequence as Record<Pane, readonly string[]>,
     expanded,
     bottomTab: value.bottomTab,

@@ -19,7 +19,7 @@ test('the shell\'s keep-alive renews the login at Keycloak; the page keeps worki
     const before = (await realm.events('REFRESH_TOKEN')).length;
 
     // Nothing but the page runs now: its keep-alive (GET /api/session, every minute) is the only
-    // request, and with tokens of 20 s each one renews at Keycloak.
+    // request to the server, and with tokens of 20 s each one renews at Keycloak.
     await expect
       .poll(async () => (await realm.events('REFRESH_TOKEN')).length, { message: 'a renewal at Keycloak from the shell\'s keep-alive', timeout: 80_000, intervals: [2_000] })
       .toBeGreaterThan(before);

@@ -120,7 +120,7 @@ public abstract class ModelCodecContractTest {
     assertEquals(data.getNumber("beyondDoublePrecision"), writtenData.getNumber("beyondDoublePrecision"));
   }
 
-  /** The kind an example file is for, from its name prefix; {@code null} for manifests. */
+  /** The kind an example file is for, from its name prefix; {@code null} for documents with no SDK type: manifests, model tables and layer files. */
   static ModelCodec.@Nullable Kind kindFromName(String name) {
     if (name.startsWith("change-request-")) {
       return ModelCodec.Kind.CHANGE_REQUEST;
@@ -133,6 +133,9 @@ public abstract class ModelCodecContractTest {
     }
     if (name.startsWith("object-")) {
       return ModelCodec.Kind.MAP_OBJECT;
+    }
+    if (name.startsWith("layer-file")) {
+      return null; // SDK 1.14.0 (CR-0068 part 2): a layer file is ECore's export and import, with no SDK type
     }
     if (name.startsWith("layer")) {
       return ModelCodec.Kind.LAYER;

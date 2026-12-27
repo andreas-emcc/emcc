@@ -1,0 +1,72 @@
+{
+  "id": "terrain",
+  "name": "Terrain",
+  "version": "1.0.0",
+  "sdkVersion": "^1.14.0",
+  "kind": "general",
+  "serverServices": {
+    "provides": [
+      {
+        "name": "heights",
+        "version": "1.0.0",
+        "title": "Terrain heights",
+        "description": "A grid of ground heights over a box in WGS84, finest source first. 32-bit floats, little endian, row 0 north, metres, NaN for no data. At most 1024 x 1024 posts. The heights carry no labels.",
+        "request": {
+          "type": "object",
+          "properties": {
+            "box": {
+              "$ref": "https://example.org/box.schema.json"
+            }
+          }
+        },
+        "answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "columns",
+            "rows",
+            "spacingMetres",
+            "incomplete",
+            "partlyWithoutData"
+          ],
+          "properties": {
+            "columns": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 1024
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 1024
+            },
+            "spacingMetres": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "exclusiveMinimum": 0
+            },
+            "incomplete": {
+              "type": "boolean"
+            },
+            "partlyWithoutData": {
+              "type": "boolean"
+            }
+          }
+        },
+        "answerBytes": 4194304
+      }
+    ],
+    "uses": [
+      {
+        "service": "place-names.lookup",
+        "version": "^2.1.0",
+        "reason": "Names the highest point of a viewshed in its label."
+      }
+    ]
+  },
+  "server": {
+    "entryClass": "dev.emcc.plugins.terrain.TerrainPlugin"
+  }
+}

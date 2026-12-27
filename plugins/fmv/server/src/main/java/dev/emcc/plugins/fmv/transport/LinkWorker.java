@@ -93,6 +93,8 @@ public final class LinkWorker implements Handler<TransportMsg> {
 
   private static final Duration STORE_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration WARN_EVERY = Duration.ofMinutes(1);
+  /** A missing converter's reason when ECore gives none. */
+  private static final String NO_CONVERTER = "no converter installed";
   private static final int RATE_WINDOW_SECONDS = 5;
 
   /** The counters that are also warned of, once a minute per link and reason; the others are counted only. */
@@ -135,10 +137,10 @@ public final class LinkWorker implements Handler<TransportMsg> {
     @Nullable String streamError;
     @Nullable SecurityLabel streamLabel;
     @Nullable ConversionRef conversion;
-    /** {@code null}, {@code waiting}, {@code running} or a failure's reason. */
+    /** {@code null}, {@code waiting}, {@code running} or a failure's reason (for a missing converter, ECore's reason alone). */
     @Nullable String conversionState;
     boolean conversionFailed;
-    /** The failure is that no converter is installed. */
+    /** The failure is that no converter can run (ECore's {@code UNAVAILABLE}: no ffmpeg, no encoder, Cisco's OpenH264 missing or off). */
     boolean converterMissing;
     Instant conversionFailedAt = Instant.EPOCH;
     // the sets
@@ -487,7 +489,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
       r.conversionFailed = true;
       r.converterMissing = e instanceof UnsupportedOperationException; // ECore has no conversion service yet
       r.conversionFailedAt = now.get();
-      r.conversionState = e.getMessage() == null ? e.toString() : e.getMessage();
+      r.conversionState = e.getMessage() == null ? (r.converterMissing ? NO_CONVERTER : e.toString()) : e.getMessage();
     }
   }
 
@@ -510,8 +512,9 @@ public final class LinkWorker implements Handler<TransportMsg> {
         r.conversion = null;
       }
       case ConversionEvent.Failed e -> {
-        r.conversionState = e.failure().name().toLowerCase(Locale.ROOT) + (e.detail().isBlank() ? "" : ": " + e.detail());
         r.converterMissing = e.failure() == ConversionEvent.Failure.UNAVAILABLE;
+        r.conversionState = r.converterMissing ? (e.detail().isBlank() ? NO_CONVERTER : e.detail())
+            : e.failure().name().toLowerCase(Locale.ROOT) + (e.detail().isBlank() ? "" : ": " + e.detail());
         r.conversionFailed = true;
         r.conversionFailedAt = now.get();
         r.conversion = null;
@@ -706,6 +709,15 @@ public final class LinkWorker implements Handler<TransportMsg> {
     return Duration.between(since, t).compareTo(Duration.ofSeconds(r.settings.staleSeconds())) > 0 ? "stale" : "live";
   }
 
+  /**
+   * A failed conversion as the row and the status say it. A missing converter gives ECore's reason, the same as the
+   * Monitor's Converter tile (owner AXM A, 2026-12-21; the CDA's C8 run found "No converter installed" where ffmpeg was
+   * there but Cisco's OpenH264 was missing or turned off).
+   */
+  private static String conversionFailure(Running r) {
+    return r.converterMissing ? "Converter unavailable: " + r.conversionState : "Conversion failed: " + r.conversionState;
+  }
+
   /** What the row says beside its state, or {@code null}. */
   private @Nullable String message(Running r) {
     Video v = Objects.requireNonNull(r.video);
@@ -719,7 +731,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
       return "Streams are not available: " + r.streamError;
     }
     if (r.conversionFailed) {
-      return r.converterMissing ? "No converter installed" : "Conversion failed: " + r.conversionState;
+      return conversionFailure(r);
     }
     if ("waiting".equals(r.conversionState)) {
       return "Waiting for a conversion slot";
@@ -777,7 +789,7 @@ public final class LinkWorker implements Handler<TransportMsg> {
         state = "Streams are not available: " + r.streamError;
         fault = true;
       } else if (r.conversionFailed) {
-        state = r.converterMissing ? "No converter installed" : "Conversion failed: " + r.conversionState;
+        state = conversionFailure(r);
         fault = true;
       } else if ("waiting".equals(r.conversionState)) {
         state = "Waiting for a conversion slot";

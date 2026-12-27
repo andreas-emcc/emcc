@@ -2,7 +2,8 @@ package dev.emcc.plugins.fmv.out;
 
 import dev.emcc.plugins.fmv.out.imagery.ImagerySet;
 import dev.emcc.plugins.fmv.out.render.ModelPlace;
-import dev.emcc.plugins.fmv.out.terrain.CellKey;
+import dev.emcc.plugins.fmv.out.terrain.GroundTile;
+import dev.emcc.plugins.fmv.out.terrain.TileKey;
 import dev.emcc.sdk.Bytes;
 import dev.emcc.sdk.Message;
 import dev.emcc.sdk.connection.ConnectionRef;
@@ -17,7 +18,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * What an output link's compute task takes in its inbox (brief section 10.3 point 9). The inbox
  * coalesces by key: a frame's pose by its camera, so only the newest waits; each encoded picture,
- * cell and tile by its own key, so none replaces another of its kind.
+ * ground tile and imagery tile by its own key, so none replaces another of its kind (a ground tile's
+ * later answer replaces its earlier one).
  */
 public sealed interface TaskItem extends Message, Coalescing {
 
@@ -46,11 +48,11 @@ public sealed interface TaskItem extends Message, Coalescing {
   }
 
   /**
-   * The link's full status line and the WMS line, which the task shows as its details {@code status}
-   * and {@code wms} in the Monitor (M10: the plugin's status keeps only each link's state, within
+   * The link's full status line, the WMS line and the ground's line, which the task shows as its
+   * details {@code status}, {@code wms} and {@code ground} in the Monitor (M10: the plugin's status keeps only each link's state, within
    * {@code PluginStatus.MAX_DETAIL}). Only the newest waits.
    */
-  record Status(String status, String wms) implements TaskItem {
+  record Status(String status, String wms, String ground) implements TaskItem {
     @Override
     public Object coalesceKey() {
       return "status";
@@ -98,19 +100,23 @@ public sealed interface TaskItem extends Message, Coalescing {
     }
   }
 
-  /** One DTED cell's file, to parse. */
-  record Cell(CellKey key, Bytes data) implements TaskItem {
+  /**
+   * One tile of {@code terrain.heights}' answer (brief section 14, function 51), to parse: {@link
+   * GroundTile#BYTES} bytes of posts. It replaces a tile of the same key (an incomplete answer by a
+   * later one).
+   */
+  record Ground(TileKey key, Bytes posts) implements TaskItem {
     @Override
     public Object coalesceKey() {
-      return "cell:" + key.lon() + ":" + key.lat();
+      return "ground:" + key.name();
     }
   }
 
-  /** A cell the camera has left: dropped from the task's terrain. */
-  record DropCell(CellKey key) implements TaskItem {
+  /** A tile dropped from the task's ground: beyond the tiles held, or the service went down. */
+  record DropGround(TileKey key) implements TaskItem {
     @Override
     public Object coalesceKey() {
-      return "cell:" + key.lon() + ":" + key.lat();
+      return "ground:" + key.name();
     }
   }
 

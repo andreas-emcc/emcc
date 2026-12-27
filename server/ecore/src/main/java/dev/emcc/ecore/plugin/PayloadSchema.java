@@ -57,19 +57,31 @@ final class PayloadSchema {
    *     library can compile
    */
   static PayloadSchema compile(String kindId, JsonNode payload) {
-    Objects.requireNonNull(payload, "payload");
-    String outside = outside(payload, "");
+    return compile("urn:emc2:channel-kind:" + kindId, "the payload schema of " + kindId, "model rule 23", payload);
+  }
+
+  /**
+   * Compiles {@code schema} under {@code location}, as {@link #compile(String, JsonNode)} does; SDK
+   * 1.14.0 (CR-0067 part 1) uses it for a server service's request and answer.
+   *
+   * @param what the schema in a problem's words, e.g. "the request schema of terrain.heights"
+   * @param rule the model rule a schema that is not self-contained breaks
+   * @throws IllegalArgumentException with the first problem
+   */
+  static PayloadSchema compile(String location, String what, String rule, JsonNode schema) {
+    Objects.requireNonNull(schema, "schema");
+    String outside = outside(schema, "");
     if (outside != null) {
-      throw new IllegalArgumentException("the payload schema of " + kindId + " is not self-contained (model rule 23): " + outside);
+      throw new IllegalArgumentException(what + " is not self-contained (" + rule + "): " + outside);
     }
     try {
       SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
           builder -> builder.schemaLoader(loader -> loader.fetchRemoteResources(false)));
-      Schema compiled = registry.getSchema(SchemaLocation.of("urn:emc2:channel-kind:" + kindId), payload);
+      Schema compiled = registry.getSchema(SchemaLocation.of(location), schema);
       compiled.initializeValidators(); // finds a broken keyword now, not at the first send
       return new PayloadSchema(compiled);
     } catch (RuntimeException e) {
-      throw new IllegalArgumentException("the payload schema of " + kindId + " cannot be used: "
+      throw new IllegalArgumentException(what + " cannot be used: "
           + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), e);
     }
   }

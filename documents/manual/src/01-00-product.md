@@ -6,6 +6,8 @@ emcc is a demonstration system. It shows what a modern command and control syste
 
 ![The View workspace with the demo scenario on a Natural Earth map](images/view-overview.png "This is emcc: the View workspace, with the map in the middle and panels around it.")
 
+What is new in this release is in [What's new](00-00-whats-new.md).
+
 ## What you can do with it
 
 - **Work on a shared map.** Place military symbols and draw shapes. Everyone who looks at the same layers sees every change at once.

@@ -161,6 +161,82 @@ class ReceiverTest {
     received.packet(packet(header("30", 1, 7), dwell(20_000).build()), now.plusSeconds(2), sink);
     assertThat(sink.platforms).extracting(PlatformFix::time).containsExactly(
         now, now.minusSeconds(6), now.plusSeconds(2));
+    assertThat(sink.counts).as("a dwell a little late keeps its place").doesNotContainKey("time re-anchored");
+  }
+
+  // ------------------------------------------------------------------- M12, FW-4: as received after a jump back in time
+
+  @Test
+  void fw4_asReceivedARecordingThatBeginsAgainIsNowAgain() {
+    var received = new Receiver(1_000, TimeMode.AS_RECEIVED);
+    received.packet(packet(header("30", 1, 7), mission(DAY), dwell(10_000).build()), now, sink);
+    received.packet(packet(header("30", 1, 7), dwell(600_000).build()), now.plusSeconds(590), sink);
+    // The recording begins again: the same dwells, 590 s earlier than the newest.
+    received.packet(packet(header("30", 1, 7), mission(DAY), dwell(10_000).build()), now.plusSeconds(595), sink);
+    received.packet(packet(header("30", 1, 7), dwell(12_000).build()), now.plusSeconds(597), sink);
+    received.packet(packet(header("30", 1, 7), dwell(11_000).build()), now.plusSeconds(598), sink);
+    assertThat(sink.platforms).extracting(PlatformFix::time).as("until M12 the second pass lay 590 s in the past").containsExactly(
+        now, now.plusSeconds(590), now.plusSeconds(595), now.plusSeconds(597), now.plusSeconds(596));
+    assertThat(sink.counts).as("once per jump, not per dwell").containsEntry("time re-anchored", 1L);
+  }
+
+  @Test
+  void fw4_asReceivedOnlyATimeMoreThanTheThresholdBehindAnchorsAfresh() {
+    assertThat(Receiver.REANCHOR).as("above the wait for a mission, so a dwell that waited keeps its place").isGreaterThan(Receiver.WAIT);
+    long behind = Receiver.REANCHOR.toMillis();
+    var received = new Receiver(1_000, TimeMode.AS_RECEIVED);
+    received.packet(packet(header("30", 1, 7), mission(DAY), dwell(100_000).build()), now, sink);
+    received.packet(packet(header("30", 1, 7), dwell(100_000 - behind).build()), now.plusSeconds(1), sink);
+    assertThat(sink.platforms.getLast().time()).as("exactly the threshold behind: a late dwell").isEqualTo(now.minusMillis(behind));
+    assertThat(sink.counts).doesNotContainKey("time re-anchored");
+
+    received.packet(packet(header("30", 1, 7), dwell(100_000 - behind - 1).build()), now.plusSeconds(2), sink);
+    assertThat(sink.platforms.getLast().time()).as("one millisecond more: a new pass").isEqualTo(now.plusSeconds(2));
+    assertThat(sink.counts).containsEntry("time re-anchored", 1L);
+  }
+
+  @Test
+  void fw4_asReceivedANewMissionWithAnEarlierDayIsNow() {
+    var received = new Receiver(1_000, TimeMode.AS_RECEIVED);
+    received.packet(packet(header("30", 1, 7), mission(DAY), dwell(50_000).build()), now, sink);
+    received.packet(packet(header("30", 2, 7), mission(DAY.minusDays(3)), dwell(50_000).build()), now.plusSeconds(1), sink);
+    assertThat(sink.platforms).extracting(PlatformFix::time).containsExactly(now, now.plusSeconds(1));
+    assertThat(sink.counts).containsEntry("time re-anchored", 1L);
+  }
+
+  @Test
+  void fw4_asReceivedOneWrongTimeFarAheadDoesNotHoldTheLinkInThePast() {
+    var received = new Receiver(1_000, TimeMode.AS_RECEIVED);
+    received.packet(packet(header("30", 1, 7), mission(DAY), dwell(10_000).build()), now, sink);
+    received.packet(packet(header("30", 1, 7), dwell(10_000 + 86_400_000L).build()), now.plusSeconds(1), sink); // a day ahead
+    received.packet(packet(header("30", 1, 7), dwell(12_000).build()), now.plusSeconds(2), sink);
+    assertThat(sink.platforms).extracting(PlatformFix::time).as("until M12 the third lay a day in the past")
+        .containsExactly(now, now.plusSeconds(1), now.plusSeconds(2));
+    assertThat(sink.counts).containsEntry("time re-anchored", 1L);
+  }
+
+  @Test
+  void fw4_asReceivedTwoPlatformsFurtherApartThanTheThresholdAreEachNow() {
+    // One offset per link (the brief's assumption): each dwell of the one that lags anchors afresh, and
+    // the next dwell of the other is newer and anchors again. Both are drawn as now, and each jump back is counted.
+    PacketHeader ahead = header("30", 1, 7);
+    PacketHeader lagging = new PacketHeader("30", "XN", 5, "XN", 0, 129, "PLATFORM02", 1, 7);
+    var received = new Receiver(1_000, TimeMode.AS_RECEIVED);
+    received.packet(packet(ahead, mission(DAY), dwell(300_000).build()), now, sink);
+    received.packet(packet(lagging, mission(DAY), dwell(100_000).build()), now.plusSeconds(1), sink);
+    received.packet(packet(ahead, dwell(302_000).build()), now.plusSeconds(2), sink);
+    received.packet(packet(lagging, dwell(102_000).build()), now.plusSeconds(3), sink);
+    assertThat(sink.platforms).extracting(PlatformFix::time)
+        .containsExactly(now, now.plusSeconds(1), now.plusSeconds(2), now.plusSeconds(3));
+    assertThat(sink.counts).containsEntry("time re-anchored", 2L);
+  }
+
+  @Test
+  void fw4_asRecordedAJumpBackKeepsItsTimeAndIsNotCounted() {
+    receive(mission(DAY), dwell(600_000).build());
+    receive(dwell(10_000).build());
+    assertThat(sink.platforms).extracting(PlatformFix::time).containsExactly(MIDNIGHT.plusSeconds(600), MIDNIGHT.plusSeconds(10));
+    assertThat(sink.counts).doesNotContainKey("time re-anchored");
   }
 
   @Test

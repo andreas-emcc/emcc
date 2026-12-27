@@ -707,11 +707,23 @@ function ConfirmDialogBox(props: {
   );
 }
 
-/** A short message in a panel, e.g. "You may not edit objects" or "Not in view". */
-export function Notice(props: { readonly severity?: 'info' | 'warning' | 'error'; readonly children: ReactNode }): ReactNode {
+/**
+ * A short message in a panel, e.g. "You may not edit objects" or "Not in view". It is a live region
+ * (`status`, or `alert` for an error), so a screen reader announces a change in it.
+ *
+ * SDK 1.14.0 (CR-0068 part 6; AUF A): `live={false}` renders it with no `role` for every severity:
+ * it is read where it stands, and a change in it is not announced. **The rule:** when the same text
+ * is in a live region elsewhere, e.g. a `PanelFoot`'s status beside the action it explains, the
+ * other copy is `live={false}`, so the text is announced once.
+ *
+ * @example
+ * <Notice severity="warning" live={false}>{status}</Notice>   // the foot's status says it aloud
+ */
+export function Notice(props: { readonly severity?: 'info' | 'warning' | 'error'; readonly live?: boolean; readonly children: ReactNode }): ReactNode {
   const severity = props.severity ?? 'info';
+  const role = props.live === false ? undefined : severity === 'error' ? 'alert' : 'status';
   return (
-    <div className={cx('emc2-notice', `emc2-notice-${severity}`)} role={severity === 'error' ? 'alert' : 'status'}>
+    <div className={cx('emc2-notice', `emc2-notice-${severity}`)} role={role}>
       {props.children}
     </div>
   );

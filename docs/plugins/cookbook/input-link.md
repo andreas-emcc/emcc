@@ -64,12 +64,12 @@ Every socket lives in a connection task and is registered with `task.closeOnStop
 The link worker owns one `ObjectWriter`. It finds your objects again by their external identity after a restart, makes and keeps each link's layer, keeps one change request in flight per object (the latest wins), and counts what it created, updated and was refused.
 
 ```java
-// LinkMsg gets one more record: the writer's own replies come back to this worker.
-record Writer(ObjectWriter.Reply reply) implements LinkMsg {}
+// The template's TransportMsg (transport/TransportMsg.java) gets one more record: the writer's own replies come back to this worker.
+record Writer(ObjectWriter.Reply reply) implements TransportMsg {}
 
 // LinkWorker.handle, with the first message:
 if (writer == null) {
-  writer = ObjectWriter.create(context, ctx.self(), "acme-tracks", LinkMsg.Writer::new);
+  writer = ObjectWriter.create(context, ctx.self(), "acme-tracks", TransportMsg.Writer::new);
   writer.start();
 }
 
@@ -79,7 +79,7 @@ writer.targets(links.values().stream()
     .toList());
 
 // on a received frame:
-case LinkMsg.Received m -> {
+case TransportMsg.Received m -> {
   Report report = Parser.parse(m.frame());                 // yours; null for what you skip
   if (report != null) {
     writer.write(m.link(), report.trackId(), (stored, layerId) -> Mapper.content(stored, layerId, report, m.link()));
@@ -87,7 +87,7 @@ case LinkMsg.Received m -> {
 }
 
 // on the writer's reply:
-case LinkMsg.Writer m -> writer.handle(m.reply());
+case TransportMsg.Writer m -> writer.handle(m.reply());
 ```
 
 `Mapper.content(stored, layerId, report, link)` is yours: it returns the `MapObjectContent` to write, built on `stored` when the object exists, with `layerId` as given (so an object a user moved stays in its layer), the link's name as its data source, and the report's time; or `null` for nothing. See `ShipMapper` in ais and `AircraftMapper` in adsb for whole examples.

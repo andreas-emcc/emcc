@@ -55,7 +55,9 @@ import org.jspecify.annotations.Nullable;
  *   <li><b>The cap</b> of reports per dwell, counted across the segments of one dwell (pitfall 14):
  *       a dwell is {@code P8}, {@code P10}, its time, {@code D2} and {@code D3} (owner, Q3).
  *   <li><b>The time</b>: as recorded, or as received (A1): every time shifted by one offset, so that
- *       the link's newest dwell is now.
+ *       the link's newest dwell is now. A time more than {@link #REANCHOR} behind the newest starts
+ *       the offset afresh and is counted ({@code time re-anchored}): a recording that began again,
+ *       or a new mission with an earlier day (M12, FW-4).
  * </ul>
  */
 public final class Receiver {
@@ -66,6 +68,12 @@ public final class Receiver {
   public static final Duration WAIT = Duration.ofSeconds(10);
   /** A drawn coverage with the same corners is written again at most this often (T-158; AEDP 3.7: the job definition's period). */
   public static final Duration COVERAGE_REFRESH = Duration.ofSeconds(30);
+  /**
+   * As received: a recorded time more than this behind the link's newest one is a new pass, not a late
+   * dwell, and anchors the offset afresh (M12, FW-4). Three times {@link #WAIT}, so a dwell that
+   * waited its whole time for its mission keeps its place among the others.
+   */
+  public static final Duration REANCHOR = Duration.ofSeconds(30);
 
   private static final int MAX_MISSIONS = 256;
   private static final int MAX_JOBS = 1_024;
@@ -360,7 +368,7 @@ public final class Receiver {
     if (s instanceof Dwell d) {
       dwell(h, d, m, now, sink);
     } else if (s instanceof PlatformLocation l) {
-      Instant t = shift(recorded(m, l.time()), now);
+      Instant t = shift(recorded(m, l.time()), now, sink);
       var at = Position.of(l.longitude(), l.latitude(), l.altitude());
       sink.platform(new PlatformFix(h.platformId(), h, t, at, l.track(), l.speed(), m, null));
     }
@@ -368,7 +376,7 @@ public final class Receiver {
 
   private void dwell(PacketHeader h, Dwell d, Mission m, Instant now, Sink sink) {
     Instant recorded = recorded(m, d.time());
-    Instant t = shift(recorded, now);
+    Instant t = shift(recorded, now, sink);
     String id = h.platformId();
     JobDefinition job = jobs.get(new JobKey(id, h.jobId()));
     Double direction = d.platformHeading() != null ? d.platformHeading() : d.sensorTrack();
@@ -411,13 +419,23 @@ public final class Receiver {
     return day.atStartOfDay(ZoneOffset.UTC).toInstant().plusMillis(millis);
   }
 
-  private Instant shift(Instant recorded, Instant now) {
+  /**
+   * As received, the time shifted by the link's offset. The offset is set anew by a time newer than
+   * the newest so far, and by one more than {@link #REANCHOR} behind it: without the second, a
+   * recording that began again kept the offset of its last pass, and everything after it lay in
+   * the past (M12, FW-4).
+   */
+  private Instant shift(Instant recorded, Instant now, Sink sink) {
     if (timeMode == TimeMode.AS_RECORDED) {
       return recorded;
     }
-    if (newest == null || recorded.isAfter(newest)) {
+    boolean jumpedBack = newest != null && recorded.isBefore(newest.minus(REANCHOR));
+    if (newest == null || recorded.isAfter(newest) || jumpedBack) {
       newest = recorded;
       offset = Duration.between(recorded, now);
+      if (jumpedBack) {
+        sink.count("time re-anchored", 1);
+      }
     }
     return recorded.plus(offset);
   }

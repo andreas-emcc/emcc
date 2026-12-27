@@ -21,4 +21,12 @@ interface HeightField {
   default boolean usedCoarser() {
     return false;
   }
+
+  /**
+   * The ground spacing in metres of the finest source that gave a height so far, {@link Double#NaN} when none did (the service
+   * {@code terrain.heights} says it in its answer, function 15).
+   */
+  default double finestUsedMetres() {
+    return Double.NaN;
+  }
 }

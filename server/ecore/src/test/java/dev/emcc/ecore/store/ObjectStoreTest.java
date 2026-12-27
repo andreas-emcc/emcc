@@ -490,7 +490,9 @@ class ObjectStoreTest {
 
   static Stream<Path> invalidByRule() throws IOException {
     return Files.list(Path.of("../../model/examples/invalid-by-rule")).filter(f -> f.toString().endsWith(".json"))
-        .filter(f -> !f.getFileName().toString().contains("-manifest-")) // the plugin host's (PluginHostV1Test)
+        // Only the map objects' (rule-<n>-object-…): the manifests' are the plugin host's (PluginHostV1Test), the layer
+        // files' (rule 26, CR-0068 part 2) the layer-file import's (C4)
+        .filter(f -> f.getFileName().toString().matches("rule-\\d+-object-.*"))
         .sorted();
   }
 

@@ -1,6 +1,7 @@
 // Quick run: @plugin-simulator @plugin-map-view-2d @plugin-coordinates @plugin-layer-panel @plugin-draw-symbols @plugin-draw-shapes @plugin-object-list @settings
 // Quick run of this file alone: node tests/integration/run.mjs --skip-build -- specs/flows/m3-sim-panels.spec.ts
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pageQuiet, serverQuiet } from '../../lib/barrier';
 import { createLayer, createSymbol, LiveClient } from '../../lib/live.mjs';
 import { inverse } from '../../lib/geodesy.mjs';
 import { bottomPanel, closeCoordinates, colourAround, coordinates, drag, expectNear, FRIEND, mapCentre, mapPane, nextEvent, pixelsAround, positionAt, userPause, withM0, type LonLat, type Point } from '../../lib/m0';
@@ -293,7 +294,7 @@ test('criterion 2: "New route" draws a route into Simulation\'s active layer, a 
       await expect.poll(async () => (await simulator(server, `/routes/${created.entityId}`)).version).toBe(typed.state!.version);
       const timed = await simulator(server, `/routes/${created.entityId}`);
       for (const n of [2, 3]) await expect(await point(page, n)).toContainText(`arrives ${duration(timed.points[n - 1].arrivalSeconds)}`);
-      await page.waitForTimeout(3_000);
+      await serverQuiet(all, 3_000); // the wait, then every change the store had applied (TEST-5)
       const updates = routeEvents(all, created.entityId).filter((e) => e.operation === 'update');
       expect(updates.map((e) => e.state!.version), 'no write after the user\'s').toEqual([typed.state!.version]);
       await expect((await point(page, 2)).getByLabel('Speed (km/h)')).toHaveValue('45');
@@ -493,7 +494,7 @@ test('criterion 7: a point moved with "Move them with it" keeps the route\'s obj
       route = await nextEvent(all, (e) => e.entityId === routeId && e.operation === 'update' && e.state!.extensions.simulator.edit?.objects === 'disconnect' && (e.state!.extensions.simulator.groups ?? []).length === 0);
       for (const [i, id] of tracks.entries()) await expect.poll(() => track(all, id).speed, { message: `track ${i + 1} stopped` }).toBe(0);
       const stopped = tracks.map((id) => track(all, id));
-      await page.waitForTimeout(3_000);
+      await serverQuiet(all, 3_000); // the wait, then every change the store had applied (TEST-5)
       for (const [i, id] of tracks.entries()) {
         const now = track(all, id);
         expect(now.version, `track ${i + 1} not moved after the disconnect`).toBe(stopped[i].version);
@@ -781,7 +782,7 @@ test('criterion 25: a track deleted during a run leaves its route; a track moved
       await applied(all, deleteOf(latest(all, a)));
       await expect.poll(() => track(all, t2).speed, { message: 'T2 stopped' }).toBe(0);
       const stopped = track(all, t2).version;
-      await page.waitForTimeout(2_500);
+      await serverQuiet(all, 2_500); // the wait, then every change the store had applied (TEST-5)
       expect(track(all, t2).version, 'T2 not moved after its route went').toBe(stopped);
       await expect(rowOf('Route A')).toHaveCount(0);
 
@@ -816,7 +817,8 @@ test('criterion 25: a track deleted during a run leaves its route; a track moved
         await typeInto(page, 1, `Altitude (${label})`, typed);
         await expect(await point(page, 1)).toContainText(`An altitude must be from ${limit(-1_000 / factor)} to ${limit(30_000 / factor)} ${label}`);
       }
-      await page.waitForTimeout(1_500);
+      await pageQuiet(page, 1_500); // whatever the page sent is answered (TEST-5)
+      await serverQuiet(all, 0); // and its event here
       expect(latest(all, c.entityId).version, 'nothing sent').toBe(cVersion);
       await editor(page).getByRole('button', { name: 'Close the route editor' }).click();
 
@@ -884,7 +886,7 @@ test('criterion 25: a track deleted during a run leaves its route; a track moved
       const t3Groups = JSON.stringify(latest(all, b.entityId).extensions?.simulator?.groups ?? []);
       testInfo.annotations.push({ type: 'route B\'s groups after the data type change', description: t3Groups });
       const t3After = track(all, t3).version;
-      await page.waitForTimeout(2_500);
+      await serverQuiet(all, 2_500); // the wait, then every change the store had applied (TEST-5)
       expect(track(all, t3).version, 'T3 disconnected: not moved again').toBe(t3After);
       expect(track(all, t3).speed).toBe(0);
     } finally {
@@ -934,7 +936,8 @@ test('T-088: the editor shows one point, "Point n of m", and its arrows go round
       const before = latest(all, routeId).version as number;
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toBeHidden();
-      await page.waitForTimeout(1_000);
+      await pageQuiet(page, 1_000); // whatever the page sent is answered (TEST-5)
+      await serverQuiet(all, 0); // and its event here
       expect(latest(all, routeId).version, 'nothing sent on Cancel').toBe(before);
       state = await routeUpdateAfter(all, routeId, async () => {
         await allPoints.getByRole('button', { name: 'Set on all points' }).click();
@@ -944,7 +947,8 @@ test('T-088: the editor shows one point, "Point n of m", and its arrows go round
         expect(p.speed).toBeCloseTo(45 * KMH, 6);
         expect(p.altitude).toBeCloseTo(120, 6);
       }
-      await page.waitForTimeout(1_500);
+      await pageQuiet(page, 1_500); // no second update: whatever the page sent is answered (TEST-5)
+      await serverQuiet(all, 0); // and its event here
       expect(routeEvents(all, routeId).filter((e) => e.operation === 'update' && e.state!.version > before), 'one update').toHaveLength(1);
 
       // The route colour: every route gets it, and the second browser shows it in its panel and on its map.
@@ -963,5 +967,5 @@ test('T-088: the editor shows one point, "Point n of m", and its arrows go round
     } finally {
       await all.close();
     }
-  });
+  }, { probe: true }); // the probe: the page's barrier (lib/barrier.ts)
 });

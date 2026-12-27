@@ -1,7 +1,7 @@
 // Shared test setup: fake browsers (a fake plugin context with the fake map view) connected to one
 // fake object store, with the plugin activated in each.
 import { act, cleanup, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, expect } from 'vitest';
 import { MAP_VIEW, SYMBOLS } from '@emc2/plugin-sdk';
 import type { DataType, Geometry, JsonValue, SecurityLabel, User, Uuid, Viewport, WorkspaceInfo } from '@emc2/plugin-sdk';
 import { createFakeContext, createFakeMapView, createFakeSymbolService, type FakeContext, type FakeMapView } from '@emc2/plugin-sdk/testing';
@@ -187,6 +187,17 @@ export async function chooseGraphic(name: string): Promise<void> {
 export async function clickTool(): Promise<void> {
   fireEvent.click(toolButton());
   await settle();
+}
+
+/**
+ * The user presses Place while something stands in the way (a required amplifier is empty): the button is pressable
+ * (pressing it marks the empty required fields, owner AUJ A), but the placing does not start.
+ */
+export async function pressPlaceThatCannotStart(browser: Browser): Promise<void> {
+  expect(toolButton().disabled).toBe(false);
+  fireEvent.click(toolButton());
+  await settle();
+  expect(browser.map.runningInteraction).toBeNull();
 }
 
 /** The user finishes the running drawing (or reshape) with this geometry. */

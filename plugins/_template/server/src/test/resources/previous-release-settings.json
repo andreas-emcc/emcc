@@ -1,0 +1,14 @@
+{
+  "greeting": "Hello from the previous release",
+  "links": [
+    {
+      "id": "0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f31",
+      "name": "north",
+      "mode": "tcp-client",
+      "direction": "in",
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 4001
+    }
+  ]
+}

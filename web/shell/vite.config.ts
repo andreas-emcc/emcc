@@ -41,6 +41,8 @@ export default defineConfig(async ({ command, mode }) => {
       outDir: 'dist',
       // The vendor build has emptied dist/ and written assets/vendor/ and importmap.json into it.
       emptyOutDir: false,
+      // Two pages: the main page and a plugin's window page (SDK 1.14.0, ADR-0072 point 1)
+      rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), window: fileURLToPath(new URL('./window.html', import.meta.url)) } },
     },
     test: {
       environment: 'jsdom',

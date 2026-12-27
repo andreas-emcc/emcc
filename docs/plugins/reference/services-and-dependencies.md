@@ -4,7 +4,7 @@ Plugins never import each other. Their web parts work together through **service
 
 ## Server part (Java)
 
-The server parts of two plugins share no Java types: each depends only on the SDK. They work together through the object store ([objects.md](objects.md)), declared fields that others may edit, and output channels that other plugins send to ([channels.md](channels.md)).
+The server parts of two plugins share no Java types: each depends only on the SDK. They work together through the object store ([objects.md](objects.md)), declared fields that others may edit, output channels that other plugins send to ([channels.md](channels.md)), and from SDK 1.14.0 **server services**: a request with one answer, declared in the manifests' `serverServices` and asked with a timeout ([server-services.md](server-services.md)). Server services are separate from the web part's service keys below: the shell never sees them, and the keys in `provides`, `requires` and `uses` are for web parts only.
 
 **`dependsOn`** lists plugin ids that must start before this one. ECore orders the start by it (and by the providers of the web keys a plugin `requires` or `uses`), ties broken by id, so the order is the same on every start. ECore does not start a plugin whose dependency is missing, did not start, or is part of a cycle, and records why. A plugin left out for a missing dependency or a cycle brings none of its data types, fields, workspaces, field sets or relation kinds either. In the browser, the shell does not load a web part whose dependency's web part it refused. A plugin with `"required": true` that does not start stops the application's start.
 
@@ -21,6 +21,7 @@ A `ServiceKey<T, C>` ([`services.ts`](../../../web/plugin-sdk/src/services.ts)) 
 | `SYMBOLS` | `emc2.symbols` | one | `SymbolService` | `symbology` |
 | `COORDINATES` | `emc2.coordinates` | one | `CoordinateService` | `coordinates` |
 | `OBJECT_LIST` | `emc2.object-list` | one | `ObjectListService` (`open(layerId)`) | `object-list` |
+| `HEIGHTS` (1.14.0) | `emc2.heights` | one | `HeightService` (`heightAt(positions)`: metres or `null` per position, at most `HEIGHTS_MAX_POSITIONS` 64) | `terrain` |
 
 [map.md](map.md) describes the first four.
 

@@ -3,7 +3,9 @@ package dev.emcc.ecore.store;
 import dev.emcc.ecore.geo.GeoArea;
 import dev.emcc.ecore.runtime.ReplyHandle;
 import dev.emcc.sdk.model.ChangeRequest;
+import dev.emcc.sdk.model.ExternalRef;
 import dev.emcc.sdk.model.MapObject;
+import dev.emcc.sdk.model.MapObjectContent;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -147,6 +149,53 @@ public sealed interface StoreMsg {
   record RemoveExpired(Map<String, Removal> byDataType, int max, ReplyHandle<Integer> replyTo) implements StoreMsg {
     public RemoveExpired {
       byDataType = Map.copyOf(byDataType);
+    }
+  }
+
+  /**
+   * ADR-0074 point 2 (M12 C4): a layer and all its objects at one moment, for its export; the layer
+   * is absent outside {@code workspaces} ({@code null}: every one), as a read's is.
+   */
+  record GetLayerContents(UUID layerId, @Nullable Set<String> workspaces, ReplyHandle<LayerContents> replyTo)
+      implements StoreMsg {
+    public GetLayerContents {
+      workspaces = workspaces == null ? null : Set.copyOf(workspaces);
+    }
+  }
+
+  /**
+   * ADR-0074 points 3 and 5 (M12 C4): what an import of a layer file with the ids kept would meet:
+   * the stored layer {@code layerId} and its objects, which of them the file's {@code objects} (by
+   * id, with the file's content) would leave unchanged, the file's objects that are objects of other
+   * layers, and the file's {@code externalRefs} that objects outside the file hold.
+   */
+  record CheckImport(UUID layerId, Map<UUID, MapObjectContent> objects, Set<ExternalRef> externalRefs,
+      ReplyHandle<ImportTargets> replyTo) implements StoreMsg {
+    public CheckImport {
+      objects = Map.copyOf(objects);
+      externalRefs = Set.copyOf(externalRefs);
+    }
+  }
+
+  /** The most requests one {@link ImportBatch} may carry, so that live traffic goes on between batches. */
+  int MAX_IMPORT_BATCH = 500;
+
+  /**
+   * ADR-0074 point 6 (M12 C4): ECore's import path. Applies {@code requests} in order, each as an
+   * ordinary change of {@code user} (its rights, the workspaces it may see, the locks and the
+   * store's availability are checked as for any of its changes) with two differences that only this
+   * message has: an update writes every namespace of its {@code data}, its field sets as given, and
+   * a create or update is not refused for an undeclared data type, relation kind or field set (model
+   * rules 14, 17 and 18, as when stored data is loaded). Stops at the first rejection. No plugin and
+   * no browser request reaches it: only ECore's {@code LayerFiles} sends it.
+   */
+  record ImportBatch(List<ChangeRequest> requests, Requester.User user, ReplyHandle<ImportOutcome> replyTo)
+      implements StoreMsg {
+    public ImportBatch {
+      if (requests.isEmpty() || requests.size() > MAX_IMPORT_BATCH) {
+        throw new IllegalArgumentException("1 to " + MAX_IMPORT_BATCH + " requests: " + requests.size());
+      }
+      requests = List.copyOf(requests);
     }
   }
 

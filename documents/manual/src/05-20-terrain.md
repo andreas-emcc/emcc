@@ -12,10 +12,11 @@ These settings belong to the [Terrain](03-13-terrain.md) panel. The most importa
 | Most height cells per request | The most height cells one viewshed may need within its range, from 100 000 to 100 000 000. When a finer level needs more, a coarser one is used. When none fits, the request is refused | 10 000 000 |
 | Request timeout | How long a viewshed may take, from 5 to 55. A slower one is refused | 30 |
 | Height cell cache (group Height data) | How much memory the loaded height cells may use together, from 32 to 2 048. The ones used least go first | 256 |
+| WMS heights (group WMS heights, folded away) | A WMS server as a **third source of heights**, beside DTED and GeoTIFF: fetch on or off, the server's address, the layer, the coordinate systems, the byte order and no-data value of its answers, the finest spacing, and the size of the cache that keeps what was fetched. **Off** by default: with it off emcc contacts no server for heights. All the settings are in the Administrators Manual's [Terrain heights from a WMS](../admin/02-10-terrain-wms.md) | Off |
 
 ## The height data
 
-The data is in **DTED** format or in **GeoTIFF** files. A folder may hold both.
+The data is in **DTED** format or in **GeoTIFF** files. A folder may hold both. From M12 it can also come from a WMS server: see the last row of the table above.
 
 **DTED** is levels 0, 1 and 2, one file for each cell, in folders named by longitude: `e<lon>/n<lat>.dt0`, `.dt1` or `.dt2` (`w` and `s` for west and south). Height data is not part of the emcc zip: you provide it: your own DTED files, from a source that you may use. The release has an empty folder `settings\terrain` with a short readme for it. The server reads the folder when it starts and when you save a new folder. A cell you add later is found when you save the setting again, or when the server restarts. The [Monitor](06-00-monitor.md) shows how many cells it found.
 
@@ -43,7 +44,7 @@ emcc comes with no height data. You supply it: DTED files with the extension `.d
 To put it in:
 
 1. Put the files into the terrain folder, in the folders that are named above, for example `settings\terrain\e011\n59.dt2`. The folder `settings\terrain` is below the emcc folder, next to `start.bat`.
-2. That is all: the terrain tools read `settings\terrain` by themselves. Nothing has to be set. If the server is already running, save the Terrain settings once so that it reads the folder again, or restart it.
+2. That is all: the terrain tools read `settings\terrain` by themselves. Nothing has to be set. The tools read the folder when the server starts and when the setting **Height data folder** changes, so a file that you add to a running server is not seen until you restart the server (or change the setting to another folder and back). Saving the settings with the same folder does not make it read the folder again.
 3. In View, click **Pick the observer** in the Terrain panel and click a point inside an area that your cells cover. The panel says the height at the point.
 
 A viewshed that crosses the edge of a cell uses both cells.

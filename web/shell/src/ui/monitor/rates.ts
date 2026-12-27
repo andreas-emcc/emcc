@@ -3,7 +3,7 @@
  * average handler time over the interval, and what needs attention. The server sends totals only
  * and keeps no state between requests.
  */
-import type { MonitorChannel, MonitorComputeTask, MonitorConversion, MonitorFolder, MonitorPlugin, MonitorSnapshot, MonitorStream, MonitorTask, MonitorWorker } from './api.ts';
+import type { MonitorChannel, MonitorComputeTask, MonitorConversion, MonitorFolder, MonitorPlugin, MonitorService, MonitorSnapshot, MonitorStream, MonitorTask, MonitorWorker } from './api.ts';
 
 /** How often the Monitor tab asks the server while it is shown (owner, 2026-10-13: polling). */
 export const POLL_MS = 2_000;
@@ -148,6 +148,14 @@ function counted(before: MonitorSnapshot | undefined, after: MonitorSnapshot | u
 }
 
 export type Attention = 'ok' | 'warn' | 'bad';
+
+/**
+ * SDK 1.14.0 (ADR-0071 point 9): a server service needs a look when one of its askers' uses is unmet: no provider,
+ * not running, or a version outside the range. A use is soft (the asker runs), so it is a check, not a problem.
+ */
+export function serviceAttention(s: MonitorService): Attention {
+  return s.askers.some((a) => a.unmet !== null) ? 'warn' : 'ok';
+}
 
 /** A channel that dropped items needs a look: its plugin does not keep up with what is sent to it. */
 export function channelAttention(c: MonitorChannel): Attention {

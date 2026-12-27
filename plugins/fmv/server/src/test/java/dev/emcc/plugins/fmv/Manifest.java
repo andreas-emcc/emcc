@@ -114,10 +114,29 @@ final class Manifest {
   static FakePluginContext.Builder context() {
     return FakePluginContext.builder(id())
         .settings(settingDefaults())
+        .serverServices(read().getObject("serverServices")) // the use of terrain.heights (M12, function 51)
         .dataTypes(dataTypes())
         .declaredFields(declaredFields())
         .fieldSets(fieldSets())
         .relationKinds(relationKinds());
+  }
+
+  /** The payload schema of the manifest's channel kind {@code name} ({@code camera-pose}, {@code vehicle-video}). */
+  static JsonObject kindPayload(String name) {
+    for (JsonValue v : array(read(), "channelKinds")) {
+      if (v instanceof JsonObject k && name.equals(k.getString("name"))) {
+        return k.getObject("payload");
+      }
+    }
+    throw new IllegalStateException("no channel kind " + name);
+  }
+
+  /** Declares every channel kind of the manifest to the test kit, as ECore declares them from it. */
+  static void declareKinds(FakePluginContext ctx) {
+    for (JsonValue v : array(read(), "channelKinds")) {
+      JsonObject k = (JsonObject) v;
+      ctx.channels().declare(id() + "." + k.getString("name"), k.getObject("payload"));
+    }
   }
 
   private static List<JsonValue> array(JsonObject o, String name) {

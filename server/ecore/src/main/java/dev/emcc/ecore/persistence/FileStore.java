@@ -18,7 +18,6 @@ import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -129,6 +128,30 @@ public final class FileStore implements PictureStore {
           stored.snapshot().sequenceNo());
     }
     return stored;
+  }
+
+  /**
+   * The upgrade tool's dry run (ADR-0076 point 2): reads the picture as {@link #load} does, with the same checks, and writes
+   * nothing, not even the probe of the folder. A picture that {@link #load} would migrate is refused: only a release before
+   * M1's data model needs that, and the upgrade goes one release at a time. The journal is applied to the snapshot, as the
+   * start applies it, so an entry the start would refuse is refused here.
+   *
+   * @return the picture with the journal applied
+   * @throws IllegalStateException with what refuses the picture
+   */
+  public PictureSnapshot readOnly() {
+    Path snapshotFile = directory.resolve(SNAPSHOT);
+    Path journalFile = directory.resolve(JOURNAL);
+    Snapshot read = Files.exists(snapshotFile)
+        ? readSnapshot(snapshotFile)
+        : new Snapshot(hasEvents(journalFile) ? Migration.FROM : ModelJson.DATA_MODEL, PictureSnapshot.empty());
+    if (major(read.dataModel()) < major(ModelJson.DATA_MODEL)) {
+      throw new IllegalStateException("the picture in " + directory + " is of data model " + read.dataModel()
+          + ", which only a start of its own release migrates");
+    }
+    PictureState picture = PictureState.of(read.snapshot());
+    JournalEntry.apply(picture, readJournal(journalFile, read.snapshot().sequenceNo(), false));
+    return picture.snapshot();
   }
 
   /**
@@ -447,12 +470,7 @@ public final class FileStore implements PictureStore {
 
   @Override
   public void append(ChangeEvent event) {
-    try {
-      journal().write(json.write(event));
-      journal().write('\n'); // LF on every platform
-    } catch (IOException e) {
-      throw new UncheckedIOException("cannot append to " + directory.resolve(JOURNAL), e);
-    }
+    appendLine(json.write(event));
   }
 
   @Override
@@ -467,9 +485,9 @@ public final class FileStore implements PictureStore {
 
   private void appendLine(String line) {
     try {
-      journal().write(line);
-      journal().write('\n'); // LF on every platform
+      journal().write(line + "\n"); // LF on every platform; one write, so our own calls never split a line
     } catch (IOException e) {
+      abandonJournal();
       throw new UncheckedIOException("cannot append to " + directory.resolve(JOURNAL), e);
     }
   }
@@ -483,6 +501,7 @@ public final class FileStore implements PictureStore {
       journal.flush();
       journalFile.getChannel().force(false);
     } catch (IOException e) {
+      abandonJournal();
       throw new UncheckedIOException("cannot flush " + directory.resolve(JOURNAL), e);
     }
   }
@@ -532,11 +551,7 @@ public final class FileStore implements PictureStore {
   }
 
   private static void move(Path from, Path to) throws IOException {
-    try {
-      Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
-    }
+    DurableFiles.replace(from, to); // durable before the journal is emptied (KOD-4)
   }
 
   private Writer journal() throws IOException {
@@ -545,6 +560,24 @@ public final class FileStore implements PictureStore {
       journal = new OutputStreamWriter(journalFile, StandardCharsets.UTF_8);
     }
     return journal;
+  }
+
+  /**
+   * After a write that failed (the review's KOD-1): drops the text still buffered, which may end in half a line, without
+   * writing it, and closes the file; the next write opens it again. The persistence worker resyncs, so nothing is appended
+   * before a snapshot empties the journal, and a torn last line on disk is repaired at load.
+   */
+  private void abandonJournal() {
+    FileOutputStream file = journalFile;
+    journal = null;
+    journalFile = null;
+    if (file != null) {
+      try {
+        file.close(); // the stream only: closing the writer would write its buffer
+      } catch (IOException e) {
+        LOG.debug("Closing the journal after a failed write failed too: {}", e.toString());
+      }
+    }
   }
 
   private void closeJournal() throws IOException {

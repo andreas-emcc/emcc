@@ -561,6 +561,24 @@ describe('OpenLayers engine: listeners that go with the map (review remark N6)',
     expect(router.grabbing).toBe(false);
     expect(events).toEqual(['down', 'cancel']);
   });
+
+  it('M12 T7 (Linux): the pointer router\'s `primary` reaches the engine\'s listeners (the right button, or a modifier held: false; a plain press: true)', () => {
+    const { e } = mounted();
+    const downs: Array<boolean | undefined> = [];
+    e.onPointer((event) => {
+      if (event.type === 'down') downs.push(event.primary);
+    });
+    e.setInteraction('drag-object');
+    e.setGrabTest(() => true);
+    const viewport = (e as unknown as { map: OlMap }).map.getViewport();
+    const press = (init: MouseEventInit) => viewport.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10, ...init }));
+    const release = () => document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 10, clientY: 10 }));
+    press({ button: 2 });
+    press({ button: 0, ctrlKey: true });
+    press({ button: 0 });
+    release();
+    expect(downs).toEqual([false, false, true]);
+  });
 });
 
 describe('OpenLayers engine: vector backgrounds (brief function 11)', () => {

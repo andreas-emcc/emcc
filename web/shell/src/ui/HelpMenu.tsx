@@ -1,6 +1,6 @@
 import { Button, IconButton, Menu, Popover } from '@emc2/plugin-sdk';
 import { CircleQuestionMark } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Health } from '../ServerStatus.tsx';
 import { ADMIN_MANUAL_PATH, helpItems, LICENCES_PATH, MANUAL_PATH, versionLine } from './help.ts';
 import { StatusPanel } from './StatusPanel.tsx';
@@ -50,7 +50,10 @@ export function HelpMenu({ store, doFetch = fetch, labelled = false }: {
     return () => { controller.abort(); };
   }, [open, doFetch]);
   // The focus moves into the menu, so that Escape works at once; the Menu takes it when it has an enabled item.
-  useEffect(() => {
+  // A layout effect, so that it runs in the commit that drew the menu or the answer. As a passive effect it could still
+  // be pending when an item was chosen at once: it then ran after close() had given the focus back to the button, took
+  // it into the closing menu, and left it on the page (found as HelpMenu.test.tsx's failure under load, 2026-12-19).
+  useLayoutEffect(() => {
     const el = body.current;
     if (open && el !== null && !el.contains(document.activeElement)) el.focus();
   }, [open, answer]);

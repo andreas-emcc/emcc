@@ -56,17 +56,15 @@ class WmsTest {
   static final SecurityLabel UNCLASSIFIED = OutputTest.UNCLASSIFIED;
   static final String URL = "https://wms.example/ows";
 
-  @TempDir Path terrain;
   @TempDir Path imagery;
 
   FakePluginContext ctx;
 
   void start(Consumer<FakePluginContext.Builder> builder, Consumer<FakePluginContext> before) {
-    FakePluginContext.Builder b = Manifest.context().compute(8).folder("terrain", terrain).folder("imagery", imagery);
+    FakePluginContext.Builder b = Manifest.context().compute(8).folder("imagery", imagery);
     builder.accept(b);
     ctx = b.build();
-    JsonObject kind = (JsonObject) ((JsonArray) Manifest.read().get("channelKinds")).get(0);
-    ctx.channels().declare("fmv.camera-pose", kind.getObject("payload"));
+    Manifest.declareKinds(ctx); // camera-pose and vehicle-video, as ECore declares them
     before.accept(ctx);
     FmvPlugin plugin = new FmvPlugin(ctx::clock);
     plugin.init(ctx);
@@ -744,11 +742,12 @@ class WmsTest {
     fly();
     status();
     String plugin = ctx.pluginStatus().detail();
-    assertThat(plugin).matches("UAV North: Rendering Hawk 1 640×360 25 to 127\\.0\\.0\\.1:\\d+; WMS: fetching from wms\\.example, \\d+\\.\\d MB of 250 MB kept \\(\\d+ blocks?\\)");
+    assertThat(plugin).matches("UAV North: Rendering Hawk 1 640×360 25 to 127\\.0\\.0\\.1:\\d+; WMS: fetching from wms\\.example, \\d+\\.\\d MB of 250 MB kept \\(\\d+ blocks?\\); Ground: no height service"); // the ground's part after the WMS's (M12)
     assertThat(plugin).doesNotContain("poses/min", "wms fetched", "source Example");
     var details = ctx.computeTask("render-" + LINK).details();
     assertThat(details.get("status")).startsWith("UAV North [out, udp 127.0.0.1:").contains("poses/min", "frames/min", "wms fetched");
     assertThat(details.get("wms")).startsWith("WMS imagery: fetching from wms.example, ").contains(" MB of 250 MB kept (", "source Example", "licence CC0-1.0");
+    assertThat(details.get("ground")).startsWith("no height service, 0 tiles held, 0 asks/min");
   }
 
   @Test

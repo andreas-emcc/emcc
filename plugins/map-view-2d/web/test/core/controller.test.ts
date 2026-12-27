@@ -956,6 +956,29 @@ describe('map controller: right-click while placing and drawing (brief function 
     expect(ctx.openedMenus).toHaveLength(1); // grabbed: nothing
     expect(engine.interaction).toBe('drag-object');
   });
+  it('M12 T7 (Linux, macOS): a press that cannot grab (the right button, or a modifier held: the engine says primary false) on the selected object opens the menu when the browser sends contextmenu on the press; no grab, no drop', () => {
+    const { engine, controller, map, ctx } = setup();
+    controller.listener.snapshot({ layers: [A], objects: [symbolObject(10, A.id, 15, 62)], sequenceNo: 1 });
+    map.selection.set([uuid(10)]);
+    const at = engine.pixelOf([15, 62]);
+    let dropped: unknown = 'running';
+    void map.dragObject(uuid(10)).then((position) => {
+      dropped = position;
+    }); // draw-symbols and draw-shapes keep it armed for the selection
+    // Linux and macOS: the press reports "down" (a right button or a modifier, never a grab), then contextmenu at once, before the release.
+    engine.pressOther(at);
+    engine.menu(at);
+    expect(ctx.openedMenus).toHaveLength(1);
+    expect(ctx.openedMenus[0]?.target).toEqual({ objects: [uuid(10)] });
+    engine.pointer('up', at);
+    expect(dropped).toBe('running'); // the release of that press is no drop
+    expect(engine.dragPreview).toBeNull();
+    // A plain press still grabs, and a menu while it is held still opens nothing.
+    engine.pointer('down', at);
+    engine.menu(at);
+    expect(ctx.openedMenus).toHaveLength(1);
+    expect(engine.interaction).toBe('drag-object');
+  });
 });
 
 describe('map controller: Centre on and Zoom to (brief function 16)', () => {

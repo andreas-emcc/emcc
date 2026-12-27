@@ -255,7 +255,7 @@ public final class SettingsTransfer {
       imported.skipped().forEach(s -> skipped.add(new Skip(id, s.setting(), s.reason(), s.detail())));
       if (!imported.applied().isEmpty()) {
         decided.add(imported);
-        next = next.withPluginSettings(id, imported.values());
+        next = next.withPluginSettings(id, imported.values(), plugins.settings().version(id)); // CR-0069: with the version
         applied += imported.applied().size();
       }
     }

@@ -2,7 +2,7 @@
 
 Users only need a browser and the address of the server. This chapter is for whoever wants to try emcc on a computer of their own. Setting emcc up as a product for others, with login, HTTPS, certificates and a Windows service, is the work of an administrator and is in the [Administrators Manual](../admin/01-00-introduction.md).
 
-emcc comes as a folder (a zip file that you unpack) for Windows. Everything it needs is in the folder, including a Java runtime: you install nothing. The users need a modern browser with WebGL, for the map. A graphics card is only needed in the user's computer, not on the server. Without one the map still works, with limits: see [The map](03-02-map.md).
+emcc comes as a folder (a zip file that you unpack) for Windows or for Linux. Everything it needs is in the folder, including a Java runtime: you install nothing. The users need a modern browser with WebGL, for the map. A graphics card is only needed in the user's computer, not on the server. Without one the map still works, with limits: see [The map](03-02-map.md).
 
 ## Trying emcc
 

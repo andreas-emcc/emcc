@@ -6,6 +6,7 @@ import dev.emcc.plugins.cot.codec.CotXml;
 import dev.emcc.sdk.Cancellable;
 import dev.emcc.sdk.ClassificationLimit;
 import dev.emcc.sdk.LayerChoice;
+import dev.emcc.sdk.DataType;
 import dev.emcc.sdk.PluginContext;
 import dev.emcc.sdk.channel.ChannelCapability;
 import dev.emcc.sdk.channel.ChannelItem;
@@ -105,6 +106,7 @@ final class OutputEngine {
   private final LinkOutput.Caps caps;
   /** The uids emc2 made up for what any link sent: the echo of one is not an object (see {@link SentUids}). */
   private final SentUids sentUids;
+  private @Nullable Map<String, Long> expiresAfter;
 
   OutputEngine(PluginContext context, Clock clock, LinkOutput.Caps caps, Host host) {
     this.context = context;
@@ -277,7 +279,7 @@ final class OutputEngine {
     }
     Instant now = clock.instant();
     TimeAttributes time = content.time();
-    if (expired(time, now)) {
+    if (expired(content, now)) {
       skip(link, out, "expired");
       return;
     }
@@ -485,7 +487,7 @@ final class OutputEngine {
     Instant now = clock.instant();
     for (UUID id : due) {
       MapObject object = objectOf(out, id);
-      if (object == null || expired(object.content().time(), now)) {
+      if (object == null || expired(object.content(), now)) {
         out.sent.remove(id); // gone, or expired: an object whose expiry has passed is not sent again
       } else {
         consider(link, out, object, true, true);
@@ -517,7 +519,7 @@ final class OutputEngine {
     }
     Instant now = clock.instant();
     TimeAttributes time = content.time();
-    if (expired(time, now)) {
+    if (expired(content, now)) {
       rejected(link, out, id, "expired", false);
       return;
     }
@@ -663,8 +665,44 @@ final class OutputEngine {
     return ref != null && ref.system().equals(CotMapper.NAMESPACE) ? ref.id() : object.id().toString();
   }
 
-  private static boolean expired(@Nullable TimeAttributes time, Instant now) {
-    return time != null && time.expires() != null && !time.expires().isAfter(now);
+  /** Whether the object's expiry has passed, as ECore's removal has it ({@link #expiryOf}). */
+  private boolean expired(MapObjectContent content, Instant now) {
+    Instant expiry = expiryOf(content);
+    return expiry != null && !expiry.isAfter(now);
+  }
+
+  /**
+   * When the object expires, as ECore's {@code Removal.expiresAt} and data model rule 15 have it: its {@code time.expires}; else its
+   * data type's {@code expiresAfterSeconds} after {@code time.observed}; else never (also without {@code time.observed}). The seconds
+   * are the manifest's default of the data type, the only value a plugin is told: an administrator's changed value in ECore's settings
+   * is not visible to it (STPA-2, M12).
+   */
+  private @Nullable Instant expiryOf(MapObjectContent content) {
+    TimeAttributes time = content.time();
+    if (time == null) {
+      return null;
+    }
+    if (time.expires() != null) {
+      return time.expires();
+    }
+    Long after = expiresAfterSeconds().get(content.dataType());
+    return after == null || time.observed() == null ? null : time.observed().plusSeconds(after);
+  }
+
+  /** The data types' default {@code expiresAfterSeconds}, by id; the list is fixed while the server runs. */
+  private Map<String, Long> expiresAfterSeconds() {
+    Map<String, Long> known = expiresAfter;
+    if (known == null) {
+      known = new HashMap<>();
+      for (DataType type : context.dataTypes()) {
+        Long seconds = type.defaults().expiresAfterSeconds();
+        if (seconds != null) {
+          known.put(type.id(), seconds);
+        }
+      }
+      expiresAfter = known;
+    }
+    return known;
   }
 
   /**

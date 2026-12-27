@@ -138,6 +138,25 @@ class StallTest {
     assertThat(s.seconds).as("30 seconds, not the 60 of the default").isBetween(30, 30 + 25);
   }
 
+  /**
+   * Waits until the worker has the task's message that the write is over, and not only the peer the bytes. The task tells the worker
+   * that it is in a write before it, and how many it has written after its flush; the peer has the bytes before that second message is
+   * in the worker's inbox, and the 300 seconds that follow take milliseconds. The worker would then still hold the first message, take
+   * the write for one that has made no progress for 60 seconds and restart the link. The link's status has the count only through that
+   * second message, so it is waited for here, a tick at a time (the status is made at a tick; a second of the 60) and 100 ms apart.
+   */
+  private static void awaitWritten(Rig rig, String link, long count) {
+    for (int tick = 0; tick < 40; tick++) {
+      rig.advance(Duration.ofSeconds(1));
+      Stalled.sleep(100);
+      rig.ctx.runUntilIdle();
+      if (rig.sentCount(link) >= count) {
+        return;
+      }
+    }
+    throw new AssertionError("the worker never had the message that " + count + " events were written (status: " + rig.status() + ")");
+  }
+
   @Test
   void aLinkThatHasNothingToWriteIsNeverStalled() {
     var rig = new Rig();
@@ -150,6 +169,7 @@ class StallTest {
     rig.ctx.runUntilIdle();
     TcpPeer peer = rig.addOutLink("tak-out", "out", List.of(layer), "\"refreshSeconds\":0");
     rig.awaitSent("tak-out", 1);
+    awaitWritten(rig, "tak-out", 1);
     for (int i = 0; i < 300; i++) {
       rig.advance(Duration.ofSeconds(1));
     }
@@ -169,6 +189,7 @@ class StallTest {
     rig.ctx.runUntilIdle();
     TcpPeer peer = rig.addOutLink("tak-out", "out", List.of(layer), "\"refreshSeconds\":0");
     rig.awaitSent("tak-out", 1);
+    awaitWritten(rig, "tak-out", 1);
     peer.stopListening();
     peer.liveConn().close();
     TcpPeer.waitUntil(() -> {

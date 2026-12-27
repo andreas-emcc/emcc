@@ -10,7 +10,7 @@ import { externalMissing, externalPath } from '../../lib/external.mjs';
 import { LiveClient } from '../../lib/live.mjs';
 import { withM0 } from '../../lib/m0';
 import type { OwnServer } from '../../lib/own-server';
-import { flyCamera, fmvSettings, json, type State } from '../../lib/uav';
+import { flyCamera, fmvSettings, json, type State, terrainGround } from '../../lib/uav';
 import { freePort, pluginState, portState } from '../../lib/udp-ports';
 
 // A port change on fmv's UDP links (MCA, 2026-12-01: a user reports that changing a simulator output's port fails, and
@@ -49,7 +49,6 @@ async function setLinks(server: OwnServer, p: Ports): Promise<State> {
     const keep = (name: string) => old.find((l) => l.name === name) ?? {};
     return {
       ...v,
-      terrainFolder: DTED,
       links: [
         { ...keep(OUT_LINK), name: OUT_LINK, direction: 'out', mode: 'udp', address: '127.0.0.1', port: p.out, enabled: p.outEnabled ?? p.enabled ?? true },
         { ...keep(IN_LINK), name: IN_LINK, direction: 'in', mode: 'udp', port: p.in, enabled: p.inEnabled ?? p.enabled ?? true },
@@ -82,6 +81,7 @@ async function comesIn(r: Rig, ms: number): Promise<boolean> {
 async function rig(server: OwnServer, testInfo: TestInfo, first: Ports, before?: Ports): Promise<Rig> {
   const live = await LiveClient.open(server.baseUrl);
   await live.subscribe({ workspaces: ['*'] });
+  await terrainGround(server, DTED); // fmv's ground from terrain (M12 F2)
   let values = await setLinks(server, first);
   if (before !== undefined) {
     await new Promise((resolve) => setTimeout(resolve, 2_000)); // the links up on the first ports, nothing sent yet

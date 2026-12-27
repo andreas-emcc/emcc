@@ -190,6 +190,65 @@ class LinkTest {
   }
 
   @Test
+  void aSilentTcpControllerIsDroppedSoItsReconnectionIsServed() throws IOException {
+    // FW-2 (the external review): a half-open connection (the station gone without a FIN or RST) once kept the place, so
+    // the reconnecting station was refused as a second controller. 5 s without a byte now ends it, as silence does here.
+    int port = Rig.freeUdpPort();
+    JsonObject settings = (JsonObject) TestJson.parse("""
+        {"links": [{"id": "0193a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b", "name": "qgc-1", "transport": "tcp",
+          "listen": {"address": "127.0.0.1", "port": %d}, "vehicles": [%s]}]}""".formatted(port, Rig.TWO_VEHICLES));
+    try (Rig rig = new Rig(settings, Rig.controllerSocket(), true).started();
+        var silent = new Socket(InetAddress.getLoopbackAddress(), port)) {
+      rig.settle();
+      silent.setSoTimeout(100);
+      long end = System.nanoTime() + java.time.Duration.ofSeconds(8).toNanos();
+      boolean closed = false;
+      while (!closed && System.nanoTime() < end) { // it never writes: the link's telemetry is read until the link closes it
+        rig.seconds(0.2);
+        try {
+          closed = silent.getInputStream().read(new byte[8192]) < 0;
+        } catch (java.net.SocketTimeoutException nothingYet) {
+          // read on
+        } catch (java.net.SocketException reset) {
+          closed = true;
+        }
+      }
+      assertThat(closed).as("the silent controller is closed within 8 s").isTrue();
+      try (var again = new Socket(InetAddress.getLoopbackAddress(), port)) {
+        rig.settle();
+        rig.seconds(1.1);
+        again.setSoTimeout(2_000);
+        // At once, while the old controller's tasks may still be ending: a busy machine once found it closed as a second one.
+        byte[] first = again.getInputStream().readNBytes(10);
+        assertThat(first).as("the reconnection is served, not closed").isNotEmpty();
+        assertThat(first[0] & 0xFF).as("the reconnection is served").isEqualTo(0xFD);
+      }
+      assertThat(rig.ctx.connectionTask("qgc-1").counters()).doesNotContainKey("dropped: second controller refused");
+    }
+  }
+
+  @Test
+  void criterion41_aStoredM11HomeLoadsUnchanged() {
+    // M12's M1 marks home as a position field (x-emc2.kind "position"): an annotation only, so a home stored by M11 is
+    // read as before. Latitude ≠ longitude, and a height: the vehicle stands there and HOME_POSITION says so.
+    String m11 = """
+        {"id": "v-1", "name": "Hawk 1", "systemId": 1, "home": {"longitude": 17.3069, "latitude": 62.3908, "height": 12}}""";
+    DatagramSocket controller = Rig.controllerSocket();
+    try (Rig rig = new Rig(Rig.udpLink(Rig.freeUdpPort(), controller.getLocalPort(), m11), controller, true).started()) {
+      var at = ((Geometry.Point) rig.vehicles().getFirst().content().geometry()).coordinates();
+      assertThat(at.longitude()).isEqualTo(17.3069);
+      assertThat(at.latitude()).isEqualTo(62.3908);
+      assertThat(at.altitude()).isEqualTo(12.0);
+      rig.seconds(1.1);
+      MavMessage home = rig.receive().stream().map(Rig.Received::frame)
+          .filter(f -> f.message().id() == Messages.HOME_POSITION.id()).toList().getLast().message();
+      assertThat(home.integer("longitude")).isEqualTo(173_069_000L);
+      assertThat(home.integer("latitude")).isEqualTo(623_908_000L);
+      assertThat(home.integer("altitude")).isEqualTo(12_000L); // AMSL, geoid height 0
+    }
+  }
+
+  @Test
   void criterion9_goneObjectsComeBackAndRemovedOnesGo() {
     DatagramSocket controller = Rig.controllerSocket();
     int listen = Rig.freeUdpPort();

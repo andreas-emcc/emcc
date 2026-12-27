@@ -5,6 +5,7 @@ import dev.emcc.plugins.mavlink.link.LinkMsg;
 import dev.emcc.plugins.mavlink.vehicle.LinkWorker;
 import dev.emcc.plugins.mavlink.vehicle.LinksMsg;
 import dev.emcc.plugins.mavlink.vehicle.LinksWorker;
+import dev.emcc.plugins.mavlink.vehicle.Video;
 import dev.emcc.sdk.Cancellable;
 import dev.emcc.sdk.Plugin;
 import dev.emcc.sdk.PluginContext;
@@ -76,6 +77,9 @@ public final class MavlinkPlugin implements Plugin {
 
   @Override
   public void stop() {
+    if (context != null) {
+      Video.withdrawAll(context); // before the workers go, while fmv's channel is there (the brief, function 32)
+    }
     if (settings != null) {
       settings.cancel();
     }

@@ -64,9 +64,15 @@ emc2.login.oidc.permissions[plugin.simulator.run]=instructors
 emc2.login.oidc.permissions[plugin.uav-simulation.view]=exercise-viewers,exercise-control,instructors
 emc2.login.oidc.permissions[plugin.uav-simulation.edit]=exercise-control,instructors
 emc2.login.oidc.permissions[plugin.uav-simulation.run]=instructors
+emc2.login.oidc.permissions[plugin.mavlink.view]=exercise-viewers,exercise-control,instructors
+emc2.login.oidc.permissions[plugin.mavlink.control]=instructors
 ```
 
 The Cameras panel is in the Simulation workspace, so a user needs **Simulation: view** as well as **Cameras: view**. A group in `plugin.uav-simulation.*` that is not also in `plugin.simulator.view` sees no Cameras panel.
+
+The Vehicles panel of the MAVLink plugin has two rights of its own, **MAVLink: view** (see the links and their vehicles) and **MAVLink: control** (hand a vehicle over to a ground control station and take it back). It is in the Simulation workspace too, so a group needs **Simulation: view** as well. The release's `emcc.properties` gives them to the demo realm's groups: `plugin.mavlink.view=sim-viewers` and `plugin.mavlink.control=sim-runners`, which is what the lines above do for your own group names. Without **MAVLink: view** the server refuses the panel's requests with 403.
+
+*Tried* with a login on a development build of M12, with the release's lines and the demo realm's users: `viewer` (in no group of those lines) was refused with 403, *this needs the permission plugin.mavlink.view*, for the list of vehicles and *plugin.mavlink.control* for a hand-over; `editor` (in `sim-viewers`) got the list (`{"links":[]}`, there were no links) and 403 for the hand-over; `operator` (in `sim-runners` too) passed the check for the hand-over, and the answer was 404 *No such vehicle*, since there was none. A drive of a real vehicle with these rights was not tried.
 
 ### Keep the video to some groups
 

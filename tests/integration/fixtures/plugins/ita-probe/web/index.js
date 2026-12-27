@@ -8,7 +8,8 @@ const MAP_VIEW = { id: 'emc2.map-view', cardinality: 'one' };
 export default {
   async activate(ctx) {
     const [symbols, mapView] = await Promise.all([ctx.services.get(SYMBOLS), ctx.services.get(MAP_VIEW)]);
-    window.__itaProbe = { symbols, mapView };
+    // changes: the page's own submit, for the barrier in lib/barrier.ts (a marker through the page's connection).
+    window.__itaProbe = { symbols, mapView, changes: ctx.changes };
     ctx.status.set('OK', 'ITA test probe');
   },
 };

@@ -10,7 +10,7 @@ import dev.emcc.plugins.fmv.out.render.GroundFallback;
 import dev.emcc.plugins.fmv.out.render.ModelRaster;
 import dev.emcc.plugins.fmv.out.render.Overlay;
 import dev.emcc.plugins.fmv.out.render.Renderer;
-import dev.emcc.plugins.fmv.out.terrain.DtedCell;
+import dev.emcc.plugins.fmv.out.terrain.GroundTile;
 import dev.emcc.plugins.fmv.out.terrain.Terrain;
 import dev.emcc.plugins.fmv.ts.TsMuxer;
 import dev.emcc.sdk.Bytes;
@@ -44,11 +44,12 @@ import org.jspecify.annotations.Nullable;
  *       ({@code no encoder});
  *   <li>an <b>encoded picture</b> is muxed with ST 0601 from the pose of its time (every {@code
  *       metadataEvery}th) and ST 0102, and its datagrams posted to the link's sender;
- *   <li>a <b>cell</b> or <b>tile</b> is parsed or decoded into the task's own terrain or imagery.
+ *   <li>a <b>ground tile</b> or an imagery <b>tile</b> is parsed or decoded into the task's own
+ *       ground or imagery.
  * </ul>
  *
  * Its state is its own (section 10.3 point 12): a restart starts clean, and the worker sends the
- * setup, cells and tiles again. It makes no HTTP call, uses no store and opens no socket.
+ * setup, ground tiles and imagery tiles again. It makes no HTTP call, uses no store and opens no socket.
  */
 final class RenderTask implements ComputeTask<TaskItem> {
 
@@ -177,8 +178,8 @@ final class RenderTask implements ComputeTask<TaskItem> {
 
     private void handle(TaskItem item) {
       switch (item) {
-        case TaskItem.Cell c -> loading.addLast(c);
-        case TaskItem.DropCell d -> loading.addLast(d);
+        case TaskItem.Ground g -> loading.addLast(g);
+        case TaskItem.DropGround d -> loading.addLast(d);
         case TaskItem.UseSet u -> loading.addLast(u);
         case TaskItem.Tile t -> loading.addLast(t);
         case TaskItem.Raster t -> loading.addLast(t);
@@ -199,6 +200,7 @@ final class RenderTask implements ComputeTask<TaskItem> {
         case TaskItem.Status s -> { // the Monitor's per task details (M10)
           task.detail("status", s.status());
           task.detail("wms", s.wms());
+          task.detail("ground", s.ground());
         }
       }
     }
@@ -238,19 +240,19 @@ final class RenderTask implements ComputeTask<TaskItem> {
     /** The terrain and imagery items, in the order they came (a drop or a new set after its tiles). */
     private void loadOne(TaskItem item) {
       switch (item) {
-        case TaskItem.Cell c -> {
+        case TaskItem.Ground g -> {
           try {
-            terrain.put(DtedCell.parse(c.data().toArray()));
-            task.count("cells parsed", 1);
-          } catch (DtedCell.DtedException e) {
-            task.count("terrain refused", 1);
-            task.log().warn("{}: the terrain cell {} is refused: {}", link, c.key().path(0), e.getMessage());
+            terrain.put(GroundTile.parse(g.key(), g.posts())); // replaces an incomplete one of the same key
+            task.count("ground tiles parsed", 1);
+          } catch (IllegalArgumentException e) {
+            task.count("ground refused", 1); // the worker checked the size: not reached
+            task.log().warn("{}: the ground tile {} is refused: {}", link, g.key().name(), e.getMessage());
           }
         }
-        case TaskItem.DropCell d -> {
+        case TaskItem.DropGround d -> {
           if (terrain.has(d.key())) {
             terrain.remove(d.key());
-            task.count("cells dropped", 1); // the camera left it, or its file went (owner AJG A)
+            task.count("ground tiles dropped", 1);
           }
         }
         case TaskItem.UseSet u -> {

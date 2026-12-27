@@ -3,10 +3,12 @@ import { ActionMenuView } from './actions/ActionMenu.tsx';
 import { listenForDeleteKey } from './actions/deleteKey.ts';
 import { DeleteQuestion } from './actions/DeleteQuestion.tsx';
 import { LayerMoveQuestion } from './actions/LayerMoveQuestion.tsx';
+import { LayerFileDialogView } from './layerfiles/LayerFileDialog.tsx';
 import { Notifications } from './ui/Notifications.tsx';
 import type { ViewServices } from './ui/services.ts';
 import type { ShellStore } from './ui/store.ts';
 import { settingsEntries } from './ui/settings/entries.ts';
+import { PickBar } from './ui/settings/PickBar.tsx';
 import { SettingsPanelHost } from './ui/settings/SettingsPanels.tsx';
 import {
   hashOf, isOldPluginAddress, panelId, pluginOf, routeFromHash, SETTINGS, shownTab, tabId, tabLabel, tabsFor, VIEW, workspaceOfTab, workspaceTab,
@@ -23,7 +25,8 @@ import { Workspace } from './ui/Workspace.tsx';
  * other views, so the map keeps its size and the plugins keep running; it is only hidden from sight
  * and focus. Leaving the page with unsaved settings asks first, also a plugin's own settings panel's
  * (`ui/settings/SettingsPanels.tsx`, mounted here for the page's life). Over everything: the shell's menu for
- * objects and the map, the shared Delete's question and Move and Copy to layer's (`actions/`).
+ * objects and the map, the shared Delete's question and Move and Copy to layer's (`actions/`), and the layer file
+ * dialogs (`layerfiles/`, ADR-0074).
  */
 export function App({ store, services }: { readonly store: ShellStore; readonly services: ViewServices }) {
   const view = useSyncExternalStore(store.subscribe, store.getView);
@@ -66,7 +69,16 @@ export function App({ store, services }: { readonly store: ShellStore; readonly 
     return () => { window.removeEventListener('beforeunload', ask); };
   }, [services, store]);
   const tab = shownTab(view.tab, view.login, view.workspaces);
-  const covered = workspaceOfTab(tab) === null;
+  // M12 C5 (ADR-0075 point 3): while a position is picked, the map shows and the view chosen stays mounted, hidden
+  const other = workspaceOfTab(tab) === null;
+  const pickingFor = other ? view.picking : null;
+  const picking = pickingFor !== null;
+  const covered = other && !picking;
+  useEffect(() => {
+    // Read again from the store: the first render, before the address and the configuration are read, shows nothing yet
+    const now = store.getView();
+    if (now.login !== null && now.picking === null && workspaceOfTab(shownTab(now.tab, now.login, now.workspaces)) !== null) store.markMapSeen();
+  }, [covered, view.login, store]);
   return (
     <div className="shell">
       <TopBar view={view} store={store} setups={services.setups} />
@@ -78,7 +90,12 @@ export function App({ store, services }: { readonly store: ShellStore; readonly 
           <h1 className="visually-hidden">{tabLabel(workspaceTab(view.workspace), view.workspaces)}</h1>
           <Workspace view={view} store={store} />
         </div>
-        {covered && <OtherView tab={tab} view={view} store={store} services={services} />}
+        {other && (
+          <div className="other-view-holder" hidden={picking} inert={picking}>
+            <OtherView tab={tab} view={view} store={store} services={services} />
+          </div>
+        )}
+        {pickingFor !== null && <PickBar label={pickingFor} store={store} />}
       </div>
       <Notifications view={view} store={store} />
       <SettingsPanelHost view={view} store={store} services={services} />
@@ -89,6 +106,7 @@ export function App({ store, services }: { readonly store: ShellStore; readonly 
           <LayerMoveQuestion mover={services.actions.mover} layers={services.actions.layers} />
         </>
       )}
+      {services.layerFiles !== undefined && <LayerFileDialogView dialogs={services.layerFiles.dialogs} api={services.layerFiles.api} />}
     </div>
   );
 }

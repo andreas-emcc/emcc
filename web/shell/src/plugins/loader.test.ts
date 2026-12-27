@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Picture } from '../live/picture.ts';
 import { mapObject, pluginEntry } from '../testing/fakes.ts';
 import { WorkspaceSwitch } from '../workspaces/switch.ts';
+import { LayerFileDialogs } from '../layerfiles/dialogs.ts';
 import { ShellStore, VIEW_INFO } from '../ui/store.ts';
 import { ShellTheme } from '../ui/theme.ts';
 import { webUser } from '../boot.tsx';
@@ -236,6 +237,33 @@ describe('loadPlugins', () => {
     expect(times, 'only the one that passed, once after activate and at the change').toEqual([{}, { time: '2026-11-06T08:00:00.000Z' }]);
     expect(row(s.store, 'sneaky')?.observed).toEqual({ state: 'DEGRADED', detail: 'capability temporal implemented but not declared: its capabilities are not used' });
     expect(row(s.store, 'plain')?.observed).toBeNull();
+  });
+
+  it('gives the 1.14.0 layer file calls where the shell has the dialogs: the import goes to the workspace shown', async () => {
+    let seen: PluginContext | null = null;
+    const s = setUp({ panel: definePlugin({ activate(ctx) { seen = ctx; } }) });
+    const sim = { id: 'simulator.simulation', name: 'Simulation', viewPermission: 'v', editPermission: 'e', order: 10 };
+    s.store.setWorkspaces([sim]);
+    const switcher = new WorkspaceSwitch(s.store);
+    const dialogs = new LayerFileDialogs();
+    await loadPlugins([pluginEntry('panel')], { ...s.options, environment: { ...s.options.environment, workspace: switcher, layerFiles: dialogs } });
+    const ctx = seen as PluginContext | null;
+    if (ctx === null) throw new Error('not activated');
+
+    ctx.ui.openLayerExport?.('0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f01');
+    expect(dialogs.current()).toEqual({ kind: 'export', layerId: '0193b6a0-1c2d-7e3f-8a40-5b6c7d8e9f01', opened: 1 });
+    ctx.ui.openLayerImport?.();
+    expect(dialogs.current()).toEqual({ kind: 'import', workspace: 'core.view', opened: 2 });
+    await switcher.show('simulator.simulation');
+    ctx.ui.openLayerImport?.();
+    expect(dialogs.current()).toMatchObject({ kind: 'import', workspace: 'simulator.simulation' });
+    expect(() => { ctx.ui.openLayerExport?.(42 as unknown as string); }).toThrow('openLayerExport needs a layer id, not 42');
+
+    let plain: PluginContext | null = null;
+    const without = setUp({ panel: definePlugin({ activate(c) { plain = c; } }) });
+    await loadPlugins([pluginEntry('panel')], without.options);
+    expect('openLayerExport' in ((plain as PluginContext | null)?.ui ?? {})).toBe(false);
+    expect('openLayerImport' in ((plain as PluginContext | null)?.ui ?? {})).toBe(false);
   });
 
   it('gives the 1.2.0 workspaces: ctx.workspaces, ctx.workspace and its switch, and checks the workspaces of panels and overlays', async () => {

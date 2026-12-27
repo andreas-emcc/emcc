@@ -237,6 +237,22 @@ describe('App', () => {
     expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull();
   });
 
+  it('scrolls a new notification into view when the stack is taller than its room (UX-4)', () => {
+    const store = show();
+    act(() => { store.notify(null, { severity: 'warning', message: 'First' }); });
+    const list = screen.getByRole('list', { name: 'Notifications' });
+    let top = 0;
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => 900 });
+    Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    act(() => { store.notify(null, { severity: 'warning', message: 'Second' }); });
+    expect(top).toBe(900);
+    top = 0;
+    const oldest = store.getView().notifications[0];
+    act(() => { if (oldest !== undefined) store.dismiss(oldest.id); });
+    expect(store.getView().notifications).toHaveLength(1);
+    expect(top).toBe(0); // dismissing an older one leaves where the user scrolled to
+  });
+
   it('lists the plugins with their server and web status', () => {
     const store = show();
     act(() => {

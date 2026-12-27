@@ -33,6 +33,11 @@ final class Manifest {
     return read().getObject("server").getString("entryClass");
   }
 
+  /** The manifest's {@code serverServices}, as a test's context takes it ({@code Builder.serverServices}): the plugin serves {@code terrain.heights} from it. */
+  static JsonObject serverServices() {
+    return read().getObject("serverServices");
+  }
+
   /** The settings as the plugin host passes them when nothing is configured: the default of every setting. */
   static JsonObject settingDefaults() {
     var defaults = JsonObject.builder();
@@ -57,5 +62,17 @@ final class Manifest {
     } catch (URISyntaxException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** The height data's part of the Monitor's status: the WMS's line follows it after " · " (M12, function 17). */
+  static String heightLine(String detail) {
+    int at = detail.indexOf(" · WMS heights");
+    return at < 0 ? detail : detail.substring(0, at);
+  }
+
+  /** The WMS's part of the status, or the empty text. */
+  static String wmsLine(String detail) {
+    int at = detail.indexOf("WMS heights");
+    return at < 0 ? "" : detail.substring(at);
   }
 }

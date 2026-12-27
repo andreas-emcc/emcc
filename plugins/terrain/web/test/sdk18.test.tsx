@@ -46,8 +46,8 @@ async function activated(): Promise<FakeContext> {
 }
 
 describe('T-204: the manifest and the settings form (SDK 1.8.0 part D)', () => {
-  it('needs SDK 1.10.0 and names the icon Mountain, which the shell knows', () => {
-    expect(manifest.sdkVersion).toBe('^1.10.0');
+  it('needs SDK 1.14.0 and names the icon Mountain, which the shell knows', () => {
+    expect(manifest.sdkVersion).toBe('^1.14.0');
     expect(manifest.icon).toBe('Mountain');
     expect(Object.hasOwn(PLUGIN_ICONS, manifest.icon)).toBe(true);
     expect(pluginIcon(manifest.icon)).not.toBeNull();
@@ -68,19 +68,21 @@ describe('T-204: the manifest and the settings form (SDK 1.8.0 part D)', () => {
 
   it('the numbers have their units, the folder is a full-width field and the numbers are short', () => {
     const units = Object.fromEntries(Object.entries(properties).map(([name, schema]) => [name, schema['x-emc2']?.unit ?? null]));
-    expect(units).toEqual({ heightDataFolder: null, refractionCoefficient: null, maxRange: 'm', maxCells: 'cells', timeoutSeconds: 's', cacheMegabytes: 'MB' });
+    expect(units).toEqual({ heightDataFolder: null, refractionCoefficient: null, maxRange: 'm', maxCells: 'cells', timeoutSeconds: 's', cacheMegabytes: 'MB', wms: null });
     expect(fieldWidth(setting('heightDataFolder'))).toBe('full');
     for (const name of ['refractionCoefficient', 'maxRange', 'maxCells', 'timeoutSeconds', 'cacheMegabytes']) expect(fieldWidth(setting(name)), name).toBe('short');
   });
 
-  it('the form is two groups, the folder and the cache first, then the limits of a request; every setting is in one', () => {
+  it('the form is three groups, the folder and the cache first, then the limits of a request, then the WMS heights folded away; every setting is in one', () => {
     const sections = formSections(settings);
     expect(sections.map((s) => [s.label, s.properties])).toEqual([
       ['Height data', ['heightDataFolder', 'cacheMegabytes']],
       ['Viewshed and height map', ['refractionCoefficient', 'maxRange', 'maxCells', 'timeoutSeconds']],
+      ['WMS heights', ['wms']],
     ]);
     expect(sections.flatMap((s) => s.properties).sort()).toEqual(Object.keys(properties).sort());
-    expect(sections.some((s) => s.advanced || s.folded)).toBe(false);
+    // only the WMS heights, which are off by default, are folded away
+    expect(sections.filter((s) => s.advanced || s.folded).map((s) => s.label)).toEqual(['WMS heights']);
   });
 
   it('the descriptions of the settings both tools use name both tools', () => {

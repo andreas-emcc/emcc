@@ -1797,7 +1797,8 @@ export class MapController {
     if (view === null) return;
     if (event.type === 'move') this.setDragHover(drag.grab !== null || this.pick(event.pixel).includes(drag.id));
     if (event.type === 'down') {
-      if (this.pick(event.pixel).includes(drag.id)) drag.grab = this.grabOf(drag.id, pixelToMap(view, event.pixel));
+      // Only a plain main-button press grabs. A right press is the menu, which Linux and macOS send on the press: a grab then would swallow it.
+      if (event.primary !== false && this.pick(event.pixel).includes(drag.id)) drag.grab = this.grabOf(drag.id, pixelToMap(view, event.pixel));
       return;
     }
     if (drag.grab === null) return;

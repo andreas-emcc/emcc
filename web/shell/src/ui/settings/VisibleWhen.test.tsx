@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { settingsServices } from '../../testing/fakes.ts';
+import { clickWhenOn } from '../../testing/wait.ts';
 import { PluginSettingsView } from './PluginSettingsView.tsx';
 import { fieldOf, isVisible, type Field, type JsonObject, type Property } from './schema.ts';
 
@@ -142,7 +143,8 @@ describe('a field shown by another field\'s value in the form', () => {
     fireEvent.change(link.getByRole('combobox', { name: 'Mode' }), { target: { value: '1' } }); // tcp-server
     await waitFor(() => { expect(link.queryByRole('textbox', { name: 'Host' })).toBeNull(); });
     fireEvent.change(link.getByRole('textbox', { name: 'Name' }), { target: { value: 'north2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save item' }));
+    // Save item is off until the form has counted the edit (its drafts store): clicked once it is on (it failed under load, 2026-12-19)
+    await clickWhenOn(screen.getByRole<HTMLButtonElement>('button', { name: 'Save item' }));
     await screen.findByText('Saved.');
     expect(calls.at(-1)?.body, 'the hidden host and port are saved as they are').toEqual({
       links: [{ name: 'north2', mode: 'tcp-server', direction: 'out', host: 'kept.example', port: 4607, listen: { port: 4608 } }],

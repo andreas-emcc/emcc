@@ -109,6 +109,8 @@ describe('TypeScript model types match model/examples/valid', () => {
     const doc = examples[path] as Json;
     const file = path.split('/').pop() ?? path;
     if (file.startsWith('object-')) objectContent(doc, file, MAP_OBJECT);
+    // SDK 1.14.0 (CR-0068 part 2): a layer file is ECore's export and import, with no SDK type
+    else if (file.startsWith('layer-file')) { /* not an SDK type */ }
     else if (file.startsWith('layer')) layerContent(doc, file, LAYER);
     else if (file.startsWith('change-request-')) {
       keys(doc, CHANGE_REQUEST, file);

@@ -185,6 +185,22 @@ final class Vehicle {
     targetHeight = height;
   }
 
+  /**
+   * Taken back on the ground (the brief, function 22; STPA-9): it stops its mission, so a vehicle
+   * waiting in Mission mode does not start it when it is armed later. The mission stays, not
+   * running; an armed vehicle stays armed until its 5 s disarm.
+   */
+  void takenBackOnGround() {
+    mode = Mode.READY;
+    missionStarted = false;
+    atItem = false;
+    itemBegun = false;
+    holdLeft = 0;
+    targetLongitude = longitude;
+    targetLatitude = latitude;
+    targetHeight = height;
+  }
+
   /** What a save writes, rounded as the object stores it, to tell whether a vehicle on the ground changed. */
   String saved() {
     return String.format(java.util.Locale.ROOT, "%.7f %.7f %.2f %.1f %.2f", longitude, latitude, height, heading, groundSpeed);

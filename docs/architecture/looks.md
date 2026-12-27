@@ -39,7 +39,7 @@ Segoe UI Variable and Bahnschrift come with Windows 10 and later. Other systems 
 | Pane | `#0f1a1a` | `#f2f6f5` | `#f9f8f2` | `#14202a` | `#101010` | `#ffffff` |
 | Panel head, menu | `#172525` | `#ffffff` | `#ffffff` | `#1e2c38` | `#1d1d1d` | `#f4f4f0` |
 | Border | `#2a3d3b` | `#bfcdca` | `#d6d2c3` | `#30424f` | `#474747` | `#8a8a85` |
-| Field border | `#5f7673` | `#6a7f7b` | `#7b8078` | `#667781` | `#6c6c69` | `#262626` |
+| Field border | `#627976` | `#6a7f7b` | `#7b8078` | `#73838c` | `#757572` | `#262626` |
 | Text | `#e0ebe8` | `#121c1a` | `#1c2830` | `#e4ebee` | `#f4f4f2` | `#111111` |
 | Muted text | `#8ba39e` | `#4f625e` | `#57666c` | `#90a1aa` | `#a6a6a0` | `#545450` |
 | Accent | `#45d0b5` | `#0a6b5f` | `#1f4e79` | `#86b8e8` | `#ff7a1a` | `#c2410c` |
@@ -61,6 +61,7 @@ Segoe UI Variable and Bahnschrift come with Windows 10 and later. Other systems 
 - **A is green-teal** in dark and light, with a teal accent, so that it stands apart from B dark's navy: all of A's colours but OK, warning and error, and A light's white panel head and on accent;
 - **B light is warmer paper,** to stay apart from A light: ground, pane, border and field border;
 - **B dark, C dark and C light:** surfaces a step further apart, so that panes and panels are easier to tell apart: ground, pane, panel head and border (C light: panel head and border).
+- **The dark looks' field border** (M12, the external review's DS-4): a step lighter, so that a field in a dialog or a window on Raised has 3:1 too (it had 2.99, 2.63 and 2.72).
 
 **Added with SDK 1.8.0** (CR-0043, ADR-0056; the values the UXA's):
 - **Edge:** the line that tells a pane or panel from what is behind it;
@@ -71,7 +72,7 @@ Segoe UI Variable and Bahnschrift come with Windows 10 and later. Other systems 
 - text, muted text, accent, OK, warning and error on ground, pane and panel head: at least 4.5:1. The lowest pair is B light's OK on the ground, 4.55;
 - text, muted text and accent on Accent soft (selected rows): at least 4.5:1. The lowest is C light's accent, 4.60;
 - on accent on accent: at least 5.18 (C light);
-- field border on ground, pane and panel head: at least 3.07:1 (B dark on the panel head).
+- field border on ground, pane, panel head and Raised: at least 3.11:1 (C dark on Raised).
 - Edge on ground, pane and panel head: at least 3.25:1 (B dark on the panel head); Edge in cards at least 3.20:1 (C dark on the panel head);
 - text, muted text, accent, OK, warning and error on Raised: at least 4.5:1. The lowest is B dark's muted text, 4.58.
 
@@ -90,6 +91,10 @@ Status colours are best kept off Accent soft: in a selected row, the lowest is B
   - the numbers: magenta on a white halo, 12 px; the current item "▶ n" at 16 px;
   - magenta on the white halo is 6.3:1, on Natural Earth's land 5.1:1 and water 4.7:1, on OpenStreetMap's land 5.5:1, forest 3.7:1 and water 3.9:1;
   - it is as light as the camera's violet and shows with it on the same vehicle, so the two differ by hue (about 40° apart) and by form: the mission is a dashed, numbered line, the camera a filled footprint.
+- the route editor's current point, drawn by the simulator in Simulation (T-088, A59; listed by the UXA for the external review's DS-6, M12): orange `#ff8c00`, a 3 px ring with a 30 % fill, only while the editor shows that point:
+  - it marks the one point being edited on the simulator's navy route (4.3:1 against it), and is not the selection: the selected object keeps `#ffd400`;
+  - it is near Signal's accent in hue (33° against 25°), but the map does not follow the look and the accent is for the controls, as for the camera's violet; it stands apart from the hostile fill (0°) and the unknown fill and the selection (60° and 50°);
+  - it is weak on light maps: 2.3:1 on white, 2.0 on OpenStreetMap's land, 1.4 on its forest and water. The ring's form and its place on the route carry it. A white halo under the ring, as the camera and the mission have, would lift it (the simulator's, if wanted).
 
 **How the accents stand apart from them.** The accent colours are for the controls, never for the map, so a mix-up costs little. Still:
 - **A's** teal sits between the friend fill's cyan and the neutral fill's green, darker than both in light and about as light as the friend fill in dark; only its hue tells them apart.

@@ -64,6 +64,32 @@ export const SYMBOLS = key<SymbolService, 'one'>('emc2.symbols', 'one');
 export const COORDINATES = key<CoordinateService, 'one'>('emc2.coordinates', 'one');
 /** SDK 1.1.0: the objects panel (provided by `object-list`); e.g. `layer-panel` uses it under `uses` (CR-0011). */
 export const OBJECT_LIST = key<ObjectListService, 'one'>('emc2.object-list', 'one');
+/**
+ * SDK 1.14.0 (CR-0068 part 5; ADR-0075 point 4): the terrain's height at positions, for the settings
+ * form's "Height from the terrain". Provided by `terrain`'s web part, through its endpoint (a login
+ * only, owner ASU A).
+ */
+export const HEIGHTS = key<HeightService, 'one'>('emc2.heights', 'one');
+
+/** SDK 1.14.0: the most positions one `heightAt` takes. */
+export const HEIGHTS_MAX_POSITIONS = 64;
+
+/**
+ * SDK 1.14.0 (CR-0068 part 5): heights of the ground (`HEIGHTS`, `emc2.heights`).
+ *
+ * @example
+ * const heights = await ctx.services.get(HEIGHTS);
+ * const [h] = await heights.heightAt([[17.31, 62.39]]);   // metres, or null where there is no data
+ */
+export interface HeightService {
+  /**
+   * One entry per position, in order: metres as the terrain gives them, which the settings form takes
+   * as height above the ellipsoid (owner ASS A), or `null` where there is no data. A position's third
+   * number is ignored. Rejects with an `Error` for none or more than {@link HEIGHTS_MAX_POSITIONS}
+   * positions, and when the provider's endpoint fails.
+   */
+  heightAt(positions: readonly Position[]): Promise<readonly (number | null)[]>;
+}
 
 /** The current providers of a `many` key, with change events. */
 export interface ServiceList<T> {

@@ -54,7 +54,8 @@ import java.util.stream.Collectors;
  * the plugin host allows in its test); {@code listen} opens a listener named {@code tak} to the first
  * of its settings' {@code servers} (its manifest must name {@code /servers} as a network endpoint),
  * reading until the peer closes; {@code move} answers {@code GET /move} by moving a track without
- * saving it (SDK 1.2.0, {@link Mover}); anything else works. It reports {@code started <id>} and {@code stopped
+ * saving it (SDK 1.2.0, {@link Mover}); {@code serve} and {@code ask} use the server services (SDK 1.14.0, {@link
+ * ServiceUser}); anything else works. It reports {@code started <id>} and {@code stopped
  * <id>} on the topic {@code <id>.events}, and answers {@code GET /info/{what}}. It follows its
  * settings and reports {@code settings <mode>} for each change it gets.
  */
@@ -114,6 +115,12 @@ public final class TestPlugin implements Plugin {
     }
     if (mode(context.settings()).equals("channel")) {
       channel(context);
+    }
+    if (mode(context.settings()).equals("serve")) {
+      ServiceUser.serve(context); // SDK 1.14.0
+    }
+    if (mode(context.settings()).equals("ask")) {
+      ServiceUser.ask(context);
     }
     report("started");
   }

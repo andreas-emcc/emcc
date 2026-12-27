@@ -91,7 +91,7 @@ describe('SDK 1.9.0 part P', () => {
       expect(settingsHintsProblem(field({ type: 'integer' }))).toMatch(/not a string/);
       expect(settingsHintsProblem(field({ type: 'string', enum: ['a'] }))).toMatch(/enum or a pattern/);
       expect(settingsHintsProblem(field({ type: 'string', pattern: '^a$' }))).toMatch(/enum or a pattern/);
-      expect(settingsHintsProblem({ type: 'object', properties: { c: { type: 'string', 'x-emc2': { kind: 'certificate' } } } })).toMatch(/kind is not layer, colour or tls-credential/);
+      expect(settingsHintsProblem({ type: 'object', properties: { c: { type: 'string', 'x-emc2': { kind: 'certificate' } } } })).toMatch(/kind is not layer, colour, tls-credential/); // 1.14.0 added "or position"
     });
   });
 

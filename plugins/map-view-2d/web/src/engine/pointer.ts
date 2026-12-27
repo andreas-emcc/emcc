@@ -81,7 +81,8 @@ export class PointerRouter {
     const pixel = this.pixelOf(event);
     // A press with Ctrl, Cmd or Shift is a box (brief function 14), and one with another button than
     // the main one a menu (brief function 15): never a grab.
-    if (this.grab === null && event.button === 0 && !anyModifier(event) && this.claims(pixel)) {
+    const primary = event.button === 0 && !anyModifier(event);
+    if (this.grab === null && primary && this.claims(pixel)) {
       this.grab = { pointerId: event.pointerId, pixel };
       try {
         this.viewport.setPointerCapture(event.pointerId);
@@ -93,7 +94,7 @@ export class PointerRouter {
       doc.addEventListener('pointerup', this.onDocumentUp, true);
       doc.addEventListener('pointercancel', this.onDocumentCancel, true);
     }
-    this.listener({ type: 'down', pixel });
+    this.listener({ type: 'down', pixel, primary });
   }
 
   private release(): void {

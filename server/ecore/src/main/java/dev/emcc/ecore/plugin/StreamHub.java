@@ -377,6 +377,14 @@ public final class StreamHub {
         }
         if ((windowBytes + data.length) * 8 > Streams.MAX_RATE) {
           dropped.incrementAndGet();
+          // The review's KOD-5: what follows a dropped chunk would be a cut picture. The start buffer empties and every
+          // viewer waits for the next start point, header first, as after a viewer's own loss.
+          buffer.clear();
+          bufferBytes = 0;
+          bufferFromStart = false;
+          for (Viewer v : viewerList) {
+            v.waiting = true;
+          }
           return SendResult.DROPPED;
         }
         windowBytes += data.length;
